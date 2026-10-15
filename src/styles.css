@@ -30,7 +30,7 @@ body {
   display: flex;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.4 "Inter", system-ui, sans-serif;
+  font: 13px/1.4 "Inter", system-ui, "Segoe UI", sans-serif;
   overflow: hidden;
 }
 
@@ -183,7 +183,7 @@ button {
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
-  font: 12px/1 "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font: 12px/1 "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
 }
 
 .field:focus {
@@ -878,7 +878,7 @@ li[aria-expanded] > .tree-row .tree-icon {
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--muted);
-  font: 11px/1.5 "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font: 11px/1.5 "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   white-space: pre-wrap;
 }
 

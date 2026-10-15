@@ -53,7 +53,7 @@ export class TerminalPane {
   ) {
     this.term = new Terminal({
       theme: THEME,
-      fontFamily: "'JetBrains Mono', 'DejaVu Sans Mono', monospace",
+      fontFamily: "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
       fontSize: 13,
       cursorBlink: true,
       scrollback: 10_000,

@@ -7,7 +7,6 @@
 
 use std::env;
 use std::io::Read;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -32,7 +31,7 @@ const KEEP: &[&str] = &[
 ];
 
 pub fn run() -> i32 {
-    let (Some(pane), Some(socket)) = (env::var("COLMEIA_PANE_ID").ok(), env::var_os("COLMEIA_SOCKET")) else {
+    let (Some(pane), Some(socket)) = (env::var("COLMEIA_PANE_ID").ok(), env::var("COLMEIA_SOCKET").ok()) else {
         return 0; // Claude fora do Colmeia: nada a fazer.
     };
     let Ok(pane) = pane.parse::<u64>() else { return 0 };
@@ -42,7 +41,7 @@ pub fn run() -> i32 {
     }
     let Ok(event) = serde_json::from_str::<Value>(&input) else { return 0 };
     let req = json!({ "op": "hook", "pane": pane, "event": reduce(&event) });
-    let _ = control::request(&PathBuf::from(socket), &req, Duration::from_secs(2));
+    let _ = control::request(&socket, &req, Duration::from_secs(2));
     0
 }
 
@@ -63,11 +62,24 @@ fn reduce(event: &Value) -> Value {
 
 /// Conteúdo do arquivo passado ao Claude com `--settings`.
 pub fn settings_json(exe: &str) -> Value {
-    // O comando roda num shell: o caminho vai entre aspas simples.
-    let command = format!("'{}' hook", exe.replace('\'', r"'\''"));
+    let command = hook_command(exe);
     let hook = json!([{ "hooks": [{ "type": "command", "command": command, "timeout": 10 }] }]);
     let events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Notification", "SessionEnd"];
     json!({ "hooks": events.iter().map(|e| ((*e).to_string(), hook.clone())).collect::<Map<_, _>>() })
+}
+
+/// O comando roda num shell. Unix: caminho entre aspas simples.
+#[cfg(unix)]
+fn hook_command(exe: &str) -> String {
+    format!("'{}' hook", exe.replace('\'', r"'\''"))
+}
+
+/// Windows: o Claude Code roda hooks pelo Git Bash (ou cmd). Caminho entre
+/// aspas duplas e com `/`, forma que os dois aceitam (barra invertida seria
+/// escape no bash). Não verificado num Windows real.
+#[cfg(windows)]
+fn hook_command(exe: &str) -> String {
+    format!("\"{}\" hook", exe.replace('\\', "/"))
 }
 
 #[cfg(test)]
@@ -86,6 +98,7 @@ mod tests {
         assert!(o["last_assistant_message"].as_str().unwrap().ends_with("[… cortado pelo Colmeia]"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn settings_tem_todos_os_eventos_e_caminho_com_aspas_escapado() {
         let s = settings_json("/opt/meu app/col'meia");

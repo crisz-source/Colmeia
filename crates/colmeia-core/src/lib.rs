@@ -14,7 +14,7 @@ mod status;
 pub use pane::{PaneEvent, PaneId, PaneManager, Sink, SpawnSpec, StatusListener};
 pub use program::resolve_program;
 pub use scrollback::Scrollback;
-pub use shells::{parse_shells, Shell};
+pub use shells::{installed_shells, parse_shells, Shell};
 pub use status::{HookEvent, NeedsYouReason, Status, TrustDetector};
 
 #[derive(Debug, thiserror::Error)]

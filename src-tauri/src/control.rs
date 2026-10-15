@@ -1,9 +1,10 @@
-//! Socket de controle: por onde `colmeia hook` e `colmeia mcp` falam com o
+//! Canal de controle: por onde `colmeia hook` e `colmeia mcp` falam com o
 //! app aberto. Uma requisição JSON por linha, uma resposta JSON por linha.
+//!
+//! Transporte: socket Unix numa pasta 0700 (Linux) ou named pipe
+//! `\\.\pipe\colmeia-<usuário>` (Windows; por padrão só o dono escreve).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -16,38 +17,27 @@ const MAX_REQUEST: u64 = 1024 * 1024;
 
 pub type Handler = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 
-/// Liga o socket. Falha se outro Colmeia já estiver respondendo nele; um
-/// socket velho (app que caiu) é removido.
-pub fn bind(path: &Path) -> io::Result<UnixListener> {
-    if path.exists() {
-        if UnixStream::connect(path).is_ok() {
-            return Err(io::Error::new(io::ErrorKind::AddrInUse, "outro Colmeia já está aberto"));
-        }
-        std::fs::remove_file(path)?;
-    }
-    UnixListener::bind(path)
-}
+pub use imp::{bind, endpoint, Listener};
 
-pub fn serve(listener: UnixListener, handler: Handler) {
+/// Atende cada conexão numa thread: um wait_for_agents de 50 s não pode
+/// segurar os hooks dos outros painéis.
+pub fn serve(listener: Listener, handler: Handler) {
     thread::Builder::new()
         .name("colmeia-control".into())
         .spawn(move || {
-            for conn in listener.incoming().flatten() {
+            for conn in imp::incoming(&listener) {
                 let handler = Arc::clone(&handler);
-                // Uma thread por conexão: um wait_for_agents de 50 s não pode
-                // segurar os hooks dos outros painéis.
                 let _ = thread::Builder::new().name("colmeia-control-conn".into()).spawn(move || {
                     let _ = handle(conn, &handler);
                 });
             }
         })
-        .expect("thread do socket de controle");
+        .expect("thread do canal de controle");
 }
 
-fn handle(conn: UnixStream, handler: &Handler) -> io::Result<()> {
-    conn.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut line = String::new();
-    BufReader::new((&conn).take(MAX_REQUEST)).read_line(&mut line)?;
+fn handle(mut conn: imp::Conn, handler: &Handler) -> io::Result<()> {
+    imp::set_timeouts(&conn, Duration::from_secs(10))?;
+    let line = read_line(&mut conn)?;
     let reply = match serde_json::from_str::<Value>(&line) {
         Ok(req) => match handler(req) {
             Ok(result) => json!({ "ok": true, "result": result }),
@@ -57,25 +47,113 @@ fn handle(conn: UnixStream, handler: &Handler) -> io::Result<()> {
     };
     let mut out = serde_json::to_vec(&reply)?;
     out.push(b'\n');
-    (&conn).write_all(&out)
+    conn.write_all(&out)?;
+    conn.flush()
+}
+
+fn read_line(conn: &mut imp::Conn) -> io::Result<String> {
+    let mut line = String::new();
+    BufReader::new(Read::by_ref(conn).take(MAX_REQUEST)).read_line(&mut line)?;
+    Ok(line)
 }
 
 /// Faz uma requisição ao app. `timeout` cobre a espera pela resposta.
-pub fn request(path: &Path, req: &Value, timeout: Duration) -> Result<Value, String> {
-    let conn = UnixStream::connect(path).map_err(|_| "O Colmeia não está aberto. Abra o app e tente de novo.".to_string())?;
-    conn.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    conn.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+pub fn request(endpoint: &str, req: &Value, timeout: Duration) -> Result<Value, String> {
+    let mut conn = imp::connect(endpoint).map_err(|_| "O Colmeia não está aberto. Abra o app e tente de novo.".to_string())?;
+    imp::set_timeouts(&conn, timeout).map_err(|e| e.to_string())?;
     let mut body = serde_json::to_vec(req).map_err(|e| e.to_string())?;
     body.push(b'\n');
-    (&conn).write_all(&body).map_err(|e| format!("falha ao falar com o Colmeia: {e}"))?;
-    let mut line = String::new();
-    BufReader::new(&conn)
-        .read_line(&mut line)
-        .map_err(|e| format!("o Colmeia não respondeu: {e}"))?;
+    conn.write_all(&body)
+        .and_then(|_| conn.flush())
+        .map_err(|e| format!("falha ao falar com o Colmeia: {e}"))?;
+    let line = read_line(&mut conn).map_err(|e| format!("o Colmeia não respondeu: {e}"))?;
     let reply: Value = serde_json::from_str(&line).map_err(|e| format!("resposta inválida do Colmeia: {e}"))?;
     if reply["ok"] == true {
         Ok(reply["result"].clone())
     } else {
         Err(reply["error"].as_str().unwrap_or("erro desconhecido").to_string())
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    use std::io;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::Path;
+    use std::time::Duration;
+
+    pub type Listener = UnixListener;
+    pub type Conn = UnixStream;
+
+    /// Caminho do socket (na pasta privada do usuário).
+    pub fn endpoint() -> io::Result<String> {
+        Ok(crate::paths::runtime_dir()?.join("colmeia.sock").display().to_string())
+    }
+
+    /// Liga o socket. Falha se outro Colmeia já estiver respondendo nele; um
+    /// socket velho (app que caiu) é removido.
+    pub fn bind(endpoint: &str) -> io::Result<Listener> {
+        let path = Path::new(endpoint);
+        if path.exists() {
+            if UnixStream::connect(path).is_ok() {
+                return Err(io::Error::new(io::ErrorKind::AddrInUse, "outro Colmeia já está aberto"));
+            }
+            std::fs::remove_file(path)?;
+        }
+        UnixListener::bind(path)
+    }
+
+    pub fn incoming(l: &Listener) -> impl Iterator<Item = Conn> + '_ {
+        l.incoming().flatten()
+    }
+
+    pub fn connect(endpoint: &str) -> io::Result<Conn> {
+        UnixStream::connect(endpoint)
+    }
+
+    pub fn set_timeouts(c: &Conn, read: Duration) -> io::Result<()> {
+        c.set_read_timeout(Some(read))?;
+        c.set_write_timeout(Some(Duration::from_secs(5)))
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::io;
+    use std::time::Duration;
+
+    use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions, Stream};
+
+    pub type Listener = interprocess::local_socket::Listener;
+    pub type Conn = Stream;
+
+    /// Nome do pipe, um por usuário.
+    pub fn endpoint() -> io::Result<String> {
+        let user: String = std::env::var("USERNAME")
+            .unwrap_or_else(|_| "usuario".into())
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        Ok(format!(r"\\.\pipe\colmeia-{user}"))
+    }
+
+    pub fn bind(endpoint: &str) -> io::Result<Listener> {
+        if Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?).is_ok() {
+            return Err(io::Error::new(io::ErrorKind::AddrInUse, "outro Colmeia já está aberto"));
+        }
+        ListenerOptions::new().name(endpoint.to_fs_name::<GenericFilePath>()?).create_sync()
+    }
+
+    pub fn incoming(l: &Listener) -> impl Iterator<Item = Conn> + '_ {
+        l.incoming().flatten()
+    }
+
+    pub fn connect(endpoint: &str) -> io::Result<Conn> {
+        Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?)
+    }
+
+    pub fn set_timeouts(c: &Conn, read: Duration) -> io::Result<()> {
+        c.set_recv_timeout(Some(read))?;
+        c.set_send_timeout(Some(Duration::from_secs(5)))
     }
 }

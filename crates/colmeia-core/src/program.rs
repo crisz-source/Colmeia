@@ -10,7 +10,7 @@ use crate::{Error, Result};
 /// encontrado só pelo PATH. Por isso, além do PATH, olhamos os locais de
 /// instalação conhecidos dentro de `home`.
 pub fn resolve_program(name: &str, path_var: Option<&str>, home: Option<&Path>) -> Result<PathBuf> {
-    if name.contains('/') {
+    if name.contains('/') || name.contains('\\') {
         let p = PathBuf::from(name);
         return if is_executable(&p) { Ok(p) } else { Err(Error::ProgramNotFound(name.into())) };
     }
@@ -27,6 +27,10 @@ pub fn resolve_program(name: &str, path_var: Option<&str>, home: Option<&Path>) 
             h.join(".npm-global/bin").join(name),
             h.join(".bun/bin").join(name),
         ];
+        // Windows: npm global fica em %APPDATA%\npm.
+        if cfg!(windows) {
+            c.push(h.join("AppData/Roaming/npm").join(name));
+        }
         // nvm: a versão mais nova primeiro.
         if let Ok(rd) = h.join(".nvm/versions/node").read_dir() {
             let mut versions: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
@@ -38,10 +42,26 @@ pub fn resolve_program(name: &str, path_var: Option<&str>, home: Option<&Path>) 
 
     from_path
         .chain(from_home)
+        .flat_map(with_extensions)
         .find(|p| is_executable(p))
         .ok_or_else(|| Error::ProgramNotFound(name.into()))
 }
 
+/// No Windows, `claude` também pode ser `claude.exe`, `claude.cmd`... na
+/// ordem do PATHEXT. No Unix, só o próprio nome.
+fn with_extensions(p: PathBuf) -> Vec<PathBuf> {
+    if cfg!(windows) && p.extension().is_none() {
+        let exts = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        return exts
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| p.with_extension(e.trim_start_matches('.').to_ascii_lowercase()))
+            .collect();
+    }
+    vec![p]
+}
+
+#[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     p.metadata()
@@ -49,7 +69,13 @@ fn is_executable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(test)]
+/// No Windows, executável é questão de extensão (já filtrada pelo PATHEXT).
+#[cfg(windows)]
+fn is_executable(p: &Path) -> bool {
+    p.is_file()
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

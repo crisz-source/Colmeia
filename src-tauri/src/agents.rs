@@ -162,7 +162,7 @@ fn wait(app: &App, args: &Value) -> Result<Value, String> {
 /// novo `colmeia/<nome>`. Nunca apaga nada: o trabalho do agente fica lá.
 fn create_worktree(cwd: &Path, name: &str) -> Result<(PathBuf, String), String> {
     let git = |args: &[&str], dir: &Path| -> Result<String, String> {
-        let out = Command::new("git")
+        let out = crate::app::no_console(&mut Command::new("git"))
             .arg("-C")
             .arg(dir)
             .args(args)

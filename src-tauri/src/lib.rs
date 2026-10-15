@@ -10,6 +10,7 @@ mod session;
 
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -369,12 +370,15 @@ fn control_handler(handle: AppHandle) -> control::Handler {
 }
 
 fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    f.write_all(contents)
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    opts.open(path)?.write_all(contents)
 }
 
 pub fn run() {
-    let socket = paths::socket_path().expect("pasta de execução do Colmeia");
+    let socket = control::endpoint().expect("canal de controle do Colmeia");
     let listener = match control::bind(&socket) {
         Ok(l) => l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
@@ -383,12 +387,14 @@ pub fn run() {
             eprintln!("Colmeia já está aberto; janela existente trazida para frente.");
             return;
         }
-        Err(e) => panic!("não foi possível abrir o socket {}: {e}", socket.display()),
+        Err(e) => panic!("não foi possível abrir o canal de controle {socket}: {e}"),
     };
     let hooks_settings = paths::hooks_settings_path().expect("pasta de execução do Colmeia");
     let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path())).expect("json");
     write_private(&hooks_settings, &settings).expect("arquivo de hooks");
 
+    #[cfg(unix)]
+    let socket_cleanup = socket.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |tauri_app| {
@@ -466,12 +472,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Colmeia")
         .run(move |handle, event| {
+            #[cfg(unix)]
+            let socket_for_exit = socket_cleanup.clone();
             if let tauri::RunEvent::Exit = event {
                 // Saída por outro caminho (ex.: fim da sessão do desktop).
                 if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
                     handle.state::<App>().save_final();
                 }
-                let _ = fs::remove_file(paths::socket_path().unwrap_or_default());
+                // Socket Unix é um arquivo; o pipe do Windows some sozinho.
+                #[cfg(unix)]
+                let _ = fs::remove_file(&socket_for_exit);
             }
         });
 }

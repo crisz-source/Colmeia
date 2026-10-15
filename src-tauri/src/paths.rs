@@ -1,15 +1,16 @@
 use std::env;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
 /// Pasta privada do Colmeia para o socket e o arquivo de hooks.
 ///
-/// `$XDG_RUNTIME_DIR` já é exclusivo do usuário; sem ele, cai para
-/// `/tmp/colmeia-<uid>`. Em qualquer caso a pasta precisa ser nossa e 0700:
+/// Linux: `$XDG_RUNTIME_DIR/colmeia` (já exclusivo do usuário) ou
+/// `/tmp/colmeia-<uid>`; em qualquer caso precisa ser nossa e 0700, porque
 /// quem fala com o socket consegue abrir terminais.
+#[cfg(unix)]
 pub fn runtime_dir() -> io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     // SAFETY: getuid não falha e não tem efeitos colaterais.
     let uid = unsafe { libc::getuid() };
     let dir = match env::var_os("XDG_RUNTIME_DIR") {
@@ -34,8 +35,16 @@ pub fn runtime_dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-pub fn socket_path() -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join("colmeia.sock"))
+/// Windows: `%LOCALAPPDATA%\Colmeia\run` (o perfil do usuário já é
+/// privado a ele). O canal de controle é um named pipe, não um arquivo.
+#[cfg(windows)]
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    let base = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA não definido"))?;
+    let dir = base.join("Colmeia").join("run");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 pub fn hooks_settings_path() -> io::Result<PathBuf> {

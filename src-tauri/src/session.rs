@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -49,16 +48,41 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Pasta da sessão (0700). `COLMEIA_DATA_DIR` existe para os testes.
+/// Pasta da sessão. `COLMEIA_DATA_DIR` existe para os testes.
 pub fn dir() -> io::Result<PathBuf> {
-    let base = match (env::var_os("COLMEIA_DATA_DIR"), env::var_os("XDG_DATA_HOME"), env::var_os("HOME")) {
-        (Some(d), _, _) => PathBuf::from(d),
-        (None, Some(x), _) if !x.is_empty() => PathBuf::from(x).join("colmeia"),
-        (None, _, Some(h)) => PathBuf::from(h).join(".local/share/colmeia"),
-        _ => return Err(io::Error::new(io::ErrorKind::NotFound, "sem HOME nem XDG_DATA_HOME")),
+    let base = match env::var_os("COLMEIA_DATA_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => default_dir()?,
     };
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&base)?;
+    private_dir(&base)?;
     Ok(base)
+}
+
+#[cfg(unix)]
+fn default_dir() -> io::Result<PathBuf> {
+    match (env::var_os("XDG_DATA_HOME"), env::var_os("HOME")) {
+        (Some(x), _) if !x.is_empty() => Ok(PathBuf::from(x).join("colmeia")),
+        (_, Some(h)) => Ok(PathBuf::from(h).join(".local/share/colmeia")),
+        _ => Err(io::Error::new(io::ErrorKind::NotFound, "sem HOME nem XDG_DATA_HOME")),
+    }
+}
+
+/// Windows: `%APPDATA%\Colmeia`.
+#[cfg(windows)]
+fn default_dir() -> io::Result<PathBuf> {
+    env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join("Colmeia"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA não definido"))
+}
+
+/// Cria a pasta só para o dono (0700 no Unix; no Windows o perfil do usuário
+/// já é privado).
+fn private_dir(d: &PathBuf) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(d)
 }
 
 fn session_file() -> io::Result<PathBuf> {
@@ -67,7 +91,7 @@ fn session_file() -> io::Result<PathBuf> {
 
 fn history_dir() -> io::Result<PathBuf> {
     let d = dir()?.join("history");
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&d)?;
+    private_dir(&d)?;
     Ok(d)
 }
 
@@ -75,7 +99,11 @@ fn history_dir() -> io::Result<PathBuf> {
 /// nunca deixa um session.json pela metade.
 fn write_atomic(path: &PathBuf, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(&tmp)?;
     f.write_all(bytes)?;
     f.sync_all()?;
     fs::rename(&tmp, path)
@@ -248,8 +276,11 @@ mod tests {
         assert_eq!(back.panes[0].history_file.as_deref(), Some("pane-5.bin"));
         assert_eq!(history("pane-5.bin"), b"tela");
         assert!(history("../../etc/passwd").is_empty());
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(d.join("session.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(d.join("session.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         discard().unwrap();
         assert!(load().is_none());
         assert!(d.join("session.prev.json").exists());

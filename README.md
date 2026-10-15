@@ -2,7 +2,11 @@
 
 Grid de terminais reais para rodar vários agentes Claude Code lado a lado,
 e para o próprio Claude dividir um trabalho entre vários agentes enquanto
-você assiste. App desktop em Tauri 2 (Rust + WebKitGTK), Linux.
+você assiste. App desktop em Tauri 2 (Rust + WebKitGTK no Linux, WebView2
+no Windows).
+
+> **Windows:** o código compila para Windows, mas ainda não foi testado
+> lá. Como compilar e o roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## O que faz
 
@@ -71,6 +75,9 @@ scripts/e2e-webdriver.sh                  # app real via WebDriver, com Claude s
 O e2e precisa de `xvfb`, `webkit2gtk-driver` e `cargo install tauri-driver --locked`.
 Ele isola `XDG_RUNTIME_DIR` e `CLAUDE_CONFIG_DIR` em pastas temporárias e usa
 `tests/e2e/fake-claude.py` no lugar do Claude real (não gasta cota).
+
+Para verificar a partir do Linux que o código compila para Windows:
+`rustup target add x86_64-pc-windows-msvc && scripts/check-windows.sh`.
 
 Depois de mudar dependências: `node scripts/third-party.mjs` (atualiza
 `THIRD_PARTY_NOTICES.txt`, mostrado em "Sobre").

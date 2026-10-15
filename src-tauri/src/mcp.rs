@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::{control, paths};
+use crate::control;
 
 const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// wait_for_agents espera no máximo 60 s; o resto é folga.
@@ -79,9 +79,9 @@ pub fn handle(msg: &Value) -> Option<Value> {
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
-    let result = paths::socket_path()
-        .map_err(|e| format!("pasta do Colmeia inacessível: {e}"))
-        .and_then(|sock| control::request(&sock, &req, TOOL_TIMEOUT));
+    let result = control::endpoint()
+        .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
+        .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT));
     match result {
         Ok(v) => json!({
             "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }],

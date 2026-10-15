@@ -68,8 +68,8 @@ pub fn list(root: &str, rel: &str) -> Result<Listing, String> {
     Ok(Listing { entries, omitted })
 }
 
-/// Editor usado ao clicar num arquivo: `COLMEIA_EDITOR`, senão o VS Code
-/// (`code`), senão o programa padrão do sistema (`xdg-open`).
+/// Editor usado ao clicar num arquivo: `COLMEIA_EDITOR`, senão o VS Code,
+/// senão o programa padrão do sistema (`xdg-open` / Explorer).
 fn editor() -> Result<PathBuf, String> {
     let path = env::var("PATH").ok();
     let find = |name: &str| colmeia_core::resolve_program(name, path.as_deref(), home().as_deref()).ok();
@@ -77,17 +77,38 @@ fn editor() -> Result<PathBuf, String> {
         let custom = custom.to_string_lossy().into_owned();
         return find(&custom).ok_or_else(|| format!("COLMEIA_EDITOR='{custom}' não encontrado"));
     }
-    ["code", "/snap/bin/code", "codium", "xdg-open"]
-        .iter()
-        .find_map(|n| find(n))
+    default_editors()
+        .into_iter()
+        .find_map(|n| find(&n))
         .ok_or_else(|| "nenhum editor encontrado: instale o VS Code (code) ou defina COLMEIA_EDITOR".into())
+}
+
+#[cfg(unix)]
+fn default_editors() -> Vec<String> {
+    ["code", "/snap/bin/code", "codium", "xdg-open"].map(String::from).to_vec()
+}
+
+/// Windows: o `Code.exe` direto (o `code.cmd` exigiria `cmd /c`, onde um `&`
+/// no nome do arquivo viraria comando); senão o Explorer abre com o
+/// programa padrão.
+#[cfg(windows)]
+fn default_editors() -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        v.push(PathBuf::from(local).join(r"Programs\Microsoft VS Code\Code.exe").display().to_string());
+    }
+    if let Some(pf) = env::var_os("ProgramFiles") {
+        v.push(PathBuf::from(pf).join(r"Microsoft VS Code\Code.exe").display().to_string());
+    }
+    v.push("explorer.exe".into());
+    v
 }
 
 /// Abre o arquivo (ou pasta) no editor, sem esperar ele fechar.
 pub fn open_in_editor(root: &str, rel: &str) -> Result<String, String> {
     let target = resolve(root, rel)?;
     let editor = editor()?;
-    Command::new(&editor)
+    crate::app::no_console(&mut Command::new(&editor))
         .arg(&target)
         .current_dir(Path::new(root))
         .env("PATH", crate::app::path_with_dir_of(&editor))
@@ -99,7 +120,7 @@ pub fn open_in_editor(root: &str, rel: &str) -> Result<String, String> {
     Ok(editor.file_name().and_then(|n| n.to_str()).unwrap_or("editor").to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

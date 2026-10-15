@@ -13,9 +13,44 @@ pub struct Shell {
     pub path: PathBuf,
 }
 
+/// Shells interativos instalados nesta máquina.
+#[cfg(unix)]
+pub fn installed_shells() -> Vec<Shell> {
+    parse_shells(&fs::read_to_string("/etc/shells").unwrap_or_default())
+}
+
+/// Windows: PowerShell 7, Windows PowerShell, cmd, Git Bash e WSL, nesta
+/// ordem, os que existirem.
+#[cfg(windows)]
+pub fn installed_shells() -> Vec<Shell> {
+    use std::env;
+    let var = |k: &str| env::var_os(k).map(PathBuf::from);
+    let sys = var("SystemRoot").unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32");
+    let pf = var("ProgramFiles").unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    let path = env::var("PATH").ok();
+    let on_path = |n: &str| crate::resolve_program(n, path.as_deref(), None).ok();
+    let candidates: Vec<(&str, Option<PathBuf>)> = vec![
+        ("pwsh", on_path("pwsh").or_else(|| Some(pf.join(r"PowerShell\7\pwsh.exe")))),
+        ("powershell", Some(sys.join(r"WindowsPowerShell\v1.0\powershell.exe"))),
+        ("cmd", var("ComSpec").or_else(|| Some(sys.join("cmd.exe")))),
+        ("git bash", Some(pf.join(r"Git\bin\bash.exe"))),
+        ("wsl", Some(sys.join("wsl.exe"))),
+    ];
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter_map(|(name, p)| {
+            let p = p?;
+            let real = fs::canonicalize(&p).ok()?;
+            (p.is_file() && seen.insert(real)).then(|| Shell { name: name.into(), path: p })
+        })
+        .collect()
+}
+
 /// Lê o conteúdo de um `/etc/shells` e devolve os shells interativos que
 /// existem, sem duplicatas (`/bin/bash` e `/usr/bin/bash` costumam ser o
 /// mesmo arquivo), na ordem do arquivo.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn parse_shells(etc_shells: &str) -> Vec<Shell> {
     let mut seen = HashSet::new();
     etc_shells
@@ -34,7 +69,7 @@ pub fn parse_shells(etc_shells: &str) -> Vec<Shell> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

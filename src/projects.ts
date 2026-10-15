@@ -22,8 +22,9 @@ function save(key: string, value: unknown): void {
   }
 }
 
+/** Último nome do caminho; aceita `/` e `\\` (Windows). */
 export function basename(path: string): string {
-  return path.replace(/\/+$/, "").split("/").pop() || path;
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 }
 
 export class Projects {

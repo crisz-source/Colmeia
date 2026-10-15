@@ -69,9 +69,8 @@ pub fn disconnect(exe: &str) -> Result<McpStatus, String> {
 fn claude(args: &[&str]) -> Result<String, String> {
     // Sempre o Claude real (ignora COLMEIA_CLAUDE_BIN): o simulado dos
     // testes não tem o subcomando `mcp`.
-    let path = env::var("PATH").ok();
-    let bin = colmeia_core::resolve_program("claude", path.as_deref(), home().as_deref()).map_err(|e| e.to_string())?;
-    let mut child = Command::new(&bin)
+    let bin = crate::app::find_real_claude()?;
+    let mut child = crate::app::no_console(&mut Command::new(&bin))
         .args(args)
         .env("PATH", crate::app::path_with_dir_of(&bin))
         .stdin(Stdio::null())

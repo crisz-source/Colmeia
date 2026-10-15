@@ -1,4 +1,5 @@
-//! Testes com processos reais em PTYs reais.
+//! Testes com processos reais em PTYs reais (Unix: usam /bin/sh e sinais).
+#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};

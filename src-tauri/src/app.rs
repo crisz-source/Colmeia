@@ -3,14 +3,13 @@
 
 use std::collections::HashMap;
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use colmeia_core::{parse_shells, resolve_program, PaneManager, SpawnSpec, Status};
+use colmeia_core::{resolve_program, PaneManager, SpawnSpec, Status};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
@@ -78,7 +77,9 @@ pub struct App {
     pub mgr: Arc<PaneManager>,
     panes: Mutex<HashMap<u64, PaneMeta>>,
     pub handle: AppHandle,
-    pub socket: PathBuf,
+    /// Canal de controle (caminho do socket ou nome do pipe), passado aos
+    /// painéis em COLMEIA_SOCKET para os hooks.
+    pub socket: String,
     pub hooks_settings: PathBuf,
     // Serializa a reserva de vagas: dois spawn_agents simultâneos não
     // podem passar juntos do limite de 16.
@@ -91,7 +92,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: PathBuf, hooks_settings: PathBuf) -> Self {
+    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String, hooks_settings: PathBuf) -> Self {
         Self {
             mgr,
             panes: Mutex::new(HashMap::new()),
@@ -129,7 +130,7 @@ impl App {
         args.extend(req.extra_args);
         let spec = SpawnSpec {
             env: vec![
-                ("COLMEIA_SOCKET".into(), self.socket.display().to_string()),
+                ("COLMEIA_SOCKET".into(), self.socket.clone()),
                 ("PATH".into(), path_with_dir_of(&program)),
             ],
             env_remove: CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect(),
@@ -326,11 +327,12 @@ pub fn basename(p: &Path) -> String {
 }
 
 pub fn installed_shells() -> Vec<colmeia_core::Shell> {
-    parse_shells(&fs::read_to_string("/etc/shells").unwrap_or_default())
+    colmeia_core::installed_shells()
 }
 
-/// Só aceita shells listados em /etc/shells: a interface não pode mandar o
-/// backend executar um caminho qualquer como "shell".
+/// Só aceita shells instalados (/etc/shells no Unix, lista conhecida no
+/// Windows): a interface não pode mandar o backend executar um caminho
+/// qualquer como "shell".
 fn validate_shell(path: &str) -> Result<PathBuf, String> {
     installed_shells()
         .into_iter()
@@ -345,13 +347,12 @@ pub fn claude_program() -> Result<PathBuf, String> {
     if let Some(p) = env::var_os("COLMEIA_CLAUDE_BIN") {
         return Ok(PathBuf::from(p));
     }
-    let path = env::var("PATH").ok();
     // O atualizador automático do Claude Code reinstala o pacote renomeando
     // a pasta: por um instante o link `claude` aponta para o vazio. Novas
     // tentativas cobrem essa janela (visto em teste: problema 4 da F3).
     let mut last = None;
     for _ in 0..CLAUDE_LOOKUP_ATTEMPTS {
-        match resolve_program("claude", path.as_deref(), home().as_deref()) {
+        match find_real_claude() {
             Ok(p) => return Ok(p),
             Err(e) => last = Some(e),
         }
@@ -359,8 +360,46 @@ pub fn claude_program() -> Result<PathBuf, String> {
     }
     Err(format!(
         "{} (se o Claude Code estiver se atualizando, tente de novo em instantes)",
-        last.map(|e| e.to_string()).unwrap_or_default()
+        last.unwrap_or_default()
     ))
+}
+
+/// O executável do Claude Code (ignora COLMEIA_CLAUDE_BIN).
+///
+/// No Windows, o npm instala um `claude.cmd`. Ele não é usado: rodar um
+/// .cmd exige `cmd /c`, e uma tarefa vinda do MCP com `&` ou `|` viraria
+/// comando. Usa-se o `claude.exe` que o próprio pacote traz.
+pub fn find_real_claude() -> Result<PathBuf, String> {
+    let path = env::var("PATH").ok();
+    let found = resolve_program("claude", path.as_deref(), home().as_deref()).map_err(|e| e.to_string())?;
+    let is_script = found
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !is_script {
+        return Ok(found);
+    }
+    let dir = found.parent().unwrap_or(Path::new("."));
+    let native = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    if native.is_file() {
+        return Ok(native);
+    }
+    Err(format!(
+        "achei {} mas não o claude.exe do pacote; instale o Claude Code pelo instalador nativo",
+        found.display()
+    ))
+}
+
+/// Comandos auxiliares (git, claude mcp, editor) sem janela de console
+/// piscando no Windows.
+pub fn no_console(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
 }
 
 const CLAUDE_LOOKUP_ATTEMPTS: u32 = 10;
@@ -369,16 +408,17 @@ const CLAUDE_LOOKUP_ATTEMPTS: u32 = 10;
 /// script `#!/usr/bin/env node`, e o `node` mora na mesma pasta; um app
 /// aberto pelo menu do desktop não tem essa pasta no PATH.
 pub fn path_with_dir_of(program: &Path) -> String {
-    let current = env::var("PATH").unwrap_or_default();
-    match program.parent().and_then(|d| d.to_str()) {
-        Some(dir) if !current.split(':').any(|p| p == dir) => {
-            if current.is_empty() { dir.to_string() } else { format!("{dir}:{current}") }
+    let current = env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = env::split_paths(&current).collect();
+    if let Some(dir) = program.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.insert(0, dir.to_path_buf());
         }
-        _ => current,
     }
+    env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| current.to_string_lossy().into_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
