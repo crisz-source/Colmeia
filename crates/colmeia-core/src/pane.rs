@@ -9,6 +9,7 @@ use std::thread;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 
 use crate::process::{ProcessHandle, GRACE};
+use crate::status::{self, HookEvent, Status, TrustDetector};
 use crate::{Error, Result, Scrollback};
 
 /// Histórico guardado por painel. 2 MiB cobre milhares de linhas de uma
@@ -18,6 +19,12 @@ const READ_CHUNK: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId(pub u64);
+
+impl From<u64> for PaneId {
+    fn from(id: u64) -> Self {
+        PaneId(id)
+    }
+}
 
 impl fmt::Display for PaneId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -43,6 +50,23 @@ pub enum PaneEvent {
 }
 
 pub type Sink = Arc<dyn Fn(PaneEvent) + Send + Sync>;
+/// Avisado a cada mudança de status de qualquer painel.
+///
+/// Roda sob a trava do painel, para os avisos de um painel saírem na mesma
+/// ordem das mudanças. Por isso não pode chamar o `PaneManager` de volta
+/// (travaria); deve só repassar o aviso (ex.: emitir um evento).
+pub type StatusListener = Arc<dyn Fn(PaneId, &Status) + Send + Sync>;
+
+/// Tudo que precisa mudar junto. Histórico e destino da saída ficam sob a
+/// mesma trava: assim `attach` troca o destino sem perder nem duplicar
+/// nenhum byte entre o histórico devolvido e a saída ao vivo.
+struct PaneState {
+    scrollback: Scrollback,
+    sink: Sink,
+    status: Status,
+    trust: TrustDetector,
+    last_result: Option<String>,
+}
 
 struct Pane {
     // MasterPty e o writer são Send mas não Sync; o Mutex permite usá-los
@@ -50,7 +74,7 @@ struct Pane {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     process: Arc<ProcessHandle>,
-    scrollback: Arc<Mutex<Scrollback>>,
+    state: Arc<Mutex<PaneState>>,
 }
 
 impl Drop for Pane {
@@ -71,11 +95,16 @@ impl Drop for Pane {
 pub struct PaneManager {
     panes: Mutex<HashMap<PaneId, Arc<Pane>>>,
     next_id: AtomicU64,
+    listener: Option<StatusListener>,
 }
 
 impl PaneManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_status_listener(listener: StatusListener) -> Self {
+        Self { listener: Some(listener), ..Self::default() }
     }
 
     pub fn spawn(&self, spec: SpawnSpec, sink: Sink) -> Result<PaneId> {
@@ -112,24 +141,35 @@ impl PaneManager {
         let writer = pair.master.take_writer().map_err(|e| spawn_err(e.to_string()))?;
         let pid = child.process_id().ok_or_else(|| spawn_err("processo sem PID".into()))?;
         let process = Arc::new(ProcessHandle::open(pid).map_err(|e| spawn_err(format!("pidfd_open({pid}): {e}")))?);
-        let scrollback = Arc::new(Mutex::new(Scrollback::new(SCROLLBACK_BYTES)));
+        let state = Arc::new(Mutex::new(PaneState {
+            scrollback: Scrollback::new(SCROLLBACK_BYTES),
+            sink,
+            status: Status::Starting,
+            trust: TrustDetector::default(),
+            last_result: None,
+        }));
 
         let pane = Arc::new(Pane {
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             process,
-            scrollback: Arc::clone(&scrollback),
+            state: Arc::clone(&state),
         });
 
+        let listener = self.listener.clone();
         thread::Builder::new()
             .name(format!("colmeia-pane-{id}"))
             .spawn(move || {
-                pump_output(reader, &scrollback, &sink);
+                pump_output(id, reader, &state, listener.as_ref());
                 let (code, signal) = match child.wait() {
                     Ok(st) => (st.exit_code(), st.signal().map(str::to_owned)),
                     Err(_) => (u32::MAX, None),
                 };
-                sink(PaneEvent::Exited { code, signal });
+                let exited = Status::Exited { code, signal: signal.clone() };
+                let mut st = state.lock().expect("estado envenenado");
+                st.status = exited.clone();
+                (st.sink)(PaneEvent::Exited { code, signal });
+                notify(listener.as_ref(), id, &exited);
             })
             .map_err(|e| spawn_err(e.to_string()))?;
 
@@ -139,10 +179,57 @@ impl PaneManager {
 
     pub fn write(&self, id: PaneId, data: &[u8]) -> Result<()> {
         let pane = self.get(id)?;
-        let mut w = pane.writer.lock().expect("writer envenenado");
-        w.write_all(data)
-            .and_then(|_| w.flush())
-            .map_err(|e| Error::Pty { pane: id, reason: format!("escrita falhou: {e}") })
+        {
+            let mut w = pane.writer.lock().expect("writer envenenado");
+            w.write_all(data)
+                .and_then(|_| w.flush())
+                .map_err(|e| Error::Pty { pane: id, reason: format!("escrita falhou: {e}") })?;
+        }
+        self.update_status(id, &pane, |s| status::on_user_input(s, data));
+        Ok(())
+    }
+
+    /// Troca o destino da saída do painel e devolve o histórico até aqui.
+    /// Tudo que sair depois vai para `sink`; nada se perde nem se repete.
+    /// Se o processo já saiu, `sink` recebe `Exited` logo em seguida.
+    pub fn attach(&self, id: PaneId, sink: Sink) -> Result<Vec<u8>> {
+        let pane = self.get(id)?;
+        let mut st = pane.state.lock().expect("estado envenenado");
+        let snapshot = st.scrollback.snapshot();
+        st.sink = Arc::clone(&sink);
+        if let Status::Exited { code, signal } = &st.status {
+            sink(PaneEvent::Exited { code: *code, signal: signal.clone() });
+        }
+        Ok(snapshot)
+    }
+
+    /// Aplica um evento de hook do Claude Code ao status do painel.
+    pub fn apply_hook(&self, id: PaneId, ev: &HookEvent) -> Result<Status> {
+        let pane = self.get(id)?;
+        if let HookEvent::Stop { last_message: Some(m) } = ev {
+            pane.state.lock().expect("estado envenenado").last_result = Some(m.clone());
+        }
+        Ok(self.update_status(id, &pane, |s| status::on_hook(s, ev)))
+    }
+
+    pub fn status(&self, id: PaneId) -> Result<Status> {
+        Ok(self.get(id)?.state.lock().expect("estado envenenado").status.clone())
+    }
+
+    /// Texto da última resposta do agente (do hook Stop), se houver.
+    pub fn last_result(&self, id: PaneId) -> Result<Option<String>> {
+        Ok(self.get(id)?.state.lock().expect("estado envenenado").last_result.clone())
+    }
+
+    fn update_status(&self, id: PaneId, pane: &Pane, f: impl FnOnce(&Status) -> Status) -> Status {
+        let mut st = pane.state.lock().expect("estado envenenado");
+        let next = f(&st.status);
+        if next != st.status {
+            st.status = next.clone();
+            // Ainda sob a trava: avisos do mesmo painel não se invertem.
+            notify(self.listener.as_ref(), id, &next);
+        }
+        next
     }
 
     pub fn resize(&self, id: PaneId, rows: u16, cols: u16) -> Result<()> {
@@ -165,7 +252,7 @@ impl PaneManager {
     }
 
     pub fn scrollback(&self, id: PaneId) -> Result<Vec<u8>> {
-        Ok(self.get(id)?.scrollback.lock().expect("scrollback envenenado").snapshot())
+        Ok(self.get(id)?.state.lock().expect("estado envenenado").scrollback.snapshot())
     }
 
     pub fn ids(&self) -> Vec<PaneId> {
@@ -184,7 +271,7 @@ impl PaneManager {
     }
 }
 
-fn pump_output(mut reader: Box<dyn Read + Send>, scrollback: &Mutex<Scrollback>, sink: &Sink) {
+fn pump_output(id: PaneId, mut reader: Box<dyn Read + Send>, state: &Mutex<PaneState>, listener: Option<&StatusListener>) {
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
         match reader.read(&mut buf) {
@@ -193,10 +280,24 @@ fn pump_output(mut reader: Box<dyn Read + Send>, scrollback: &Mutex<Scrollback>,
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let chunk = &buf[..n];
-                scrollback.lock().expect("scrollback envenenado").push(chunk);
-                sink(PaneEvent::Output(chunk.to_vec()));
+                let mut st = state.lock().expect("estado envenenado");
+                st.scrollback.push(chunk);
+                (st.sink)(PaneEvent::Output(chunk.to_vec()));
+                if st.trust.feed(chunk) {
+                    let next = status::on_trust_prompt(&st.status);
+                    if next != st.status {
+                        st.status = next.clone();
+                        notify(listener, id, &next);
+                    }
+                }
             }
         }
+    }
+}
+
+fn notify(listener: Option<&StatusListener>, id: PaneId, status: &Status) {
+    if let Some(l) = listener {
+        l(id, status);
     }
 }
 

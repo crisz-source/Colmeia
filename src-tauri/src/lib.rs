@@ -1,20 +1,28 @@
-use std::env;
+mod agents;
+mod app;
+mod connect;
+mod control;
+mod hook_cli;
+mod mcp;
+mod paths;
+
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use colmeia_core::{parse_shells, resolve_program, PaneEvent, PaneId, PaneManager, Shell, SpawnSpec};
-use serde::{Deserialize, Serialize};
-use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::State;
+use colmeia_core::{HookEvent, PaneEvent, PaneManager, Status};
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::ipc::{Channel, InvokeResponseBody, Response};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// O que roda dentro do painel.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Launch {
-    Shell,
-    Claude,
-}
+use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
+
+pub use hook_cli::run as hook_main;
+pub use mcp::run as mcp_main;
 
 #[derive(Debug, Clone, Serialize)]
 struct ExitInfo {
@@ -34,46 +42,27 @@ struct Shells {
     default: Option<String>,
 }
 
-fn home() -> Option<PathBuf> {
-    env::var_os("HOME").map(PathBuf::from)
+#[derive(Debug, Clone, Serialize)]
+struct StatusEvent {
+    id: u64,
+    status: Status,
 }
 
-fn installed_shells() -> Vec<Shell> {
-    parse_shells(&fs::read_to_string("/etc/shells").unwrap_or_default())
-}
-
-/// Só aceita shells listados em /etc/shells: o frontend não pode mandar o
-/// backend executar um caminho qualquer como "shell".
-fn validate_shell(path: &str) -> Result<PathBuf, String> {
-    installed_shells()
-        .into_iter()
-        .find(|s| s.path == Path::new(path))
-        .map(|s| s.path)
-        .ok_or_else(|| format!("shell '{path}' não está entre os shells instalados (/etc/shells)"))
-}
-
-fn command_for(launch: Launch, shell: PathBuf) -> Result<(PathBuf, Vec<String>), String> {
-    Ok(match launch {
-        Launch::Shell => (shell, vec![]),
-        Launch::Claude => {
-            let path = env::var("PATH").ok();
-            let claude = resolve_program("claude", path.as_deref(), home().as_deref()).map_err(|e| e.to_string())?;
-            (claude, vec![])
-        }
-    })
+fn exe_path() -> String {
+    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "colmeia".into())
 }
 
 #[tauri::command]
 fn default_cwd() -> String {
-    home().unwrap_or_else(|| "/".into()).display().to_string()
+    app::home().unwrap_or_else(|| "/".into()).display().to_string()
 }
 
 #[tauri::command]
 fn list_shells() -> Shells {
     let shells = installed_shells();
-    let user = env::var("SHELL").ok();
+    let user = std::env::var("SHELL").ok();
     let default = user
-        .filter(|u| shells.iter().any(|s| s.path == Path::new(u)))
+        .filter(|u| shells.iter().any(|s| s.path == std::path::Path::new(u)))
         .or_else(|| shells.first().map(|s| s.path.display().to_string()));
     Shells {
         shells: shells.into_iter().map(|s| ShellInfo { name: s.name, path: s.path.display().to_string() }).collect(),
@@ -81,21 +70,31 @@ fn list_shells() -> Shells {
     }
 }
 
+// async: achar o `claude` pode esperar o atualizador dele por até ~3 s.
 #[tauri::command]
-fn spawn_pane(
-    mgr: State<'_, PaneManager>,
-    launch: Launch,
-    shell: String,
-    cwd: String,
-    rows: u16,
-    cols: u16,
+async fn spawn_pane(app: State<'_, App>, kind: Kind, shell: Option<String>, cwd: String) -> Result<PaneView, String> {
+    app.spawn(SpawnRequest {
+        kind,
+        shell,
+        cwd: PathBuf::from(cwd),
+        origin: Origin::User,
+        name: None,
+        task: None,
+        branch: None,
+        extra_args: vec![],
+    })
+}
+
+/// Liga a saída do painel a esta janela e devolve o histórico (bytes crus).
+#[tauri::command]
+fn attach_pane(
+    app: State<'_, App>,
+    id: u64,
     on_output: Channel<InvokeResponseBody>,
     on_exit: Channel<ExitInfo>,
-) -> Result<u64, String> {
-    let (program, args) = command_for(launch, validate_shell(&shell)?)?;
-    let spec = SpawnSpec { program, args, cwd: cwd.into(), env: vec![], rows, cols };
-    // A saída vai como bytes crus (ArrayBuffer no JS): o xterm.js remonta
-    // UTF-8 partido entre blocos, e JSON de números seria 4x maior.
+) -> Result<Response, String> {
+    // Bytes crus viram ArrayBuffer no JS: o xterm.js remonta UTF-8 partido
+    // entre blocos, e JSON de números seria 4x maior.
     let sink = Arc::new(move |ev| match ev {
         PaneEvent::Output(bytes) => {
             let _ = on_output.send(InvokeResponseBody::Raw(bytes));
@@ -104,36 +103,226 @@ fn spawn_pane(
             let _ = on_exit.send(ExitInfo { code, signal });
         }
     });
-    mgr.spawn(spec, sink).map(|id| id.0).map_err(|e| e.to_string())
+    app.mgr.attach(id.into(), sink).map(Response::new).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn write_pane(mgr: State<'_, PaneManager>, id: u64, data: String) -> Result<(), String> {
-    mgr.write(PaneId(id), data.as_bytes()).map_err(|e| e.to_string())
+fn write_pane(app: State<'_, App>, id: u64, data: String) -> Result<(), String> {
+    app.mgr.write(id.into(), data.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn resize_pane(mgr: State<'_, PaneManager>, id: u64, rows: u16, cols: u16) -> Result<(), String> {
-    mgr.resize(PaneId(id), rows, cols).map_err(|e| e.to_string())
+fn send_line(app: State<'_, App>, id: u64, text: String) -> Result<(), String> {
+    app.send_line(id, &text)
 }
 
 #[tauri::command]
-fn close_pane(mgr: State<'_, PaneManager>, id: u64) -> Result<(), String> {
-    mgr.close(PaneId(id)).map_err(|e| e.to_string())
+fn resize_pane(app: State<'_, App>, id: u64, rows: u16, cols: u16) -> Result<(), String> {
+    app.mgr.resize(id.into(), rows, cols).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_pane(handle: AppHandle, app: State<'_, App>, id: u64) -> Result<(), String> {
+    if let Some(w) = handle.get_webview_window(&popout_label(id)) {
+        let _ = w.destroy();
+    }
+    app.close(id, false)
+}
+
+#[tauri::command]
+fn pane_view(app: State<'_, App>, id: u64) -> Option<PaneView> {
+    app.view(id)
+}
+
+#[derive(Debug, Serialize)]
+struct PaneListItem {
+    #[serde(flatten)]
+    view: PaneView,
+    /// Está numa janela destacada agora.
+    floating: bool,
+}
+
+/// Estado atual, para a interface se montar ao abrir (ou recarregar): os
+/// eventos só cobrem o que muda depois.
+#[tauri::command]
+fn list_panes(handle: AppHandle, app: State<'_, App>) -> Vec<PaneListItem> {
+    app.views(None)
+        .into_iter()
+        .map(|view| {
+            let floating = handle.get_webview_window(&popout_label(view.meta.id)).is_some();
+            PaneListItem { view, floating }
+        })
+        .collect()
+}
+
+// Comandos que chamam o `claude` levam segundos: async para não travar a
+// thread da interface.
+#[tauri::command]
+async fn mcp_status() -> connect::McpStatus {
+    connect::status(&exe_path())
+}
+
+#[tauri::command]
+async fn mcp_connect() -> Result<connect::McpStatus, String> {
+    connect::connect(&exe_path())
+}
+
+#[tauri::command]
+async fn mcp_disconnect() -> Result<connect::McpStatus, String> {
+    connect::disconnect(&exe_path())
+}
+
+#[tauri::command]
+fn app_info() -> Value {
+    json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path() })
+}
+
+fn popout_label(id: u64) -> String {
+    format!("pane-{id}")
+}
+
+/// Destaca o painel numa janela própria. O processo continua o mesmo: a
+/// janela nova faz attach e recebe o histórico.
+#[tauri::command]
+async fn popout_pane(handle: AppHandle, id: u64) -> Result<(), String> {
+    let app = handle.state::<App>();
+    let view = app.view(id).ok_or_else(|| format!("painel {id} não existe"))?;
+    let label = popout_label(id);
+    if let Some(w) = handle.get_webview_window(&label) {
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    WebviewWindowBuilder::new(&handle, &label, WebviewUrl::App(format!("index.html?pane={id}").into()))
+        .title(format!("{} — Colmeia", view.meta.title))
+        .inner_size(900.0, 560.0)
+        .min_inner_size(360.0, 220.0)
+        .build()
+        .map_err(|e| format!("não foi possível abrir a janela: {e}"))?;
+    let _ = handle.emit("pane-popped", id);
+    Ok(())
+}
+
+/// Devolve o painel ao grid fechando a janela dele (o evento de janela
+/// destruída avisa a principal).
+#[tauri::command]
+fn dock_pane(handle: AppHandle, id: u64) -> Result<(), String> {
+    match handle.get_webview_window(&popout_label(id)) {
+        Some(w) => w.destroy().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
+}
+
+/// Atende o socket de controle: hooks dos painéis e ferramentas do MCP.
+fn control_handler(handle: AppHandle) -> control::Handler {
+    Arc::new(move |req: Value| {
+        let app = handle.state::<App>();
+        match req["op"].as_str() {
+            Some("hook") => {
+                let id = req["pane"].as_u64().ok_or("pane ausente")?;
+                let Some(ev) = HookEvent::from_hook_json(&req["event"]) else { return Ok(json!({ "ignored": true })) };
+                let status = app.mgr.apply_hook(id.into(), &ev).map_err(|e| e.to_string())?;
+                Ok(json!({ "status": status }))
+            }
+            Some("tool") => {
+                let name = req["name"].as_str().ok_or("name ausente")?;
+                let cwd = req["cwd"].as_str().unwrap_or("/");
+                agents::handle(&app, name, req["args"].clone(), cwd)
+            }
+            Some("focus") => {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+                Ok(json!({}))
+            }
+            Some("ping") => Ok(json!({ "app": "colmeia", "version": env!("CARGO_PKG_VERSION") })),
+            other => Err(format!("operação desconhecida: {other:?}")),
+        }
+    })
+}
+
+fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+    f.write_all(contents)
 }
 
 pub fn run() {
+    let socket = paths::socket_path().expect("pasta de execução do Colmeia");
+    let listener = match control::bind(&socket) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // Já existe um Colmeia aberto: traz a janela dele para frente.
+            let _ = control::request(&socket, &json!({ "op": "focus" }), Duration::from_secs(2));
+            eprintln!("Colmeia já está aberto; janela existente trazida para frente.");
+            return;
+        }
+        Err(e) => panic!("não foi possível abrir o socket {}: {e}", socket.display()),
+    };
+    let hooks_settings = paths::hooks_settings_path().expect("pasta de execução do Colmeia");
+    let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path())).expect("json");
+    write_private(&hooks_settings, &settings).expect("arquivo de hooks");
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(PaneManager::new())
+        .setup(move |tauri_app| {
+            let handle = tauri_app.handle().clone();
+            let emitter = handle.clone();
+            // O ouvinte roda sob a trava do painel: só pode repassar, sem
+            // esperar nada. `emit` não bloqueia; APIs de janela podem
+            // esperar a thread principal, então vão para outra thread.
+            let mgr = Arc::new(PaneManager::with_status_listener(Arc::new(move |id, status: &Status| {
+                let _ = emitter.emit("pane-status", StatusEvent { id: id.0, status: status.clone() });
+                if matches!(status, Status::NeedsYou { .. }) {
+                    let handle = emitter.clone();
+                    std::thread::spawn(move || {
+                        if let Some(w) = handle.get_webview_window("main") {
+                            let _ = w.request_user_attention(Some(UserAttentionType::Informational));
+                        }
+                    });
+                }
+            })));
+            tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), hooks_settings.clone()));
+            control::serve(listener, control_handler(handle));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            let label = window.label();
+            match event {
+                // Fechar a janela principal fecha o app inteiro, inclusive as
+                // janelas destacadas.
+                WindowEvent::CloseRequested { .. } if label == "main" => window.app_handle().exit(0),
+                WindowEvent::Destroyed => {
+                    if let Some(id) = label.strip_prefix("pane-").and_then(|s| s.parse::<u64>().ok()) {
+                        if window.app_handle().state::<App>().view(id).is_some() {
+                            let _ = window.app_handle().emit("pane-docked", id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             default_cwd,
             list_shells,
             spawn_pane,
+            attach_pane,
             write_pane,
+            send_line,
             resize_pane,
-            close_pane
+            close_pane,
+            pane_view,
+            list_panes,
+            mcp_status,
+            mcp_connect,
+            mcp_disconnect,
+            app_info,
+            popout_pane,
+            dock_pane
         ])
-        .run(tauri::generate_context!())
-        .expect("falha ao iniciar o Colmeia");
+        .build(tauri::generate_context!())
+        .expect("falha ao iniciar o Colmeia")
+        .run(move |_, event| {
+            if let tauri::RunEvent::Exit = event {
+                let _ = fs::remove_file(paths::socket_path().unwrap_or_default());
+            }
+        });
 }

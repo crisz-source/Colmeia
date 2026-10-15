@@ -10,6 +10,11 @@ export const icons = {
   close: svg(`<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>`, 14),
   folder: svg(`<path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1Z"/>`),
   send: svg(`<path d="M2.5 8h9"/><path d="M8 4.5 11.5 8 8 11.5"/>`),
+  popout: svg(`<path d="M9 2.5h4.5V7"/><path d="M13.5 2.5 8 8"/><path d="M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3"/>`, 13),
+  dock: svg(`<rect x="2.5" y="2.5" width="11" height="11" rx="1.2"/><path d="M9.5 6.5 6.5 9.5M6.5 6.5v3h3"/>`),
+  plug: svg(`<path d="M6 2.5v3M10 2.5v3"/><path d="M4.5 5.5h7v2a3.5 3.5 0 0 1-7 0Z"/><path d="M8 11v2.5"/>`),
+  alert: svg(`<path d="M8 2.2 14 13H2Z"/><path d="M8 6.5v3"/><path d="M8 11.2v.1"/>`),
+  info: svg(`<circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.7"/><path d="M8 5v.1"/>`),
   grid: (n: number) => {
     // Pré-visualização do layout n×n.
     const gap = 1.5;

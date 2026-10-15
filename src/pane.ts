@@ -3,12 +3,23 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
-export type Launch = { kind: "shell" } | { kind: "claude" };
+export type Kind = "shell" | "claude";
 
-export interface PaneOptions {
-  launch: Launch;
-  shell: string;
+export type Status =
+  | { state: "starting" | "idle" | "working" | "done" }
+  | { state: "needs_you"; reason: "trust" | "permission" | "input"; message: string | null }
+  | { state: "exited"; code: number; signal: string | null };
+
+export interface PaneView {
+  id: number;
+  kind: Kind;
+  origin: "user" | "agent";
+  title: string;
   cwd: string;
+  name: string | null;
+  task: string | null;
+  branch: string | null;
+  status: Status;
 }
 
 export interface ExitInfo {
@@ -23,17 +34,21 @@ const THEME = {
   selectionBackground: "#f5a52455",
 };
 
-/** Um painel: um xterm.js ligado a um processo real num PTY do backend. */
+/**
+ * Um xterm.js ligado a um processo que já roda no backend. Fechar a tela
+ * (`dispose`) não mata o processo: ele pode ser religado em outra janela.
+ */
 export class TerminalPane {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
   private readonly resizeObserver: ResizeObserver;
-  private id: number | null = null;
   private resizeQueued = false;
-  private closed = false;
+  private disposed = false;
+  private exited = false;
 
   private constructor(
     private readonly host: HTMLElement,
+    readonly id: number,
     private readonly onExit: (info: ExitInfo) => void,
   ) {
     this.term = new Terminal({
@@ -45,12 +60,11 @@ export class TerminalPane {
     });
     this.term.loadAddon(this.fit);
     this.term.open(host);
-    this.fit.fit();
 
-    this.term.onData((data) => this.write(data));
-    this.term.onResize(({ rows, cols }) => {
-      if (this.id !== null) void invoke("resize_pane", { id: this.id, rows, cols });
+    this.term.onData((data) => {
+      if (!this.exited) void invoke("write_pane", { id, data });
     });
+    this.term.onResize(({ rows, cols }) => this.sendSize(rows, cols));
     // Mudar o grid ou arrastar a janela dispara dezenas de eventos; um fit
     // por frame basta.
     this.resizeObserver = new ResizeObserver(() => {
@@ -58,64 +72,60 @@ export class TerminalPane {
       this.resizeQueued = true;
       requestAnimationFrame(() => {
         this.resizeQueued = false;
-        if (!this.closed) this.fit.fit();
+        if (!this.disposed && this.host.clientWidth > 0) this.fit.fit();
       });
     });
     this.resizeObserver.observe(host);
   }
 
-  static async open(host: HTMLElement, opts: PaneOptions, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
-    const pane = new TerminalPane(host, onExit);
-    // Os canais existem antes do spawn: a primeira saída do processo pode
-    // chegar antes de o invoke devolver o id.
+  /** Liga a tela ao painel `id`: desenha o histórico e segue ao vivo. */
+  static async attach(host: HTMLElement, id: number, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
+    const pane = new TerminalPane(host, id, onExit);
+    // A saída ao vivo pode chegar antes da resposta com o histórico; ela
+    // espera numa fila para a ordem ficar histórico → ao vivo.
+    let ready = false;
+    const queue: Uint8Array[] = [];
+    let pendingExit: ExitInfo | null = null;
     const onOutput = new Channel<ArrayBuffer>();
-    onOutput.onmessage = (buf) => pane.term.write(new Uint8Array(buf));
+    onOutput.onmessage = (buf) => {
+      const bytes = new Uint8Array(buf);
+      if (ready) pane.term.write(bytes);
+      else queue.push(bytes);
+    };
     const onExitCh = new Channel<ExitInfo>();
-    onExitCh.onmessage = (info) => pane.handleExit(info);
+    onExitCh.onmessage = (info) => (ready ? pane.handleExit(info) : (pendingExit = info));
 
-    try {
-      pane.id = await invoke<number>("spawn_pane", {
-        launch: opts.launch,
-        shell: opts.shell,
-        cwd: opts.cwd,
-        rows: pane.term.rows,
-        cols: pane.term.cols,
-        onOutput,
-        onExit: onExitCh,
-      });
-    } catch (err) {
-      pane.term.write(`\x1b[31mNão foi possível iniciar: ${String(err)}\x1b[0m\r\n`);
-      throw err;
-    }
+    const history = await invoke<ArrayBuffer>("attach_pane", { id, onOutput, onExit: onExitCh });
+    pane.term.write(new Uint8Array(history));
+    queue.forEach((b) => pane.term.write(b));
+    ready = true;
+    if (pendingExit) pane.handleExit(pendingExit);
+    if (host.clientWidth > 0) pane.fit.fit();
+    pane.sendSize(pane.term.rows, pane.term.cols);
     return pane;
-  }
-
-  get alive(): boolean {
-    return this.id !== null;
-  }
-
-  write(data: string): void {
-    if (this.id !== null) void invoke("write_pane", { id: this.id, data });
   }
 
   focus(): void {
     this.term.focus();
   }
 
+  private sendSize(rows: number, cols: number): void {
+    if (!this.exited && !this.disposed) void invoke("resize_pane", { id: this.id, rows, cols }).catch(() => undefined);
+  }
+
   private handleExit(info: ExitInfo): void {
+    if (this.exited) return;
+    this.exited = true;
     const why = info.signal ? `sinal ${info.signal}` : `código ${info.code}`;
     this.term.write(`\r\n\x1b[2m[processo encerrado: ${why}]\x1b[0m\r\n`);
-    this.id = null;
     this.onExit(info);
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
-    this.closed = true;
+  /** Solta a tela; o processo continua no backend. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.resizeObserver.disconnect();
-    const id = this.id;
-    this.id = null;
-    if (id !== null) await invoke("close_pane", { id }).catch(() => undefined);
     this.term.dispose();
     this.host.replaceChildren();
   }

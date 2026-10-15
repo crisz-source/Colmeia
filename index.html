@@ -6,7 +6,7 @@
     <title>Colmeia</title>
   </head>
   <body>
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
 
       <section class="group">
@@ -40,25 +40,47 @@
         </form>
       </section>
 
+      <section class="group" id="agents-group" hidden>
+        <h2>Agentes</h2>
+        <div class="agents-summary" id="agents-summary"></div>
+        <div class="alert" id="needs-you" hidden></div>
+        <ul class="agents" id="agents"></ul>
+      </section>
+
       <section class="group group-grow">
         <h2>Projetos <button type="button" class="h-action" id="add-project" aria-label="Adicionar pasta" title="Adicionar pasta"><span class="ico" data-icon="plus"></span></button></h2>
         <ul class="projects" id="projects"></ul>
       </section>
 
       <footer class="foot">
-        <div class="agent-card">
+        <div class="agent-card" id="connect-card">
           <span class="agent-mark" id="agent-mark"></span>
-          <div>
-            <div class="agent-title">Claude</div>
-            <div class="agent-sub">Integração ainda não conectada</div>
+          <div class="agent-text">
+            <div class="agent-title" id="connect-title">Claude</div>
+            <div class="agent-sub" id="connect-sub">verificando…</div>
           </div>
         </div>
-        <div class="foot-line"><span id="where"></span><span id="count"></span></div>
+        <div class="connect-actions" id="connect-actions"></div>
+        <div class="foot-line">
+          <span id="where"></span>
+          <span class="foot-right"><span id="count"></span><button type="button" class="h-action" id="about-btn" aria-label="Sobre o Colmeia" title="Sobre o Colmeia"><span class="ico" data-icon="info"></span></button></span>
+        </div>
         <div class="foot-msg" id="msg" role="status"></div>
       </footer>
     </aside>
 
     <main class="workspace" id="workspace"></main>
+
+    <dialog class="about" id="about">
+      <form method="dialog">
+        <h1><span class="brand-mark" id="about-mark"></span>Colmeia <span class="h-note" id="about-version"></span></h1>
+        <p>Grid de terminais reais para rodar vários agentes Claude lado a lado.</p>
+        <h2>Componentes de terceiros</h2>
+        <pre id="about-licenses"></pre>
+        <button type="submit" class="btn">Fechar</button>
+      </form>
+    </dialog>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

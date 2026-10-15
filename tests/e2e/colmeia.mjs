@@ -1,0 +1,380 @@
+// Teste ponta a ponta do Colmeia: interface (WebDriver/tauri-driver) e MCP
+// (o próprio `colmeia mcp`, falando JSON-RPC por stdio).
+// Rodado por scripts/e2e-webdriver.sh, que prepara Xvfb, D-Bus isolado,
+// XDG_RUNTIME_DIR e CLAUDE_CONFIG_DIR temporários e o Claude simulado.
+import { execFileSync, execSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const BIN = process.env.COLMEIA_BIN;
+const OUT = process.env.E2E_OUT;
+const TMP = process.env.E2E_TMP;
+const DRIVER = "http://127.0.0.1:4444";
+// Chave fixa do W3C WebDriver para referência de elemento.
+const EL = "element-6066-11e4-a52e-4f735466cecf";
+// Tecla Enter no protocolo WebDriver.
+const ENTER = "\uE007";
+
+let session;
+let failures = 0;
+const results = [];
+
+// ---------- WebDriver ----------
+async function wd(method, path, body) {
+  const res = await fetch(`${DRIVER}${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${JSON.stringify(json.value)}`);
+  return json.value;
+}
+const s = (p) => `/session/${session}${p}`;
+const find = async (css) => (await wd("POST", s("/element"), { using: "css selector", value: css }))[EL];
+const click = async (css) => wd("POST", s(`/element/${await find(css)}/click`), {});
+const type = async (css, text) => wd("POST", s(`/element/${await find(css)}/value`), { text });
+const js = (script, ...args) => wd("POST", s("/execute/sync"), { script, args });
+const shot = async (name) => writeFileSync(join(OUT, `${name}.png`), Buffer.from(await wd("GET", s("/screenshot")), "base64"));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(what, fn, timeoutMs = 15000) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < timeoutMs) {
+    try {
+      last = await fn();
+    } catch (e) {
+      last = `erro: ${e.message}`;
+    }
+    if (last && !String(last).startsWith("erro:")) return Date.now() - t0;
+    await sleep(150);
+  }
+  throw new Error(`timeout esperando: ${what} (último valor: ${JSON.stringify(last)})`);
+}
+
+async function check(name, fn) {
+  try {
+    const detail = await fn();
+    results.push(`✅ ${name}${detail ? ` — ${detail}` : ""}`);
+    console.log(results.at(-1));
+  } catch (e) {
+    failures++;
+    results.push(`❌ ${name}\n   ${e.message}`);
+    console.log(results.at(-1));
+    await shot(`falha-${name.replace(/\W+/g, "-").slice(0, 60)}`).catch(() => {});
+  }
+}
+
+// ---------- Leitura da interface ----------
+const tabIds = () => js("return [...new Set([...document.querySelectorAll('[data-pane-tab]')].map(t => +t.dataset.paneTab))]");
+const textOf = (id) => js(`return document.querySelector('[data-pane-host="${id}"] .xterm-rows')?.textContent ?? ''`);
+const badgeOf = (id) => js(`return document.querySelector('[data-pane-tab="${id}"] .badge')?.dataset.state ?? null`);
+const msg = () => js("return document.querySelector('#msg').textContent");
+const typeInPane = async (id, text) => {
+  await click(`[data-pane-host="${id}"] .xterm-screen`);
+  await wd("POST", s(`/element/${await find(`[data-pane-host="${id}"] .xterm-helper-textarea`)}/value`), { text });
+};
+
+// ---------- Processos ----------
+function appPid() {
+  return execSync(`pgrep -fx '${BIN}' || true`).toString().trim().split("\n")[0];
+}
+function paneProcs() {
+  const app = appPid();
+  if (!app) return [];
+  return execSync(`ps -o args= --ppid ${app} || true`).toString().trim().split("\n").filter((l) => l && !l.includes("WebKit"));
+}
+
+// ---------- Cliente MCP ----------
+class Mcp {
+  constructor(cwd) {
+    this.proc = spawn(BIN, ["mcp"], { cwd, stdio: ["pipe", "pipe", "inherit"] });
+    this.pending = new Map();
+    this.next = 1;
+    createInterface({ input: this.proc.stdout }).on("line", (line) => {
+      const m = JSON.parse(line);
+      this.pending.get(m.id)?.(m);
+      this.pending.delete(m.id);
+    });
+  }
+  request(method, params) {
+    const id = this.next++;
+    this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`MCP ${method} sem resposta`)), 120000);
+      this.pending.set(id, (m) => {
+        clearTimeout(t);
+        resolve(m);
+      });
+    });
+  }
+  notify(method) {
+    this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method }) + "\n");
+  }
+  async call(name, args = {}) {
+    const m = await this.request("tools/call", { name, arguments: args });
+    if (m.error) throw new Error(`erro JSON-RPC: ${m.error.message}`);
+    return m.result;
+  }
+  async ok(name, args) {
+    const r = await this.call(name, args);
+    if (r.isError) throw new Error(`${name} falhou: ${r.content[0].text}`);
+    return r.structuredContent;
+  }
+}
+
+// ---------- Cenário ----------
+const repo = join(TMP, "projeto");
+const untrusted = join(TMP, "untrusted-pasta");
+mkdirSync(repo, { recursive: true });
+mkdirSync(untrusted, { recursive: true });
+execFileSync("git", ["-C", repo, "init", "-q"]);
+execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+
+session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
+const mcp = new Mcp(repo);
+let userShell, userClaude, agents;
+
+try {
+  await check("abre vazio, com shells e 'não conectado'", async () => {
+    await until("estado vazio", () => js("return !!document.querySelector('.empty-state button')"));
+    await until("shells", () => js("return document.querySelectorAll('#shells button').length > 0"));
+    await until("status da conexão", async () => (await js("return document.querySelector('#connect-sub').textContent")) === "não conectado");
+    await shot("01-vazio");
+  });
+
+  await check("Shell e Claude abrem abas com processo real; Claude ganha status", async () => {
+    await click('#launch [data-kind="shell"]');
+    await until("1 aba", async () => (await tabIds()).length === 1);
+    userShell = (await tabIds())[0];
+    await click('#launch [data-kind="claude"]');
+    await until("2 abas", async () => (await tabIds()).length === 2);
+    userClaude = (await tabIds()).find((i) => i !== userShell);
+    await until("2 processos", () => paneProcs().length === 2);
+    await until("Claude ocioso (SessionStart)", async () => (await badgeOf(userClaude)) === "idle");
+    await until("seção Agentes", () => js("return !document.querySelector('#agents-group').hidden"));
+    return `badge shell=${await badgeOf(userShell)}, claude=${await badgeOf(userClaude)}`;
+  });
+
+  await check("preset 2×2 completa até 4, em grid de tamanhos iguais", async () => {
+    await click('#layouts [data-n="2"]');
+    await until("4 abas", async () => (await tabIds()).length === 4);
+    await sleep(400);
+    const rects = await js(
+      "return [...document.querySelectorAll('[data-pane-host]')].map(h => { const r = h.closest('.dv-groupview').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] })",
+    );
+    const lefts = new Set(rects.map((r) => r[0]));
+    const tops = new Set(rects.map((r) => r[1]));
+    const widths = rects.map((r) => r[2]);
+    if (lefts.size !== 2 || tops.size !== 2) throw new Error(`não é 2×2: ${JSON.stringify(rects)}`);
+    if (Math.max(...widths) - Math.min(...widths) > 4) throw new Error(`larguras desiguais: ${widths}`);
+    await shot("02-grid-2x2");
+    return `grupos ${JSON.stringify(rects)}`;
+  });
+
+  await check("enviar a todos chega aos shells e aos Claudes", async () => {
+    await type("#broadcast input", "echo eco-$COLMEIA_PANE_ID");
+    await click('#broadcast button[type="submit"]');
+    await until("eco no shell", async () => (await textOf(userShell)).includes(`eco-${userShell}`));
+    await until("Claude concluiu a linha", async () => (await badgeOf(userClaude)) === "done");
+  });
+
+  await check("fechar pela aba encerra o processo", async () => {
+    const before = paneProcs().length;
+    const victim = (await tabIds()).find((i) => i !== userShell && i !== userClaude);
+    await click(`[data-pane-tab="${victim}"] [data-act="close"]`);
+    await until("aba some", async () => !(await tabIds()).includes(victim));
+    await until("processo some", () => paneProcs().length === before - 1, 5000);
+  });
+
+  await check("MCP: initialize e as seis ferramentas", async () => {
+    const init = await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "0" } });
+    mcp.notify("notifications/initialized");
+    const list = await mcp.request("tools/list", {});
+    return `${init.result.protocolVersion}; ${list.result.tools.map((t) => t.name).join(", ")}`;
+  });
+
+  await check("spawn_agents abre 3 agentes, cada um com sua tarefa", async () => {
+    const r = await mcp.ok("spawn_agents", {
+      agents: [
+        { task: "tarefa A", name: "agente-a" },
+        { task: "tarefa B PERMISSAO", name: "agente-b" },
+        { task: "tarefa C", name: "agente-c" },
+      ],
+    });
+    agents = Object.fromEntries(r.agents.map((a) => [a.name.slice(-1), a.id]));
+    await until("3 abas novas", async () => {
+      const ids = await tabIds();
+      return ["a", "b", "c"].every((k) => ids.includes(agents[k]));
+    });
+    await until("tarefa no painel", async () => (await textOf(agents.a)).includes("tarefa A"));
+    const titles = await js("return [...document.querySelectorAll('.ctab-title')].map(t => t.textContent)");
+    return `ids ${JSON.stringify(agents)}; títulos ${titles.filter((t) => t.startsWith("agente")).join(", ")}`;
+  });
+
+  await check("wait_for_agents: dois concluídos, um precisa de você", async () => {
+    const r = await mcp.ok("wait_for_agents", { ids: Object.values(agents), timeout_seconds: 30 });
+    const st = Object.fromEntries(r.agents.map((a) => [a.name, a.status.state]));
+    if (!r.settled) throw new Error(`não assentou: ${JSON.stringify(st)}`);
+    if (st["agente-a"] !== "done" || st["agente-c"] !== "done" || st["agente-b"] !== "needs_you") throw new Error(JSON.stringify(st));
+    if (r.needs_you[0] !== agents.b) throw new Error(`needs_you: ${r.needs_you}`);
+    return JSON.stringify(st);
+  });
+
+  await check("barra lateral mostra progresso e o alerta 'precisa de você'", async () => {
+    await until("alerta", () => js("return !document.querySelector('#needs-you').hidden"));
+    const summary = await js("return document.querySelector('#agents-summary').textContent");
+    const alert = await js("return document.querySelector('.alert-text').textContent");
+    if (!summary.includes("1 precisa de você")) throw new Error(summary);
+    if (!alert.includes("agente-b") || !alert.includes("permissão")) throw new Error(alert);
+    if ((await badgeOf(agents.b)) !== "needs_you") throw new Error(`badge ${await badgeOf(agents.b)}`);
+    await shot("03-precisa-de-voce");
+    return `"${summary}" / "${alert}"`;
+  });
+
+  await check("'Ir' leva ao painel, e só o usuário responde", async () => {
+    await click(".alert-item");
+    await until("aba do agente-b ativa", () => js(`return !!document.querySelector('.dv-active-tab [data-pane-tab="${agents.b}"]')`));
+    await typeInPane(agents.b, ENTER);
+    // "Precisa de você" conta como assentado: espera sair dele antes do wait.
+    await until("agente-b voltou a trabalhar", async () => (await badgeOf(agents.b)) !== "needs_you");
+    const r = await mcp.ok("wait_for_agents", { ids: [agents.b], timeout_seconds: 20 });
+    if (r.agents[0].status.state !== "done") throw new Error(JSON.stringify(r.agents[0].status));
+    await until("alerta some", () => js("return document.querySelector('#needs-you').hidden"));
+  });
+
+  await check("read_agent_result devolve a resposta final do agente", async () => {
+    const r = await mcp.ok("read_agent_result", { id: agents.b });
+    if (r.result !== "feito: tarefa B PERMISSAO") throw new Error(JSON.stringify(r));
+    return `"${r.result}"`;
+  });
+
+  await check("send_to_agent manda nova instrução", async () => {
+    await mcp.ok("send_to_agent", { id: agents.a, text: "mais uma coisa" });
+    await until("agente-a trabalhando de novo", async () => (await mcp.ok("read_agent_result", { id: agents.a })).result === "feito: mais uma coisa", 20000);
+  });
+
+  await check("MCP não controla terminal aberto pelo usuário", async () => {
+    const r = await mcp.call("read_agent_result", { id: userShell });
+    if (!r.isError || !r.content[0].text.includes("não foi aberto pelo MCP")) throw new Error(JSON.stringify(r));
+    const w = await mcp.call("send_to_agent", { id: userClaude, text: "x" });
+    if (!w.isError) throw new Error("send_to_agent aceitou o Claude do usuário");
+    return r.content[0].text;
+  });
+
+  await check("close_agent fecha o painel do agente", async () => {
+    await mcp.ok("close_agent", { id: agents.c });
+    await until("aba some", async () => !(await tabIds()).includes(agents.c));
+    const l = await mcp.ok("list_agents");
+    if (l.agents.some((a) => a.id === agents.c)) throw new Error("ainda listado");
+  });
+
+  await check("worktree=true dá a cada agente seu próprio branch", async () => {
+    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa wt", name: "wt-teste" }], worktree: true, cwd: repo });
+    const a = r.agents[0];
+    const branches = execFileSync("git", ["-C", repo, "branch", "--list", "colmeia/*"]).toString();
+    if (!branches.includes("colmeia/wt-teste") || !existsSync(join(a.cwd, ".git"))) throw new Error(`${branches} ${a.cwd}`);
+    await mcp.ok("wait_for_agents", { ids: [a.id], timeout_seconds: 20 });
+    await mcp.ok("close_agent", { id: a.id });
+    return `${a.branch} em ${a.cwd}`;
+  });
+
+  await check("diálogo de confiança: precisa de você até o usuário responder", async () => {
+    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa T", name: "confianca" }], cwd: untrusted });
+    const id = r.agents[0].id;
+    const w = await mcp.ok("wait_for_agents", { ids: [id], timeout_seconds: 15 });
+    const st = w.agents[0].status;
+    if (st.state !== "needs_you" || st.reason !== "trust") throw new Error(JSON.stringify(st));
+    await until("alerta de confiança", async () => (await js("return document.querySelector('.alert-text')?.textContent ?? ''")).includes("confiar na pasta"));
+    await typeInPane(id, ENTER);
+    await until("saiu do diálogo", async () => (await badgeOf(id)) !== "needs_you");
+    const done = await mcp.ok("wait_for_agents", { ids: [id], timeout_seconds: 20 });
+    if (done.agents[0].status.state !== "done") throw new Error(JSON.stringify(done.agents[0].status));
+    await mcp.ok("close_agent", { id });
+    return "needs_you(trust) → Enter → done";
+  });
+
+  await check("destacar em janela própria e devolver ao grid, sem perder o processo", async () => {
+    const main = await wd("GET", s("/window"));
+    const pid = paneProcs().length;
+    await click(`[data-pane-tab="${userShell}"] [data-act="pop"]`);
+    await until("2 janelas", async () => (await wd("GET", s("/window/handles"))).length === 2);
+    await until("saiu do grid", async () => !(await tabIds()).includes(userShell));
+    const other = (await wd("GET", s("/window/handles"))).find((h) => h !== main);
+    await wd("POST", s("/window"), { handle: other });
+    await until("histórico na janela nova", () => js(`return document.querySelector('.xterm-rows')?.textContent.includes('eco-${userShell}')`));
+    const title = await js("return document.querySelector('.popout-title').textContent");
+    await shot("04-janela-destacada");
+    await click("#dock");
+    await wd("POST", s("/window"), { handle: main });
+    await until("1 janela", async () => (await wd("GET", s("/window/handles"))).length === 1);
+    await until("voltou ao grid", async () => (await tabIds()).includes(userShell));
+    await until("histórico de volta", async () => (await textOf(userShell)).includes(`eco-${userShell}`));
+    if (paneProcs().length !== pid) throw new Error("o processo mudou");
+    return `janela "${title}"`;
+  });
+
+  await check("recarregar a interface reconstrói o grid a partir do backend", async () => {
+    const before = (await tabIds()).sort();
+    const r = await mcp.ok("spawn_agents", { agents: [{ task: "durante o recarregamento", name: "recarga" }] });
+    // A marca some quando a página nova carrega: sem ela, a espera abaixo
+    // poderia ser satisfeita pela página antiga.
+    await until("aba nova na página antiga", async () => (await tabIds()).includes(r.agents[0].id));
+    await js("window.__antiga = true; setTimeout(() => location.reload(), 0); return true");
+    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#shells button')"), 20000);
+    await until("grid de volta", async () => (await tabIds()).length === before.length + 1, 20000);
+    const after = (await tabIds()).sort();
+    if (!after.includes(r.agents[0].id)) throw new Error(`agente sumiu: ${after}`);
+    await until("histórico religado", async () => (await textOf(userShell)).includes(`eco-${userShell}`));
+    await mcp.ok("close_agent", { id: r.agents[0].id });
+    await until("aba some", async () => !(await tabIds()).includes(r.agents[0].id));
+    return `${after.length} painéis depois do reload`;
+  });
+
+  await check("conectar e desconectar do Claude Code (config temporária)", async () => {
+    await click("#connect-actions .btn-accent");
+    await until("conectado", async () => (await js("return document.querySelector('#connect-title').textContent")) === "Claude conectado", 40000);
+    const cfg = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "utf8"));
+    const entry = cfg.mcpServers?.colmeia;
+    if (entry?.command !== BIN || JSON.stringify(entry.args) !== '["mcp"]') throw new Error(JSON.stringify(entry));
+    await shot("05-conectado");
+    await click("#connect-actions .link");
+    await until("desconectado", async () => (await js("return document.querySelector('#connect-sub').textContent")) === "não conectado", 40000);
+    const after = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "utf8"));
+    if (after.mcpServers?.colmeia) throw new Error("registro ficou");
+    return `${entry.command} ${entry.args.join(" ")}`;
+  });
+
+  await check("segunda instância só traz a primeira para frente", async () => {
+    const t0 = Date.now();
+    const out = execFileSync(BIN, [], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
+    const ms = Date.now() - t0;
+    if (!appPid()) throw new Error("a primeira morreu");
+    return `saiu em ${ms} ms ${out.trim()}`;
+  });
+
+  await check("preset menor nunca fecha painel", async () => {
+    while ((await tabIds()).length < 5) await click('#launch [data-kind="shell"]').then(() => sleep(300));
+    const n = (await tabIds()).length;
+    await click('#layouts [data-n="2"]');
+    await sleep(300);
+    if ((await tabIds()).length !== n) throw new Error("fechou painel");
+    return `"${await msg()}"`;
+  });
+
+  await check("backend recusa shell fora de /etc/shells", async () => {
+    const err = await js(`return window.__TAURI_INTERNALS__.invoke("spawn_pane", { kind: "shell", shell: "/usr/bin/python3", cwd: "/" }).then(() => "ACEITO", (e) => String(e));`);
+    if (!String(err).includes("não está entre os shells instalados")) throw new Error(err);
+    return err;
+  });
+
+  await shot("06-final");
+} finally {
+  mcp.proc.kill();
+  await wd("DELETE", s("")).catch(() => {});
+}
+
+console.log(failures ? `\n${failures} falha(s). Screenshots em ${OUT}` : `\nTudo passou (${results.length}). Screenshots em ${OUT}`);
+process.exit(failures ? 1 : 0);

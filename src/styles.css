@@ -11,6 +11,7 @@
   --accent: #f5a524;
   --accent-soft: #f5a5241f;
   --danger: #e5634d;
+  --ok: #7bbf6a;
   --radius: 7px;
   color-scheme: dark;
 }
@@ -355,11 +356,124 @@ button:focus-visible {
 /* ---------- Área de trabalho ---------- */
 
 .workspace {
-  display: grid;
+  position: relative;
   flex: 1;
-  gap: 6px;
   min-width: 0;
-  padding: 6px;
+}
+
+/* Tema do dockview nas cores do Colmeia. :root aumenta a especificidade
+   sobre o CSS que o dockview injeta. */
+:root .dockview-theme-dark {
+  --dv-group-view-background-color: #14110d;
+  --dv-tabs-and-actions-container-background-color: var(--side);
+  --dv-activegroup-visiblepanel-tab-background-color: #14110d;
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--side);
+  --dv-inactivegroup-visiblepanel-tab-background-color: #14110d;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--side);
+  --dv-activegroup-visiblepanel-tab-color: var(--text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--muted);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--faint);
+  --dv-tab-divider-color: var(--border);
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-drag-over-background-color: #f5a52426;
+  --dv-drag-over-border-color: var(--accent);
+  --dv-active-sash-color: var(--accent);
+  --dv-sash-color: transparent;
+  --dv-icon-hover-background-color: var(--hover);
+  background: var(--bg);
+}
+
+.term-host {
+  width: 100%;
+  height: 100%;
+  padding: 4px 0 0 6px;
+  box-sizing: border-box;
+  background: #14110d;
+}
+
+/* Aba de painel */
+.ctab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  white-space: nowrap;
+}
+
+.ctab-title {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctab-btn {
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.ctab-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Indicador de status: abas, lista de agentes e janela destacada */
+.badge {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.badge[data-state="shell"] {
+  background: var(--border-strong);
+}
+
+.badge[data-state="starting"],
+.badge[data-state="idle"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.badge[data-state="working"] {
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.badge[data-state="done"] {
+  background: var(--ok);
+}
+
+.badge[data-state="needs_you"] {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px #e5634d33;
+}
+
+.badge[data-state="exited"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--faint);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge[data-state="working"] {
+    animation: none;
+  }
 }
 
 .empty-state {
@@ -368,6 +482,7 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 12px;
+  height: 100%;
   color: var(--muted);
 }
 
@@ -400,82 +515,244 @@ button:focus-visible {
   border-color: var(--accent);
 }
 
-.pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: #14110d;
-  overflow: hidden;
+/* ---------- Agentes ---------- */
+
+.h-note {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
-.pane.focused {
-  border-color: var(--border-strong);
-}
-
-.pane-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 26px;
-  padding: 0 4px 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--side);
+.agents-summary {
+  margin: -3px 0 7px;
   color: var(--muted);
   font-size: 12px;
 }
 
-.pane.focused .pane-head {
-  color: var(--text);
+.agents-summary:empty {
+  display: none;
 }
 
-.pane-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--faint);
+.agents {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.pane.focused .pane-dot {
-  background: var(--accent);
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
 }
 
-.pane.exited .pane-dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--faint);
+.agent-row:hover {
+  background: var(--raised);
 }
 
-.pane.exited .pane-title {
-  text-decoration: line-through;
-  text-decoration-color: var(--faint);
-}
-
-.pane-title {
+.agent-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pane-close {
-  display: inline-flex;
-  padding: 3px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--faint);
+.agent-state {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.alert {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.alert-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #e5634d66;
+  border-radius: var(--radius);
+  background: #e5634d1a;
+  text-align: left;
   cursor: pointer;
 }
 
-.pane-close:hover {
-  background: var(--hover);
+.alert-item .ico {
+  color: var(--danger);
+}
+
+.alert-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.alert-go {
+  color: var(--danger);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* ---------- Conexão e rodapé ---------- */
+
+.agent-card[data-state="connected"] .agent-mark {
+  color: var(--accent);
+}
+
+.agent-text {
+  min-width: 0;
+}
+
+.connect-actions {
+  padding: 0 14px 10px;
+}
+
+.connect-actions:empty {
+  display: none;
+}
+
+.btn-accent {
+  width: 100%;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.btn-accent:hover {
+  background: #f5a52433;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link:hover {
   color: var(--text);
 }
 
-.pane-body {
+.foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- Sobre ---------- */
+
+.about {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  padding: 20px 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--side);
+  color: var(--text);
+}
+
+.about::backdrop {
+  background: #0008;
+}
+
+.about h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.about h2 {
+  margin: 16px 0 6px;
+  color: var(--faint);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.about pre {
+  max-height: 46vh;
+  overflow: auto;
+  margin: 0 0 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+  font: 11px/1.5 "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  white-space: pre-wrap;
+}
+
+.about .btn {
+  width: auto;
+  padding: 0 16px;
+}
+
+/* ---------- Janela destacada ---------- */
+
+body.popout {
+  flex-direction: column;
+}
+
+.popout-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 38px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--side);
+}
+
+.popout-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.popout-state {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.popout-head .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+}
+
+.popout-body {
   flex: 1;
   min-height: 0;
-  padding: 4px 0 0 6px;
 }

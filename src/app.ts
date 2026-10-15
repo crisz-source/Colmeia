@@ -1,0 +1,346 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
+import { icons } from "./icons";
+import type { Kind, PaneView, Status } from "./pane";
+import { basename, Projects } from "./projects";
+import { progress, statusLabel } from "./status";
+import { MAX_PANES, Workspace } from "./workspace";
+
+interface ShellInfo {
+  name: string;
+  path: string;
+}
+
+interface McpStatus {
+  connected: boolean;
+  points_here: boolean;
+  command: string | null;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+
+// Preferências da interface: perder isso não quebra nada.
+const prefs = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(`colmeia.${key}`);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(`colmeia.${key}`, value);
+    } catch {
+      /* ignora */
+    }
+  },
+};
+
+const state = {
+  home: "/",
+  shells: [] as ShellInfo[],
+  shell: "",
+  kind: (prefs.get("kind") === "shell" ? "shell" : "claude") as Kind,
+  mcp: null as McpStatus | null,
+  mcpBusy: false,
+};
+
+let msgTimer = 0;
+function say(text: string): void {
+  const el = $("#msg");
+  el.textContent = text;
+  clearTimeout(msgTimer);
+  msgTimer = window.setTimeout(() => (el.textContent = ""), 7000);
+}
+
+let workspace: Workspace;
+let projects: Projects;
+
+async function openPanes(n: number): Promise<number> {
+  const cwd = projects.active ?? state.home;
+  let opened = 0;
+  for (let i = 0; i < n; i++) {
+    if (workspace.count >= MAX_PANES) break;
+    try {
+      const view = await invoke<PaneView>("spawn_pane", { kind: state.kind, shell: state.shell, cwd });
+      await workspace.add(view);
+      opened++;
+    } catch (e) {
+      say(`Não foi possível abrir: ${e}`);
+      break;
+    }
+  }
+  if (opened < n && workspace.count >= MAX_PANES) {
+    say(`Limite de ${MAX_PANES} painéis: ${opened === 0 ? "nenhum aberto" : `abri ${opened} de ${n}`}.`);
+  }
+  return opened;
+}
+
+// --- Shell -------------------------------------------------------------
+function renderShells(): void {
+  $("#shells").replaceChildren(
+    ...state.shells.map((s) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(s.path === state.shell));
+      b.title = s.path;
+      b.textContent = s.name;
+      b.addEventListener("click", () => {
+        state.shell = s.path;
+        prefs.set("shell", s.path);
+        renderShells();
+      });
+      return b;
+    }),
+  );
+}
+
+// --- Abrir e layout ------------------------------------------------------
+function renderLaunch(): void {
+  document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) => {
+    b.setAttribute("aria-checked", String(b.dataset.kind === state.kind));
+  });
+}
+
+function wireLaunchAndLayout(): void {
+  // Clicar escolhe o tipo (usado pelos presets) e já abre um terminal dele.
+  document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.kind = b.dataset.kind as Kind;
+      prefs.set("kind", state.kind);
+      renderLaunch();
+      void openPanes(1);
+    }),
+  );
+
+  document.querySelectorAll<HTMLButtonElement>("#layouts [data-n]").forEach((b) => {
+    const n = Number(b.dataset.n);
+    b.innerHTML = icons.grid(n);
+    b.addEventListener("click", async () => {
+      const target = n * n;
+      // Preset completa e reorganiza; nunca fecha painel aberto.
+      if (workspace.count > target) {
+        say(`Já há ${workspace.count} painéis abertos. Feche alguns para usar um grid menor.`);
+        return;
+      }
+      await openPanes(target - workspace.count);
+      workspace.arrange(n);
+    });
+  });
+}
+
+// --- Central -----------------------------------------------------------
+function wireBroadcast(): void {
+  $<HTMLFormElement>("#broadcast").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = (e.target as HTMLFormElement).elements.namedItem("text") as HTMLInputElement;
+    const text = input.value;
+    if (!text.trim()) return;
+    const n = workspace.broadcast(text);
+    say(n ? `Enviado a ${n} painel(is).` : "Nenhum painel ativo.");
+    if (n) input.value = "";
+  });
+}
+
+// --- Agentes -----------------------------------------------------------
+function renderAgents(): void {
+  const views = workspace.views().filter((v) => v.kind === "claude");
+  $("#agents-group").hidden = views.length === 0;
+  const p = progress(views);
+  const parts = [`${p.done} de ${p.total} concluído${p.total === 1 ? "" : "s"}`];
+  if (p.needsYou) parts.push(`${p.needsYou} precisa${p.needsYou === 1 ? "" : "m"} de você`);
+  $("#agents-summary").textContent = views.length ? parts.join(" · ") : "";
+
+  const needing = views.filter((v) => v.status.state === "needs_you");
+  const alert = $("#needs-you");
+  alert.hidden = needing.length === 0;
+  alert.replaceChildren(
+    ...needing.map((v) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "alert-item";
+      b.innerHTML = `<span class="ico" data-icon="alert"></span><span class="alert-text"></span><span class="alert-go">Ir</span>`;
+      b.querySelector(".alert-text")!.textContent = `${v.name ?? v.title}: ${statusLabel(v.status).replace("precisa de você: ", "")}`;
+      b.addEventListener("click", () => workspace.focus(v.id));
+      return b;
+    }),
+  );
+
+  $("#agents").replaceChildren(
+    ...views.map((v) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<button type="button" class="agent-row"><span class="badge" aria-hidden="true"></span><span class="agent-name"></span><span class="agent-state"></span></button>`;
+      li.querySelector<HTMLElement>(".badge")!.dataset.state = v.status.state;
+      li.querySelector(".agent-name")!.textContent = v.name ?? v.title;
+      li.querySelector(".agent-state")!.textContent = shortState(v.status);
+      li.querySelector<HTMLButtonElement>(".agent-row")!.title = v.task ?? v.title;
+      li.querySelector("button")!.addEventListener("click", () => workspace.focus(v.id));
+      return li;
+    }),
+  );
+  paintIcons($("#agents-group"));
+}
+
+function shortState(s: Status): string {
+  return s.state === "needs_you" ? "precisa de você" : statusLabel(s).replace(/ \(.*\)$/, "");
+}
+
+// --- Projetos ----------------------------------------------------------
+function renderProjects(): void {
+  const ul = $("#projects");
+  if (projects.all.length === 0) {
+    ul.innerHTML = `<li class="projects-empty">Nenhuma pasta ainda. Clique em + para adicionar.</li>`;
+  } else {
+    ul.replaceChildren(
+      ...projects.all.map((path) => {
+        const li = document.createElement("li");
+        li.className = "project" + (path === projects.active ? " active" : "");
+        li.innerHTML = `
+          <button type="button" class="project-pick"><span class="ico" data-icon="folder"></span><span class="project-name"></span></button>
+          <button type="button" class="project-remove" aria-label="Remover da lista">${icons.close}</button>`;
+        const pick = li.querySelector<HTMLButtonElement>(".project-pick")!;
+        pick.title = path;
+        li.querySelector(".project-name")!.textContent = basename(path);
+        pick.addEventListener("click", () => projects.select(path === projects.active ? null : path));
+        li.querySelector(".project-remove")!.addEventListener("click", () => projects.remove(path));
+        return li;
+      }),
+    );
+  }
+  paintIcons(ul);
+  renderFooter();
+}
+
+// --- Conexão com o Claude Code ------------------------------------------
+async function refreshMcp(): Promise<void> {
+  try {
+    state.mcp = await invoke<McpStatus>("mcp_status");
+  } catch {
+    state.mcp = null;
+  }
+  renderConnect();
+}
+
+async function mcpAction(cmd: "mcp_connect" | "mcp_disconnect"): Promise<void> {
+  state.mcpBusy = true;
+  renderConnect();
+  try {
+    state.mcp = await invoke<McpStatus>(cmd);
+    say(cmd === "mcp_connect" ? "Conectado. Abra uma sessão nova do Claude Code para usar o Colmeia." : "Desconectado do Claude Code.");
+  } catch (e) {
+    say(String(e));
+  } finally {
+    state.mcpBusy = false;
+    renderConnect();
+  }
+}
+
+function renderConnect(): void {
+  const title = $("#connect-title");
+  const sub = $("#connect-sub");
+  const actions = $("#connect-actions");
+  const card = $("#connect-card");
+  const m = state.mcp;
+  const agentViews = workspace.views().filter((v) => v.origin === "agent");
+  const p = progress(agentViews);
+  card.dataset.state = m?.points_here ? "connected" : "off";
+  title.textContent = m?.points_here ? "Claude conectado" : "Claude";
+
+  if (state.mcpBusy) sub.textContent = "aguarde…";
+  else if (m?.points_here) sub.textContent = p.total ? `${p.done} de ${p.total} agentes concluídos` : "aguardando instruções";
+  else if (m?.connected) sub.textContent = "registro aponta para outro caminho";
+  else sub.textContent = "não conectado";
+
+  const btn = (label: string, cmd: "mcp_connect" | "mcp_disconnect", primary: boolean) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = primary ? "btn btn-accent" : "link";
+    b.textContent = label;
+    b.disabled = state.mcpBusy;
+    b.addEventListener("click", () => void mcpAction(cmd));
+    return b;
+  };
+  if (!m?.connected) actions.replaceChildren(btn("Conectar ao Claude Code", "mcp_connect", true));
+  else if (!m.points_here) actions.replaceChildren(btn("Reconectar", "mcp_connect", true));
+  else actions.replaceChildren(btn("Desconectar", "mcp_disconnect", false));
+}
+
+// --- Rodapé ------------------------------------------------------------
+function renderFooter(): void {
+  const active = projects.active;
+  $("#where").textContent = active ? basename(active) : "Pasta pessoal (~)";
+  $("#where").title = active ?? state.home;
+  const n = workspace?.count ?? 0;
+  $("#count").textContent = n === 0 ? "" : `${n} painel(is)`;
+}
+
+function paintIcons(root: ParentNode = document): void {
+  root.querySelectorAll<HTMLElement>("[data-icon]").forEach((el) => {
+    const icon = icons[el.dataset.icon as keyof typeof icons];
+    if (typeof icon === "string") el.innerHTML = icon;
+  });
+}
+
+function wireAbout(): void {
+  const dialog = $<HTMLDialogElement>("#about");
+  $("#about-mark").innerHTML = icons.hexFilled;
+  $("#about-licenses").textContent = licenses;
+  $("#about-btn").addEventListener("click", async () => {
+    const info = await invoke<{ version: string }>("app_info");
+    $("#about-version").textContent = `v${info.version}`;
+    dialog.showModal();
+  });
+}
+
+function onChange(): void {
+  renderAgents();
+  renderConnect();
+  renderFooter();
+}
+
+export async function runMain(): Promise<void> {
+  $("#brand-mark").innerHTML = icons.hexFilled;
+  $("#agent-mark").innerHTML = icons.hex;
+  paintIcons();
+
+  projects = new Projects(() => renderProjects());
+  workspace = new Workspace($("#workspace"), {
+    onNewTerminal: () => void openPanes(1),
+    onChange,
+    onPopout: (id) => void invoke("popout_pane", { id }).catch((e) => say(String(e))),
+  });
+  wireLaunchAndLayout();
+  wireBroadcast();
+  wireAbout();
+  $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
+
+  await listen<{ id: number; status: Status }>("pane-status", (e) => workspace.setStatus(e.payload.id, e.payload.status));
+  await listen<PaneView>("pane-created", (e) => void workspace.add(e.payload));
+  await listen<number>("pane-closed", (e) => workspace.forget(e.payload));
+  await listen<number>("pane-popped", (e) => workspace.detach(e.payload));
+  await listen<number>("pane-docked", (e) => void workspace.dock(e.payload));
+  // Depois dos ouvintes: painéis criados antes desta janela carregar (ex.:
+  // agentes abertos pelo MCP logo na abertura) não chegaram por evento.
+  for (const item of await invoke<(PaneView & { floating: boolean })[]>("list_panes")) {
+    if (item.floating) workspace.addFloating(item);
+    else await workspace.add(item);
+  }
+
+  const [home, shells] = await Promise.all([
+    invoke<string>("default_cwd"),
+    invoke<{ shells: ShellInfo[]; default: string | null }>("list_shells"),
+  ]);
+  state.home = home;
+  state.shells = shells.shells;
+  const saved = prefs.get("shell");
+  state.shell = shells.shells.some((s) => s.path === saved) ? saved! : (shells.default ?? "");
+  if (!state.shell) say("Nenhum shell interativo (bash, zsh, fish…) encontrado em /etc/shells.");
+  renderShells();
+  renderLaunch();
+  renderProjects();
+  onChange();
+  void refreshMcp();
+}

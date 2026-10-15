@@ -339,6 +339,7 @@ name = "colmeia"
 version = "0.1.0"
 dependencies = [
  "colmeia-core",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
@@ -352,6 +353,8 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "portable-pty",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

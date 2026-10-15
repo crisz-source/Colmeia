@@ -1,18 +1,47 @@
 # Colmeia
 
-Grid de terminais reais para rodar vários agentes Claude lado a lado.
-App desktop em Tauri 2 (Rust + WebKitGTK), Linux.
+Grid de terminais reais para rodar vários agentes Claude Code lado a lado,
+e para o próprio Claude dividir um trabalho entre vários agentes enquanto
+você assiste. App desktop em Tauri 2 (Rust + WebKitGTK), Linux.
 
-> Em desenvolvimento. Fase atual: **F1**, grid de até 16 terminais (shell, Claude ou comando livre), presets 2×2/3×3/4×4, projetos e envio a todos os painéis.
+## O que faz
+
+- **Terminais reais** (PTY) com shell ou Claude Code; cada um roda
+  independente: um processo travado não afeta os outros.
+- **Grid flexível:** arraste abas para dividir, redimensione, empilhe;
+  presets 1, 2×2, 3×3 e 4×4 com um clique (até 16 painéis).
+- **Projetos:** escolha a pasta antes de abrir os terminais.
+- **Janela própria:** destaque um painel (botão ⧉ ou arrastando a aba para
+  fora) e devolva ao grid, sem reiniciar o processo.
+- **Status dos agentes:** cada aba do Claude mostra *trabalhando*,
+  *concluído* ou *precisa de você*; a barra lateral mostra o progresso e
+  leva você ao agente que espera resposta. O diálogo "Do you trust this
+  folder?" só você responde.
+- **Orquestração:** clique em **Conectar ao Claude Code** e, numa sessão nova
+  do Claude, peça por exemplo: *"Usando o Colmeia, abra 5 agentes e dê a cada
+  um um arquivo de teste diferente para corrigir"*. O Colmeia abre os
+  agentes no grid; o Claude espera todos e lê os resultados.
+
+## Como funciona a integração com o Claude Code
+
+- **Status:** os Claudes abertos pelo Colmeia recebem hooks via
+  `claude --settings <arquivo temporário>`. O seu `~/.claude/settings.json`
+  não é alterado.
+- **Conectar:** registra o servidor MCP com o comando oficial
+  `claude mcp add --transport stdio --scope user colmeia -- <colmeia> mcp`.
+  **Desconectar** desfaz com `claude mcp remove`.
+- O MCP só controla os agentes que ele mesmo abriu; terminais abertos por
+  você ficam fora do alcance dele.
 
 ## Estrutura
 
 | Caminho | O que é |
 |---|---|
-| `crates/colmeia-core` | Núcleo sem interface: PTYs, painéis, histórico, encerramento de processos |
-| `src-tauri` | App Tauri: expõe o core como comandos para a interface |
-| `src` | Interface (TypeScript + xterm.js) |
-| `docs/worklog` | Registro de decisões, problemas e testes de cada fase |
+| `crates/colmeia-core` | Núcleo sem interface: PTYs, histórico, `attach`, status e detector do diálogo de confiança |
+| `src-tauri` | App Tauri; também os subcomandos `colmeia hook` e `colmeia mcp` |
+| `src` | Interface (TypeScript, xterm.js, dockview) |
+| `tests/e2e` | Testes ponta a ponta (WebDriver) e o Claude simulado |
+| `docs/worklog` | Decisões, problemas (com causa raiz) e testes de cada fase |
 
 ## Pré-requisitos (Ubuntu 22.04+)
 
@@ -22,7 +51,7 @@ sudo apt-get install -y build-essential pkg-config libssl-dev file \
   libayatana-appindicator3-dev librsvg2-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust estável
 ```
-Node.js 20+ e, para os painéis Claude, o [Claude Code](https://docs.claude.com/en/docs/claude-code) instalado.
+Node.js 20+ e o [Claude Code](https://docs.claude.com/en/docs/claude-code) para os painéis do Claude.
 
 ## Rodar
 
@@ -30,6 +59,18 @@ Node.js 20+ e, para os painéis Claude, o [Claude Code](https://docs.claude.com/
 npm install
 npm run tauri dev          # desenvolvimento
 npm run tauri build        # gera o .deb em target/release/bundle/deb/
-cargo test -p colmeia-core # testes do núcleo
-scripts/e2e-webdriver.sh   # app real via WebDriver (requer xvfb, webkit2gtk-driver, tauri-driver)
 ```
+
+## Testes
+
+```bash
+cargo test --workspace                    # núcleo e backend
+npx tauri build --debug --no-bundle
+scripts/e2e-webdriver.sh                  # app real via WebDriver, com Claude simulado
+```
+O e2e precisa de `xvfb`, `webkit2gtk-driver` e `cargo install tauri-driver --locked`.
+Ele isola `XDG_RUNTIME_DIR` e `CLAUDE_CONFIG_DIR` em pastas temporárias e usa
+`tests/e2e/fake-claude.py` no lugar do Claude real (não gasta cota).
+
+Depois de mudar dependências: `node scripts/third-party.mjs` (atualiza
+`THIRD_PARTY_NOTICES.txt`, mostrado em "Sobre").

@@ -1,131 +1,297 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  DockviewApi,
+  GroupPanelPartInitParameters,
+  IContentRenderer,
+  ITabRenderer,
+  IWatermarkRenderer,
+  SerializedDockview,
+  TabPartInitParameters,
+} from "dockview-core";
+import * as dockview from "dockview-core/dist/dockview-core.js";
 import { icons } from "./icons";
-import { type PaneOptions, TerminalPane } from "./pane";
+import { type PaneView, type Status, TerminalPane } from "./pane";
+import { statusLabel } from "./status";
 
 export const MAX_PANES = 16;
 
-interface Slot {
-  el: HTMLElement;
-  pane: TerminalPane | null;
+interface PaneRecord {
+  view: PaneView;
+  /** Onde o xterm vive; o mesmo elemento acompanha o painel pelo layout. */
+  host: HTMLElement;
+  term: TerminalPane | null;
+  /** Destacado numa janela própria. */
+  floating: boolean;
 }
 
-/** Grid de painéis. Calcula linhas e colunas pela quantidade aberta. */
+export interface WorkspaceEvents {
+  onNewTerminal: () => void;
+  onChange: () => void;
+  onPopout: (id: number) => void;
+}
+
+const panelId = (id: number) => `p${id}`;
+const paneIdOf = (panel: string) => Number(panel.slice(1));
+
+/** Grid de painéis sobre o dockview: arrastar, dividir, redimensionar, abas. */
 export class Workspace {
-  private readonly slots: Slot[] = [];
-  private readonly empty: HTMLElement;
-  private focused: Slot | null = null;
+  private readonly records = new Map<number, PaneRecord>();
+  private readonly api: DockviewApi;
+  /** Painéis saindo do layout sem fechar o processo (destacar, MCP). */
+  private readonly silent = new Set<number>();
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly onNewTerminal: () => void,
-    private readonly onChange: () => void,
+    private readonly events: WorkspaceEvents,
   ) {
-    this.empty = document.createElement("div");
-    this.empty.className = "empty-state";
-    this.empty.innerHTML = `
-      <div class="empty-mark">${icons.hex}</div>
-      <p>Nenhum terminal aberto.</p>
-      <button type="button" class="btn-primary">${icons.plus}<span>Novo terminal</span></button>`;
-    this.empty.querySelector("button")!.addEventListener("click", () => this.onNewTerminal());
-    this.render();
+    const component = new dockview.DockviewComponent(root, {
+      theme: dockview.themeDark,
+      disableFloatingGroups: true,
+      defaultTabComponent: "colmeia-tab",
+      createComponent: ({ id }) => this.content(id),
+      createTabComponent: ({ id }) => this.tab(id),
+      createWatermarkComponent: () => this.watermark(),
+    });
+    this.api = component.api;
+    this.api.onDidRemovePanel((panel) => {
+      const id = paneIdOf(panel.id);
+      if (this.silent.delete(id)) return;
+      // Fechado pelo usuário (botão da aba): encerra o processo.
+      const rec = this.records.get(id);
+      if (!rec) return;
+      rec.term?.dispose();
+      this.records.delete(id);
+      void invoke("close_pane", { id }).catch(() => undefined);
+      this.events.onChange();
+    });
+    this.api.onDidActivePanelChange(({ panel }) => {
+      if (panel) this.records.get(paneIdOf(panel.id))?.term?.focus();
+    });
+    this.watchDragOut();
   }
 
   get count(): number {
-    return this.slots.length;
+    return this.records.size;
   }
 
-  get liveCount(): number {
-    return this.slots.filter((s) => s.pane?.alive).length;
+  views(): PaneView[] {
+    return [...this.records.values()].map((r) => r.view);
   }
 
-  /** Abre `n` painéis novos, respeitando o limite. Devolve quantos abriu. */
-  async open(n: number, title: string, opts: PaneOptions): Promise<number> {
-    const room = Math.min(n, MAX_PANES - this.slots.length);
-    const created = Array.from({ length: room }, () => this.createSlot(title));
-    this.render();
-    // Só depois do render cada painel tem tamanho real, e o PTY nasce com
-    // as linhas e colunas certas.
-    await Promise.all(
-      created.map(async (slot) => {
-        const body = slot.el.querySelector<HTMLElement>(".pane-body")!;
-        try {
-          slot.pane = await TerminalPane.open(body, opts, () => {
-            slot.el.classList.add("exited");
-            this.onChange();
-          });
-        } catch {
-          slot.el.classList.add("exited");
-        }
-      }),
-    );
-    if (created.length) this.focus(created[created.length - 1]);
-    this.onChange();
-    return room;
+  has(id: number): boolean {
+    return this.records.has(id);
   }
 
-  /** Manda o mesmo texto para todos os painéis vivos. */
-  broadcast(data: string): number {
-    const live = this.slots.filter((s) => s.pane?.alive);
-    live.forEach((s) => s.pane!.write(data));
+  /** Põe no grid um painel que já existe no backend. */
+  async add(view: PaneView): Promise<void> {
+    if (this.records.has(view.id)) return;
+    const host = document.createElement("div");
+    host.className = "term-host";
+    host.dataset.paneHost = String(view.id);
+    const rec: PaneRecord = { view, host, term: null, floating: false };
+    this.records.set(view.id, rec);
+    this.addPanel(rec);
+    await this.attach(rec);
+    this.events.onChange();
+  }
+
+  /** Painel que já está numa janela destacada: entra só na contagem. */
+  addFloating(view: PaneView): void {
+    if (this.records.has(view.id)) return;
+    const host = document.createElement("div");
+    host.className = "term-host";
+    host.dataset.paneHost = String(view.id);
+    this.records.set(view.id, { view, host, term: null, floating: true });
+    this.events.onChange();
+  }
+
+  private addPanel(rec: PaneRecord): void {
+    // Painel novo divide o grupo ativo no sentido mais largo, mantendo o
+    // arranjo que o usuário montou.
+    const active = this.api.activeGroup;
+    const position = active
+      ? { referenceGroup: active, direction: (active.width >= active.height ? "right" : "below") as "right" | "below" }
+      : undefined;
+    this.api.addPanel({ id: panelId(rec.view.id), component: "terminal", title: rec.view.title, position });
+  }
+
+  private async attach(rec: PaneRecord): Promise<void> {
+    try {
+      rec.term = await TerminalPane.attach(rec.host, rec.view.id, () => this.events.onChange());
+      rec.term.focus();
+    } catch (e) {
+      rec.host.textContent = `Não foi possível ligar o terminal: ${e}`;
+    }
+  }
+
+  /** Reorganiza todos os painéis do grid em `cols` colunas de tamanho igual. */
+  arrange(cols: number): void {
+    const docked = [...this.records.values()].filter((r) => !r.floating);
+    if (docked.length === 0) return;
+    const rows = Math.ceil(docked.length / cols);
+    const width = this.root.clientWidth;
+    const height = this.root.clientHeight;
+    const rowNodes = [];
+    for (let r = 0; r < rows; r++) {
+      const inRow = docked.slice(r * cols, (r + 1) * cols);
+      rowNodes.push({
+        type: "branch" as const,
+        size: height / rows,
+        data: inRow.map((rec) => ({
+          type: "leaf" as const,
+          size: width / inRow.length,
+          data: { id: `g${rec.view.id}`, views: [panelId(rec.view.id)], activeView: panelId(rec.view.id) },
+        })),
+      });
+    }
+    const layout = {
+      grid: { root: { type: "branch", data: rowNodes, size: width }, width, height, orientation: "VERTICAL" },
+      panels: Object.fromEntries(
+        docked.map((rec) => [panelId(rec.view.id), { id: panelId(rec.view.id), contentComponent: "terminal", title: rec.view.title }]),
+      ),
+    } as unknown as SerializedDockview;
+    docked.forEach((r) => this.silent.add(r.view.id));
+    this.api.fromJSON(layout, { reuseExistingPanels: true });
+    docked.forEach((r) => this.silent.delete(r.view.id));
+    // Painéis recriados (sem reaproveitamento) perderam o xterm: religa.
+    for (const rec of docked) if (!rec.host.isConnected || !rec.host.firstChild) void this.reattach(rec);
+  }
+
+  private async reattach(rec: PaneRecord): Promise<void> {
+    rec.term?.dispose();
+    rec.term = null;
+    await this.attach(rec);
+  }
+
+  setStatus(id: number, status: Status): void {
+    const rec = this.records.get(id);
+    if (!rec) return;
+    rec.view = { ...rec.view, status };
+    document.querySelectorAll<HTMLElement>(`[data-pane-tab="${id}"]`).forEach((t) => paintBadge(t, rec.view));
+    this.events.onChange();
+  }
+
+  focus(id: number): void {
+    const rec = this.records.get(id);
+    if (!rec) return;
+    if (rec.floating) {
+      void invoke("popout_pane", { id }); // já aberta: só traz para frente
+      return;
+    }
+    this.api.getPanel(panelId(id))?.api.setActive();
+    rec.term?.focus();
+  }
+
+  /** O painel foi para uma janela própria: sai do grid, processo segue. */
+  detach(id: number): void {
+    const rec = this.records.get(id);
+    if (!rec || rec.floating) return;
+    rec.floating = true;
+    rec.term?.dispose();
+    rec.term = null;
+    this.silent.add(id);
+    this.api.getPanel(panelId(id))?.api.close();
+    this.events.onChange();
+  }
+
+  /** A janela do painel fechou: ele volta ao grid com o histórico. */
+  async dock(id: number): Promise<void> {
+    const rec = this.records.get(id);
+    if (!rec || !rec.floating) return;
+    rec.floating = false;
+    rec.host.replaceChildren();
+    this.addPanel(rec);
+    await this.attach(rec);
+    this.events.onChange();
+  }
+
+  /** O backend fechou o painel (MCP): tira do grid sem pedir de novo. */
+  forget(id: number): void {
+    const rec = this.records.get(id);
+    if (!rec) return;
+    rec.term?.dispose();
+    this.records.delete(id);
+    if (!rec.floating) {
+      this.silent.add(id);
+      this.api.getPanel(panelId(id))?.api.close();
+    }
+    this.events.onChange();
+  }
+
+  /** Digita a mesma linha em todos os painéis vivos do grid. */
+  broadcast(text: string): number {
+    const live = [...this.records.values()].filter((r) => r.view.status.state !== "exited");
+    live.forEach((r) => void invoke("send_line", { id: r.view.id, text }));
     return live.length;
   }
 
-  private createSlot(title: string): Slot {
-    const el = document.createElement("section");
-    el.className = "pane";
-    el.innerHTML = `
-      <header class="pane-head">
-        <span class="pane-dot" aria-hidden="true"></span>
-        <span class="pane-title"></span>
-        <button type="button" class="pane-close" aria-label="Fechar painel" title="Fechar painel">${icons.close}</button>
-      </header>
-      <div class="pane-body"></div>`;
-    el.querySelector(".pane-title")!.textContent = title;
-    const slot: Slot = { el, pane: null };
-    el.querySelector(".pane-close")!.addEventListener("click", () => void this.close(slot));
-    el.addEventListener("focusin", () => this.markFocused(slot));
-    el.addEventListener("mousedown", () => this.markFocused(slot));
-    this.slots.push(slot);
-    return slot;
+  // --- Renderizadores do dockview ----------------------------------------
+
+  private content(panel: string): IContentRenderer {
+    const rec = this.records.get(paneIdOf(panel));
+    const element = rec?.host ?? document.createElement("div");
+    return { element, init: (_: GroupPanelPartInitParameters) => undefined };
   }
 
-  private async close(slot: Slot): Promise<void> {
-    const i = this.slots.indexOf(slot);
-    if (i < 0) return;
-    this.slots.splice(i, 1);
-    if (this.focused === slot) this.focused = null;
-    await slot.pane?.close();
-    slot.el.remove();
-    this.render();
-    const next = this.slots[Math.min(i, this.slots.length - 1)];
-    if (next) this.focus(next);
-    this.onChange();
+  private tab(panel: string): ITabRenderer {
+    const id = paneIdOf(panel);
+    const element = document.createElement("div");
+    element.className = "ctab";
+    element.dataset.paneTab = String(id);
+    element.innerHTML = `
+      <span class="badge" aria-hidden="true"></span>
+      <span class="ctab-title"></span>
+      <button type="button" class="ctab-btn" data-act="pop" title="Destacar em janela" aria-label="Destacar em janela">${icons.popout}</button>
+      <button type="button" class="ctab-btn" data-act="close" title="Fechar terminal" aria-label="Fechar terminal">${icons.close}</button>`;
+    return {
+      element,
+      init: (params: TabPartInitParameters) => {
+        const rec = this.records.get(id);
+        element.querySelector(".ctab-title")!.textContent = params.title;
+        if (rec) paintBadge(element, rec.view);
+        for (const btn of element.querySelectorAll<HTMLButtonElement>(".ctab-btn")) {
+          // Sem isto o clique no botão começa a arrastar a aba.
+          btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+          btn.addEventListener("mousedown", (e) => e.stopPropagation());
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (btn.dataset.act === "close") params.api.close();
+            else this.events.onPopout(id);
+          });
+        }
+      },
+    };
   }
 
-  private focus(slot: Slot): void {
-    this.markFocused(slot);
-    slot.pane?.focus();
+  private watermark(): IWatermarkRenderer {
+    const element = document.createElement("div");
+    element.className = "empty-state";
+    element.innerHTML = `
+      <div class="empty-mark">${icons.hex}</div>
+      <p>Nenhum terminal aberto.</p>
+      <button type="button" class="btn-primary">${icons.plus}<span>Novo terminal</span></button>`;
+    element.querySelector("button")!.addEventListener("click", () => this.events.onNewTerminal());
+    return { element, init: () => undefined };
   }
 
-  private markFocused(slot: Slot): void {
-    if (this.focused === slot) return;
-    this.focused?.el.classList.remove("focused");
-    this.focused = slot;
-    slot.el.classList.add("focused");
+  /** Arrastar uma aba para fora da janela a destaca numa janela própria. */
+  private watchDragOut(): void {
+    this.root.addEventListener("dragend", (e) => {
+      const tab = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-pane-tab]");
+      if (!tab) return;
+      const outside = e.clientX < 0 || e.clientY < 0 || e.clientX > window.innerWidth || e.clientY > window.innerHeight;
+      if (outside && e.dataTransfer?.dropEffect === "none") this.events.onPopout(Number(tab.dataset.paneTab));
+    });
   }
+}
 
-  private render(): void {
-    const n = this.slots.length;
-    if (n === 0) {
-      this.root.replaceChildren(this.empty);
-      this.root.style.removeProperty("grid-template-columns");
-      this.root.style.removeProperty("grid-template-rows");
-      return;
-    }
-    this.empty.remove();
-    const cols = Math.ceil(Math.sqrt(n));
-    const rows = Math.ceil(n / cols);
-    this.root.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-    this.root.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
-    for (const s of this.slots) if (s.el.parentElement !== this.root) this.root.append(s.el);
+function paintBadge(tab: HTMLElement, view: PaneView): void {
+  const badge = tab.querySelector<HTMLElement>(".badge")!;
+  if (view.kind === "shell") {
+    badge.dataset.state = view.status.state === "exited" ? "exited" : "shell";
+    badge.title = view.status.state === "exited" ? "encerrado" : "shell";
+    return;
   }
+  badge.dataset.state = view.status.state;
+  badge.title = statusLabel(view.status);
 }

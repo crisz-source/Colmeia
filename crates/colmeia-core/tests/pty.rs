@@ -5,7 +5,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use colmeia_core::{Error, PaneEvent, PaneId, PaneManager, SpawnSpec};
+use colmeia_core::{Error, HookEvent, NeedsYouReason, PaneEvent, PaneId, PaneManager, SpawnSpec, Status};
+use std::sync::Mutex;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -200,4 +201,120 @@ fn close_encerra_processo_que_ignora_sighup() {
     let (_, signal) = p.wait_exit();
     assert_eq!(signal.as_deref(), Some("Killed"), "deveria ter levado SIGKILL");
     assert!(t0.elapsed() >= Duration::from_millis(900), "SIGKILL antes do prazo de graça: {:?}", t0.elapsed());
+}
+
+#[test]
+fn attach_no_meio_da_saida_nao_perde_nem_repete_bytes() {
+    let mgr = PaneManager::new();
+    // Escreve linhas numeradas sem parar; o attach acontece no meio.
+    let (id, _p) = sh(&mgr, "i=0; while [ $i -lt 20000 ]; do echo L$i; i=$((i+1)); done; echo FIM; sleep 1000");
+    std::thread::sleep(Duration::from_millis(50));
+    let live = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let l2 = Arc::clone(&live);
+    let snapshot = mgr
+        .attach(id, Arc::new(move |ev| {
+            if let PaneEvent::Output(b) = ev {
+                l2.lock().unwrap().extend(b);
+            }
+        }))
+        .unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while !String::from_utf8_lossy(&live.lock().unwrap()).contains("FIM") {
+        assert!(Instant::now() < deadline, "FIM não chegou");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let all = [snapshot.clone(), live.lock().unwrap().clone()].concat();
+    let text = String::from_utf8_lossy(&all);
+    let nums: Vec<u32> = text.lines().filter_map(|l| l.trim().strip_prefix('L')?.parse().ok()).collect();
+    assert_eq!(nums.len(), 20000, "linhas perdidas ou repetidas (snapshot tinha {} bytes)", snapshot.len());
+    assert!(nums.windows(2).all(|w| w[1] == w[0] + 1), "fora de ordem");
+    assert!(!snapshot.is_empty(), "o attach deveria ter acontecido no meio da saída");
+    mgr.close(id).unwrap();
+}
+
+#[test]
+fn attach_depois_do_fim_entrega_historico_e_exited() {
+    let mgr = PaneManager::new();
+    let (id, mut p) = sh(&mgr, "echo ultima-linha; exit 4");
+    p.wait_exit();
+    let (tx, rx) = channel();
+    let snap = mgr.attach(id, Arc::new(move |ev| { let _ = tx.send(ev); })).unwrap();
+    assert!(String::from_utf8_lossy(&snap).contains("ultima-linha"));
+    assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), PaneEvent::Exited { code: 4, signal: None });
+}
+
+fn listening_manager() -> (PaneManager, Arc<Mutex<Vec<(PaneId, Status)>>>) {
+    let seen = Arc::new(Mutex::new(vec![]));
+    let s2 = Arc::clone(&seen);
+    let mgr = PaneManager::with_status_listener(Arc::new(move |id, st: &Status| s2.lock().unwrap().push((id, st.clone()))));
+    (mgr, seen)
+}
+
+#[test]
+fn hooks_mudam_status_avisam_ouvinte_e_guardam_resultado() {
+    let (mgr, seen) = listening_manager();
+    let (id, _p) = sh(&mgr, "sleep 1000");
+    assert_eq!(mgr.status(id).unwrap(), Status::Starting);
+    mgr.apply_hook(id, &HookEvent::UserPromptSubmit).unwrap();
+    mgr.apply_hook(id, &HookEvent::ToolUse).unwrap(); // sem mudança: não avisa de novo
+    mgr.apply_hook(id, &HookEvent::Stop { last_message: Some("tudo certo".into()) }).unwrap();
+    assert_eq!(mgr.status(id).unwrap(), Status::Done);
+    assert_eq!(mgr.last_result(id).unwrap().as_deref(), Some("tudo certo"));
+    assert_eq!(*seen.lock().unwrap(), vec![(id, Status::Working), (id, Status::Done)]);
+    mgr.close(id).unwrap();
+}
+
+#[test]
+fn dialogo_de_confianca_na_tela_vira_precisa_de_voce_e_enter_resolve() {
+    let (mgr, seen) = listening_manager();
+    let (id, mut p) = spawn_in(&mgr, std::env::temp_dir(), "/bin/sh", &[]);
+    // Simula a TUI: frase com sequências de controle e partida.
+    mgr.write(id, b"printf 'Yes, I \\033[1mtrust\\033[0m th'; printf 'is folder\\n'\n").unwrap();
+    p.wait_output("frase", |s| s.contains("is folder"));
+    let deadline = Instant::now() + TIMEOUT;
+    while !matches!(mgr.status(id).unwrap(), Status::NeedsYou { reason: NeedsYouReason::Trust, .. }) {
+        assert!(Instant::now() < deadline, "status: {:?}", mgr.status(id).unwrap());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    mgr.write(id, b"\r").unwrap();
+    assert_eq!(mgr.status(id).unwrap(), Status::Starting);
+    let kinds: Vec<_> = seen.lock().unwrap().iter().map(|(_, s)| s.clone()).collect();
+    assert!(matches!(kinds[0], Status::NeedsYou { .. }) && kinds[1] == Status::Starting, "{kinds:?}");
+    mgr.close(id).unwrap();
+}
+
+#[test]
+fn saida_do_processo_vira_status_exited() {
+    let (mgr, seen) = listening_manager();
+    let (id, mut p) = sh(&mgr, "exit 9");
+    p.wait_exit();
+    let deadline = Instant::now() + TIMEOUT;
+    while !matches!(mgr.status(id).unwrap(), Status::Exited { code: 9, .. }) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(seen.lock().unwrap().iter().any(|(i, s)| *i == id && matches!(s, Status::Exited { code: 9, .. })));
+}
+
+#[test]
+fn processo_do_painel_nao_herda_sinais_ignorados_do_app() {
+    // O runtime do Rust (e o GTK) ignoram SIGPIPE; ignorado sobrevive ao
+    // exec. Num shell com SIGPIPE ignorado, `yes | head -1` imprime
+    // "Broken pipe" em vez de terminar em silêncio.
+    // Reproduz o processo do app (GTK/WebKit ignoram SIGINT e SIGQUIT).
+    // SAFETY: só troca a disposição de sinais deste processo de teste.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_IGN);
+        libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+    }
+    let mgr = PaneManager::new();
+    let (_, mut p) = sh(&mgr, "grep SigIgn /proc/self/status; yes | head -1 >/dev/null; echo fim");
+    p.wait_output("fim", |s| s.contains("fim"));
+    let out = String::from_utf8_lossy(&p.out).to_string();
+    let mask = out.split_whitespace().skip_while(|w| *w != "SigIgn:").nth(1).unwrap_or("?").to_string();
+    let bits = u64::from_str_radix(&mask, 16).unwrap_or(u64::MAX);
+    for (sig, name) in [(libc::SIGPIPE, "SIGPIPE"), (libc::SIGINT, "SIGINT"), (libc::SIGQUIT, "SIGQUIT")] {
+        assert_eq!(bits & (1 << (sig - 1)), 0, "{name} ignorado no filho (SigIgn {mask})");
+    }
+    assert!(!out.contains("Broken pipe"), "{out}");
 }

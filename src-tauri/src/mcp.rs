@@ -1,0 +1,210 @@
+//! `colmeia mcp`: servidor MCP por stdio (JSON-RPC, uma mensagem por linha).
+//! Registrado no Claude Code pelo botão "Conectar". Cada chamada de
+//! ferramenta é repassada ao app aberto pelo socket de controle.
+//!
+//! stdout é exclusivo do protocolo; qualquer log vai para stderr.
+
+use std::env;
+use std::io::{self, BufRead, Write};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::{control, paths};
+
+const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// wait_for_agents espera no máximo 60 s; o resto é folga.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(90);
+
+const INSTRUCTIONS: &str = "Colmeia abre agentes Claude Code reais num grid de terminais que o usuário acompanha ao vivo. \
+Para dividir um trabalho: spawn_agents com uma tarefa por agente; depois wait_for_agents (repita até settled=true) \
+e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
+avise o usuário, não tente responder por ele.";
+
+pub fn run() -> i32 {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&msg),
+            Err(e) => Some(error(Value::Null, -32700, &format!("JSON inválido: {e}"))),
+        };
+        if let Some(reply) = reply {
+            let mut out = serde_json::to_vec(&reply).expect("json");
+            out.push(b'\n');
+            if stdout.write_all(&out).and_then(|_| stdout.flush()).is_err() {
+                break;
+            }
+        }
+    }
+    0
+}
+
+/// Responde uma mensagem. Notificações (sem `id`) não têm resposta.
+pub fn handle(msg: &Value) -> Option<Value> {
+    let id = msg.get("id").cloned()?;
+    let method = msg["method"].as_str().unwrap_or_default();
+    Some(match method {
+        "initialize" => {
+            let asked = msg["params"]["protocolVersion"].as_str().unwrap_or_default();
+            let version = SUPPORTED_VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED_VERSIONS[1]);
+            ok(
+                id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "colmeia", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        "ping" => ok(id, json!({})),
+        "tools/list" => ok(id, json!({ "tools": tools() })),
+        "tools/call" => {
+            let name = msg["params"]["name"].as_str().unwrap_or_default();
+            if !tools().iter().any(|t| t["name"] == name) {
+                return Some(error(id, -32602, &format!("ferramenta desconhecida: {name}")));
+            }
+            let args = msg["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            ok(id, call_tool(name, args))
+        }
+        _ => error(id, -32601, &format!("método não suportado: {method}")),
+    })
+}
+
+fn call_tool(name: &str, args: Value) -> Value {
+    let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
+    let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
+    let result = paths::socket_path()
+        .map_err(|e| format!("pasta do Colmeia inacessível: {e}"))
+        .and_then(|sock| control::request(&sock, &req, TOOL_TIMEOUT));
+    match result {
+        Ok(v) => json!({
+            "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }],
+            "structuredContent": v,
+            "isError": false
+        }),
+        Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+    }
+}
+
+fn ok(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+fn tools() -> Vec<Value> {
+    let ids = json!({ "type": "array", "items": { "type": "integer" }, "description": "Agent ids returned by spawn_agents. Omit for all agents." });
+    vec![
+        json!({
+            "name": "spawn_agents",
+            "title": "Abrir agentes no Colmeia",
+            "description": "Open Claude Code agents in the Colmeia terminal grid, one per pane, each starting with its own task. The user watches them live. Returns the agent ids. Then call wait_for_agents and read_agent_result.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agents": {
+                        "type": "array", "minItems": 1, "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "task": { "type": "string", "description": "Complete, self-contained instructions for this agent." },
+                                "name": { "type": "string", "description": "Short label shown on the pane, e.g. 'tests-auth'." },
+                                "cwd": { "type": "string", "description": "Working directory for this agent. Defaults to the top-level cwd." }
+                            },
+                            "required": ["task"]
+                        }
+                    },
+                    "cwd": { "type": "string", "description": "Default working directory. Defaults to your current directory." },
+                    "worktree": { "type": "boolean", "description": "Give each agent its own git worktree and branch so they don't edit the same checkout. Default false." },
+                    "permission_mode": { "type": "string", "enum": ["default", "acceptEdits", "plan"], "description": "Claude Code permission mode for the agents. Default: default (they ask the user)." }
+                },
+                "required": ["agents"]
+            }
+        }),
+        json!({
+            "name": "list_agents",
+            "title": "Listar agentes",
+            "description": "Status of the agents opened with spawn_agents: starting, idle, working, done, needs_you (waiting for the user) or exited.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "wait_for_agents",
+            "title": "Esperar agentes",
+            "description": "Wait until every given agent is settled (done, needs_you or exited) or the timeout passes. Returns all statuses and settled=true/false. Call again while settled is false.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": ids,
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 60, "description": "Default 50." }
+                }
+            }
+        }),
+        json!({
+            "name": "read_agent_result",
+            "title": "Ler resultado",
+            "description": "The agent's last final answer (text of its last completed turn) and its status.",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
+        }),
+        json!({
+            "name": "send_to_agent",
+            "title": "Enviar mensagem a um agente",
+            "description": "Type a follow-up message into an agent's session and press Enter, as if the user typed it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer" }, "text": { "type": "string" } },
+                "required": ["id", "text"]
+            }
+        }),
+        json!({
+            "name": "close_agent",
+            "title": "Fechar agente",
+            "description": "Close an agent's pane and end its session. Its git worktree, if any, is kept.",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
+        }),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_aceita_a_versao_do_cliente_ou_oferece_a_estavel() {
+        let r = handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
+        assert_eq!(r["result"]["capabilities"]["tools"], json!({}));
+        let r = handle(&json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+    }
+
+    #[test]
+    fn notificacao_nao_tem_resposta_e_metodo_desconhecido_da_erro() {
+        assert!(handle(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
+        let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"resources/list"})).unwrap();
+        assert_eq!(r["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn lista_as_seis_ferramentas_com_schema() {
+        let r = handle(&json!({"jsonrpc":"2.0","id":4,"method":"tools/list"})).unwrap();
+        let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent"]);
+        for t in r["result"]["tools"].as_array().unwrap() {
+            assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        }
+    }
+
+    #[test]
+    fn ferramenta_desconhecida_e_recusada_sem_tocar_no_socket() {
+        let r = handle(&json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"rm_rf","arguments":{}}})).unwrap();
+        assert_eq!(r["error"]["code"], -32602);
+    }
+}
