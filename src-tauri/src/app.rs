@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -12,6 +13,8 @@ use std::time::Duration;
 use colmeia_core::{parse_shells, resolve_program, PaneManager, SpawnSpec, Status};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+
+use crate::session;
 
 pub const MAX_PANES: usize = 16;
 
@@ -22,7 +25,7 @@ pub enum Kind {
     Claude,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     /// Aberto pelo usuário na interface.
@@ -41,6 +44,10 @@ pub struct PaneMeta {
     pub name: Option<String>,
     pub task: Option<String>,
     pub branch: Option<String>,
+    pub shell: Option<String>,
+    /// Id da sessão do Claude Code (dos hooks); permite `claude --resume`.
+    pub claude_session: Option<String>,
+    pub permission_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +66,11 @@ pub struct SpawnRequest {
     pub name: Option<String>,
     pub task: Option<String>,
     pub branch: Option<String>,
+    pub permission_mode: Option<String>,
+    /// Retoma esta sessão do Claude (`claude --resume <id>`).
+    pub resume: Option<String>,
+    /// Tela de uma sessão anterior (shells restaurados).
+    pub history: Vec<u8>,
     pub extra_args: Vec<String>,
 }
 
@@ -71,11 +83,25 @@ pub struct App {
     // Serializa a reserva de vagas: dois spawn_agents simultâneos não
     // podem passar juntos do limite de 16.
     spawn_lock: Mutex<()>,
+    /// Último layout que a interface mandou (dockview `toJSON`).
+    layout: Mutex<Option<serde_json::Value>>,
+    /// Há sessão salva esperando a decisão do usuário (restaurar ou não):
+    /// até lá, nada é salvo por cima dela.
+    pub restore_pending: AtomicBool,
 }
 
 impl App {
     pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: PathBuf, hooks_settings: PathBuf) -> Self {
-        Self { mgr, panes: Mutex::new(HashMap::new()), handle, socket, hooks_settings, spawn_lock: Mutex::new(()) }
+        Self {
+            mgr,
+            panes: Mutex::new(HashMap::new()),
+            handle,
+            socket,
+            hooks_settings,
+            spawn_lock: Mutex::new(()),
+            layout: Mutex::new(None),
+            restore_pending: AtomicBool::new(session::load().is_some_and(|s| !s.panes.is_empty())),
+        }
     }
 
     pub fn free_slots(&self) -> usize {
@@ -89,7 +115,16 @@ impl App {
         }
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
-            Kind::Claude => (claude_program()?, vec!["--settings".to_string(), self.hooks_settings.display().to_string()]),
+            Kind::Claude => {
+                let mut a = vec!["--settings".to_string(), self.hooks_settings.display().to_string()];
+                if let Some(sid) = &req.resume {
+                    a.extend(["--resume".to_string(), sid.clone()]);
+                }
+                if let Some(m) = &req.permission_mode {
+                    a.extend(["--permission-mode".to_string(), m.clone()]);
+                }
+                (claude_program()?, a)
+            }
         };
         args.extend(req.extra_args);
         let spec = SpawnSpec {
@@ -97,11 +132,13 @@ impl App {
                 ("COLMEIA_SOCKET".into(), self.socket.display().to_string()),
                 ("PATH".into(), path_with_dir_of(&program)),
             ],
+            env_remove: CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect(),
             program,
             args,
             cwd: req.cwd.clone(),
             rows: 24,
             cols: 80,
+            history: req.history,
         };
         // A saída fica no histórico até a interface fazer attach.
         let id = self.mgr.spawn(spec, Arc::new(|_| {})).map_err(|e| e.to_string())?.0;
@@ -120,6 +157,9 @@ impl App {
             name: req.name,
             task: req.task,
             branch: req.branch,
+            shell: req.shell,
+            claude_session: req.resume,
+            permission_mode: req.permission_mode,
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
         Ok(PaneView { meta, status: Status::Starting })
@@ -170,7 +210,109 @@ impl App {
     pub fn announce_created(&self, view: &PaneView) {
         let _ = self.handle.emit("pane-created", view);
     }
+
+    /// Guarda o id de sessão do Claude que veio num hook. Muda com /clear.
+    pub fn set_claude_session(&self, id: u64, session: &str) {
+        let changed = {
+            let mut panes = self.panes.lock().expect("painéis");
+            match panes.get_mut(&id) {
+                Some(m) if m.kind == Kind::Claude && m.claude_session.as_deref() != Some(session) => {
+                    m.claude_session = Some(session.to_string());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            self.autosave();
+        }
+    }
+
+    pub fn set_layout(&self, layout: serde_json::Value) {
+        *self.layout.lock().expect("layout") = Some(layout);
+        self.autosave();
+    }
+
+    /// Agentes do Claude por estado, para a confirmação ao fechar.
+    pub fn busy_counts(&self) -> (usize, usize) {
+        let views = self.views(None);
+        let claude = views.iter().filter(|v| v.meta.kind == Kind::Claude);
+        let working = claude.clone().filter(|v| v.status == Status::Working).count();
+        let waiting = claude.filter(|v| matches!(v.status, Status::NeedsYou { .. })).count();
+        (working, waiting)
+    }
+
+    fn snapshot(&self) -> session::SavedSession {
+        let panes = self
+            .views(None)
+            .into_iter()
+            .map(|v| session::SavedPane {
+                old_id: v.meta.id,
+                kind: v.meta.kind,
+                origin: v.meta.origin,
+                shell: v.meta.shell,
+                cwd: v.meta.cwd,
+                name: v.meta.name,
+                task: v.meta.task,
+                branch: v.meta.branch,
+                claude_session: v.meta.claude_session,
+                permission_mode: v.meta.permission_mode,
+                history_file: None,
+            })
+            .collect();
+        session::SavedSession { version: 0, saved_at: session::now(), layout: self.layout.lock().expect("layout").clone(), panes }
+    }
+
+    /// Salvamento leve (layout e painéis, sem telas), a cada mudança.
+    pub fn autosave(&self) {
+        if self.restore_pending.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Err(e) = session::save(self.snapshot(), vec![]) {
+            eprintln!("colmeia: não foi possível salvar a sessão: {e}");
+        }
+    }
+
+    /// Salvamento completo ao fechar: inclui a tela de cada shell. A tela do
+    /// Claude não é guardada: `--resume` redesenha a conversa.
+    pub fn save_final(&self) {
+        if self.restore_pending.load(Ordering::SeqCst) {
+            return; // o usuário nem decidiu; a sessão anterior continua salva
+        }
+        let snap = self.snapshot();
+        let histories = snap
+            .panes
+            .iter()
+            .filter(|p| p.kind == Kind::Shell)
+            .filter_map(|p| self.mgr.scrollback(p.old_id.into()).ok().map(|h| (p.old_id, h)))
+            .collect();
+        if let Err(e) = session::save(snap, histories) {
+            eprintln!("colmeia: não foi possível salvar a sessão: {e}");
+        }
+    }
 }
+
+/// Variáveis que um Claude Code em execução põe no ambiente dos filhos para
+/// identificar a sessão dele. Se o Colmeia foi aberto de dentro de uma
+/// sessão do Claude, os painéis as herdariam: com CLAUDE_CODE_CHILD_SESSION
+/// o Claude não grava o histórico (e `--resume` não acha nada), e as de
+/// mensagens ligariam os painéis à sessão de quem abriu o app.
+/// Variáveis de configuração do usuário (ANTHROPIC_API_KEY,
+/// CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_BEDROCK...) passam normalmente.
+const CLAUDE_SESSION_VARS: &[&str] = &[
+    "CLAUDECODE",
+    "CLAUDE_PID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_EMIT_STARTUP_TIMING",
+    "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT",
+    "CLAUDE_AGENT_SDK_VERSION",
+];
 
 pub fn home() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)

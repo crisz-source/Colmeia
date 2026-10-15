@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissões da janela principal",
   "windows": ["main", "pane-*"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "core:window:allow-close"]
 }

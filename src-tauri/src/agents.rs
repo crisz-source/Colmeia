@@ -108,12 +108,8 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             Some((path, branch)) => (path, Some(branch)),
             None => (cwd, None),
         };
-        let mut extra = Vec::new();
-        if let Some(m) = &args.permission_mode {
-            extra.extend(["--permission-mode".to_string(), m.clone()]);
-        }
         // "--" encerra as opções: uma tarefa começando com "-" não vira flag.
-        extra.extend(["--".to_string(), task.clone()]);
+        let extra = vec!["--".to_string(), task.clone()];
         let view = app.spawn(SpawnRequest {
             kind: Kind::Claude,
             shell: None,
@@ -122,6 +118,9 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             name: Some(name.clone()),
             task: Some(task),
             branch: branch.clone(),
+            permission_mode: args.permission_mode.clone(),
+            resume: None,
+            history: vec![],
             extra_args: extra,
         })?;
         app.announce_created(&view);

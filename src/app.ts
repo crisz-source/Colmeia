@@ -311,7 +311,9 @@ export async function runMain(): Promise<void> {
     onNewTerminal: () => void openPanes(1),
     onChange,
     onPopout: (id) => void invoke("popout_pane", { id }).catch((e) => say(String(e))),
+    onLayout: (layout) => void invoke("set_layout", { layout }).catch(() => undefined),
   });
+  wireConfirmClose();
   wireLaunchAndLayout();
   wireBroadcast();
   wireAbout();
@@ -343,4 +345,57 @@ export async function runMain(): Promise<void> {
   renderProjects();
   onChange();
   void refreshMcp();
+  if (workspace.count === 0) void offerRestore();
+}
+
+// --- Sessão anterior ----------------------------------------------------
+interface SessionInfo {
+  saved_at: number;
+  panes: number;
+  claude: number;
+  shells: number;
+}
+
+async function offerRestore(): Promise<void> {
+  const info = await invoke<SessionInfo | null>("session_info");
+  if (!info) return;
+  const when = new Date(info.saved_at * 1000);
+  const today = new Date().toDateString() === when.toDateString();
+  const at = today ? `hoje às ${when.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : when.toLocaleString("pt-BR");
+  const parts = [];
+  if (info.claude) parts.push(`${info.claude} Claude`);
+  if (info.shells) parts.push(`${info.shells} shell${info.shells === 1 ? "" : "s"}`);
+  $("#restore-sub").textContent = `${parts.join(" + ")} · salva ${at}`;
+  $("#restore").hidden = false;
+  const done = () => ($("#restore").hidden = true);
+  $("#restore-yes").onclick = async () => {
+    done();
+    try {
+      const r = await invoke<{ panes: PaneView[]; layout: unknown; skipped: string[] }>("restore_session");
+      await workspace.restore(r.panes, r.layout as never);
+      say(r.skipped.length ? `Restaurado, exceto: ${r.skipped.join("; ")}` : `Sessão restaurada: ${r.panes.length} painel(is).`);
+    } catch (e) {
+      say(`Não foi possível restaurar: ${e}`);
+    }
+  };
+  $("#restore-no").onclick = () => {
+    done();
+    void invoke("discard_session");
+  };
+}
+
+// --- Fechar com agentes em andamento -----------------------------------
+function wireConfirmClose(): void {
+  const dialog = $<HTMLDialogElement>("#confirm-close");
+  void listen<{ working: number; waiting: number }>("confirm-close", (e) => {
+    const { working, waiting } = e.payload;
+    const parts = [];
+    if (working) parts.push(`${working} agente${working === 1 ? "" : "s"} trabalhando`);
+    if (waiting) parts.push(`${waiting} esperando você`);
+    $("#confirm-title").textContent = `Há ${parts.join(" e ")}. Fechar mesmo?`;
+    if (!dialog.open) dialog.showModal();
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog.returnValue === "quit") void invoke("confirm_quit");
+  });
 }

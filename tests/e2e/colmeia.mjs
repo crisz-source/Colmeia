@@ -371,6 +371,88 @@ try {
   });
 
   await shot("06-final");
+
+  // ---------- Sessão: fechar, reabrir, restaurar ----------
+  const closeMain = () => js('window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: "main" }).catch(() => {}); return true');
+  let saved;
+
+  await check("fechar com agente trabalhando pede confirmação; cancelar mantém tudo", async () => {
+    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa DEMORADA", name: "demorado" }] });
+    await until("demorado trabalhando", async () => (await badgeOf(r.agents[0].id)) === "working");
+    await closeMain();
+    await until("diálogo de confirmação", () => js("return document.querySelector('#confirm-close').open"));
+    const title = await js("return document.querySelector('#confirm-title').textContent");
+    if (!title.includes("1 agente trabalhando")) throw new Error(title);
+    await shot("07-confirmar-fechar");
+    await click('#confirm-close button[value="cancel"]');
+    await sleep(500);
+    if (!appPid()) throw new Error("o app fechou mesmo cancelando");
+    await mcp.ok("close_agent", { id: r.agents[0].id });
+    return `"${title}"`;
+  });
+
+  await check("fechar salva a sessão (layout, painéis, tela dos shells, sessão do Claude)", async () => {
+    await type("#broadcast input", "echo antes-de-fechar-$((40+2))");
+    await click('#broadcast button[type="submit"]');
+    await until("eco no shell", async () => (await textOf(userShell)).includes("antes-de-fechar-42"));
+    // O envio a todos também chega aos Claudes: espera terminarem, senão o
+    // fechamento pede confirmação (comportamento certo, testado acima).
+    // O Enter chega aos Claudes 150 ms depois do texto: espera cada um
+    // responder àquela linha, não só "não estar trabalhando" agora.
+    await until("Claudes responderam", () => js(`return [...document.querySelectorAll('[data-pane-tab]')]
+      .filter(t => t.querySelector('.badge').dataset.state !== 'shell')
+      .every(t => document.querySelector('[data-pane-host="' + t.dataset.paneTab + '"] .xterm-rows').textContent.includes('feito: echo antes-de-fechar'))`), 20000);
+    await until("nenhum agente trabalhando", () => js("return ![...document.querySelectorAll('.badge')].some(b => b.dataset.state === 'working')"), 20000);
+    saved = { tabs: (await tabIds()).length, cols: await js("return new Set([...document.querySelectorAll('.dv-groupview')].map(g => Math.round(g.getBoundingClientRect().left))).size") };
+    await sleep(1200); // salvamento automático do layout
+    await closeMain();
+    // Sem agente trabalhando, fecha direto, sem perguntar.
+    await until("app fechou", () => !appPid(), 10000);
+    await wd("DELETE", s("")).catch(() => {}); // o tauri-driver aceita uma sessão por vez
+    const sess = JSON.parse(readFileSync(join(process.env.COLMEIA_DATA_DIR, "session.json"), "utf8"));
+    const claude = sess.panes.find((p) => p.old_id === userClaude);
+    if (sess.panes.length !== saved.tabs) throw new Error(`salvou ${sess.panes.length} de ${saved.tabs}`);
+    if (!claude?.claude_session?.startsWith("fake-")) throw new Error(`sessão do Claude: ${JSON.stringify(claude)}`);
+    if (!sess.panes.find((p) => p.old_id === userShell).history_file) throw new Error("tela do shell não salva");
+    return `${sess.panes.length} painéis; Claude ${claude.claude_session}`;
+  });
+
+  await check("reabrir oferece restaurar e traz tudo de volta", async () => {
+    session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
+    await until("oferta de restaurar", () => js("return !document.querySelector('#restore').hidden"), 20000);
+    const sub = await js("return document.querySelector('#restore-sub').textContent");
+    await shot("08-oferta-restaurar");
+    await click("#restore-yes");
+    await until("painéis de volta", async () => (await tabIds()).length === saved.tabs, 20000);
+    const ids = await tabIds();
+    const texts = await Promise.all(ids.map((id) => textOf(id)));
+    await until("tela do shell restaurada", async () => {
+      const t = await Promise.all((await tabIds()).map((id) => textOf(id)));
+      return t.some((x) => x.includes("antes-de-fechar-42") && x.includes("sessão anterior restaurada"));
+    });
+    await until("Claude retomado com --resume", async () => {
+      const t = await Promise.all((await tabIds()).map((id) => textOf(id)));
+      return t.some((x) => x.includes("Retomando sessão fake-"));
+    });
+    if (!paneProcs().some((l) => l.includes("--resume fake-"))) throw new Error("processo sem --resume");
+    const cols = await js("return new Set([...document.querySelectorAll('.dv-groupview')].map(g => Math.round(g.getBoundingClientRect().left))).size");
+    if (cols !== saved.cols) throw new Error(`layout: ${cols} colunas, antes ${saved.cols}`);
+    await shot("09-restaurado");
+    return `"${sub}"; ${ids.length} painéis, ${cols} colunas como antes (${texts.length} telas)`;
+  });
+
+  await check("'Começar do zero' não restaura e não pergunta de novo", async () => {
+    await closeMain();
+    await until("app fechou", () => !appPid(), 10000);
+    await wd("DELETE", s("")).catch(() => {});
+    session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
+    await until("oferta de restaurar", () => js("return !document.querySelector('#restore').hidden"), 20000);
+    await click("#restore-no");
+    await sleep(500);
+    if ((await tabIds()).length !== 0) throw new Error("restaurou mesmo assim");
+    if (existsSync(join(process.env.COLMEIA_DATA_DIR, "session.json"))) throw new Error("session.json continua");
+    if (!existsSync(join(process.env.COLMEIA_DATA_DIR, "session.prev.json"))) throw new Error("sem cópia em session.prev.json");
+  });
 } finally {
   mcp.proc.kill();
   await wd("DELETE", s("")).catch(() => {});

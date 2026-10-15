@@ -515,6 +515,68 @@ button:focus-visible {
   border-color: var(--accent);
 }
 
+/* ---------- Sessão anterior e confirmação ---------- */
+
+.restore {
+  margin: 6px 12px 2px;
+  padding: 10px 11px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.restore-title {
+  font-weight: 600;
+}
+
+.restore-sub {
+  margin: 2px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.restore-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.restore-actions .btn-accent {
+  width: auto;
+  flex: none;
+  padding: 0 14px;
+  height: 28px;
+}
+
+.confirm {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.confirm p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.confirm-actions .btn {
+  flex: none;
+  padding: 0 14px;
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  background: #e5634d26;
+}
+
+.btn-danger:hover {
+  background: #e5634d40;
+}
+
 /* ---------- Agentes ---------- */
 
 .h-note {

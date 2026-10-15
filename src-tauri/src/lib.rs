@@ -5,11 +5,14 @@ mod control;
 mod hook_cli;
 mod mcp;
 mod paths;
+mod session;
 
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -81,6 +84,9 @@ async fn spawn_pane(app: State<'_, App>, kind: Kind, shell: Option<String>, cwd:
         name: None,
         task: None,
         branch: None,
+        permission_mode: None,
+        resume: None,
+        history: vec![],
         extra_args: vec![],
     })
 }
@@ -177,6 +183,113 @@ fn app_info() -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path() })
 }
 
+/// A interface manda o layout a cada mudança; vira o salvamento automático.
+#[tauri::command]
+fn set_layout(app: State<'_, App>, layout: Value) {
+    app.set_layout(layout);
+}
+
+#[derive(Debug, Serialize)]
+struct SessionInfo {
+    saved_at: u64,
+    panes: usize,
+    claude: usize,
+    shells: usize,
+}
+
+#[tauri::command]
+fn session_info(app: State<'_, App>) -> Option<SessionInfo> {
+    if !app.restore_pending.load(Ordering::SeqCst) {
+        return None;
+    }
+    let s = session::load()?;
+    let claude = s.panes.iter().filter(|p| p.kind == Kind::Claude).count();
+    Some(SessionInfo { saved_at: s.saved_at, panes: s.panes.len(), claude, shells: s.panes.len() - claude })
+}
+
+#[derive(Debug, Serialize)]
+struct Restored {
+    panes: Vec<PaneView>,
+    layout: Option<Value>,
+    skipped: Vec<String>,
+}
+
+/// Reabre os painéis da sessão salva. Claude volta com `--resume`; shell
+/// volta com a tela de antes e um separador.
+#[tauri::command]
+async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
+    let saved = session::load().ok_or("não há sessão salva")?;
+    let mut map = HashMap::new();
+    let mut panes = Vec::new();
+    let mut skipped = Vec::new();
+    for p in saved.panes {
+        if !p.cwd.is_dir() {
+            skipped.push(format!("{}: a pasta não existe mais", p.cwd.display()));
+            continue;
+        }
+        let history = match (&p.kind, &p.history_file) {
+            (Kind::Shell, Some(f)) => {
+                let mut h = session::history(f);
+                if !h.is_empty() {
+                    // Sai de tela alternativa (vim, less...) e zera cores antes
+                    // do shell novo, para a tela antiga não "vazar". ?1047, não
+                    // ?1049: este também restaura o cursor salvo, e o separador
+                    // seria escrito por cima do conteúdo antigo.
+                    h.extend_from_slice("\x1b[?1047l\x1b[0m\r\n\x1b[2m── sessão anterior restaurada ──\x1b[0m\r\n".as_bytes());
+                }
+                h
+            }
+            _ => vec![],
+        };
+        let req = SpawnRequest {
+            kind: p.kind,
+            shell: p.shell.clone(),
+            cwd: p.cwd.clone(),
+            origin: p.origin,
+            name: p.name.clone(),
+            task: p.task.clone(),
+            branch: p.branch.clone(),
+            permission_mode: p.permission_mode.clone(),
+            resume: p.claude_session.clone(),
+            history,
+            extra_args: vec![],
+        };
+        match app.spawn(req) {
+            Ok(view) => {
+                map.insert(p.old_id, view.meta.id);
+                panes.push(view);
+            }
+            Err(e) => skipped.push(format!("{}: {e}", p.cwd.display())),
+        }
+    }
+    let layout = saved.layout.as_ref().and_then(|l| session::remap_layout(l, &map));
+    app.restore_pending.store(false, Ordering::SeqCst);
+    let _ = session::discard();
+    app.autosave();
+    Ok(Restored { panes, layout, skipped })
+}
+
+#[tauri::command]
+fn discard_session(app: State<'_, App>) -> Result<(), String> {
+    app.restore_pending.store(false, Ordering::SeqCst);
+    session::discard().map_err(|e| e.to_string())
+}
+
+static SAVED_ON_EXIT: AtomicBool = AtomicBool::new(false);
+
+fn save_and_exit(handle: &AppHandle) {
+    if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
+        handle.state::<App>().save_final();
+    }
+    handle.exit(0);
+}
+
+/// O usuário confirmou fechar com agentes trabalhando.
+#[tauri::command]
+fn confirm_quit(handle: AppHandle) {
+    save_and_exit(&handle);
+}
+
 fn popout_label(id: u64) -> String {
     format!("pane-{id}")
 }
@@ -218,6 +331,9 @@ fn control_handler(handle: AppHandle) -> control::Handler {
         match req["op"].as_str() {
             Some("hook") => {
                 let id = req["pane"].as_u64().ok_or("pane ausente")?;
+                if let Some(sid) = req["event"]["session_id"].as_str() {
+                    app.set_claude_session(id, sid);
+                }
                 let Some(ev) = HookEvent::from_hook_json(&req["event"]) else { return Ok(json!({ "ignored": true })) };
                 let status = app.mgr.apply_hook(id.into(), &ev).map_err(|e| e.to_string())?;
                 Ok(json!({ "status": status }))
@@ -287,9 +403,19 @@ pub fn run() {
         .on_window_event(|window, event| {
             let label = window.label();
             match event {
-                // Fechar a janela principal fecha o app inteiro, inclusive as
-                // janelas destacadas.
-                WindowEvent::CloseRequested { .. } if label == "main" => window.app_handle().exit(0),
+                // Fechar a janela principal fecha o app inteiro (e as janelas
+                // destacadas), salvando a sessão. Com agentes trabalhando ou
+                // esperando, pergunta antes.
+                WindowEvent::CloseRequested { api, .. } if label == "main" => {
+                    api.prevent_close();
+                    let handle = window.app_handle();
+                    let (working, waiting) = handle.state::<App>().busy_counts();
+                    if working + waiting == 0 {
+                        save_and_exit(handle);
+                    } else {
+                        let _ = handle.emit("confirm-close", json!({ "working": working, "waiting": waiting }));
+                    }
+                }
                 WindowEvent::Destroyed => {
                     if let Some(id) = label.strip_prefix("pane-").and_then(|s| s.parse::<u64>().ok()) {
                         if window.app_handle().state::<App>().view(id).is_some() {
@@ -316,12 +442,21 @@ pub fn run() {
             mcp_disconnect,
             app_info,
             popout_pane,
-            dock_pane
+            dock_pane,
+            set_layout,
+            session_info,
+            restore_session,
+            discard_session,
+            confirm_quit
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Colmeia")
-        .run(move |_, event| {
+        .run(move |handle, event| {
             if let tauri::RunEvent::Exit = event {
+                // Saída por outro caminho (ex.: fim da sessão do desktop).
+                if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
+                    handle.state::<App>().save_final();
+                }
                 let _ = fs::remove_file(paths::socket_path().unwrap_or_default());
             }
         });

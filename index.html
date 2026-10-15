@@ -9,6 +9,15 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
 
+      <section class="restore" id="restore" hidden>
+        <div class="restore-title">Sessão anterior</div>
+        <div class="restore-sub" id="restore-sub"></div>
+        <div class="restore-actions">
+          <button type="button" class="btn btn-accent" id="restore-yes">Restaurar</button>
+          <button type="button" class="link" id="restore-no">Começar do zero</button>
+        </div>
+      </section>
+
       <section class="group">
         <h2>Shell</h2>
         <div class="seg" id="shells" role="radiogroup" aria-label="Shell"></div>
@@ -78,6 +87,17 @@
         <h2>Componentes de terceiros</h2>
         <pre id="about-licenses"></pre>
         <button type="submit" class="btn">Fechar</button>
+      </form>
+    </dialog>
+
+    <dialog class="about confirm" id="confirm-close">
+      <form method="dialog">
+        <h1 id="confirm-title"></h1>
+        <p>A sessão será salva: ao abrir o Colmeia de novo, você pode restaurá-la (o Claude volta com a conversa inteira). O que estiver em andamento agora será interrompido.</p>
+        <div class="confirm-actions">
+          <button type="submit" class="btn" value="cancel">Cancelar</button>
+          <button type="submit" class="btn btn-danger" value="quit" id="confirm-quit">Fechar mesmo assim</button>
+        </div>
       </form>
     </dialog>
 

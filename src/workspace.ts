@@ -28,6 +28,8 @@ export interface WorkspaceEvents {
   onNewTerminal: () => void;
   onChange: () => void;
   onPopout: (id: number) => void;
+  /** Layout mudou (já com atraso para agrupar mudanças seguidas). */
+  onLayout: (layout: SerializedDockview) => void;
 }
 
 const panelId = (id: number) => `p${id}`;
@@ -53,6 +55,11 @@ export class Workspace {
       createWatermarkComponent: () => this.watermark(),
     });
     this.api = component.api;
+    // O dockview só mede o contêiner depois; sem isto, a tela vazia aparece
+    // espremida num canto no primeiro instante após abrir.
+    const fit = () => component.layout(root.clientWidth, root.clientHeight);
+    requestAnimationFrame(fit);
+    new ResizeObserver(fit).observe(root);
     this.api.onDidRemovePanel((panel) => {
       const id = paneIdOf(panel.id);
       if (this.silent.delete(id)) return;
@@ -67,7 +74,39 @@ export class Workspace {
     this.api.onDidActivePanelChange(({ panel }) => {
       if (panel) this.records.get(paneIdOf(panel.id))?.term?.focus();
     });
+    let layoutTimer = 0;
+    this.api.onDidLayoutChange(() => {
+      clearTimeout(layoutTimer);
+      layoutTimer = window.setTimeout(() => this.events.onLayout(this.api.toJSON()), 800);
+    });
     this.watchDragOut();
+  }
+
+  /** Monta o grid de uma sessão restaurada, com o layout salvo se houver. */
+  async restore(views: PaneView[], layout: SerializedDockview | null): Promise<void> {
+    const fresh = views.filter((v) => !this.records.has(v.id));
+    for (const view of fresh) {
+      const host = document.createElement("div");
+      host.className = "term-host";
+      host.dataset.paneHost = String(view.id);
+      this.records.set(view.id, { view, host, term: null, floating: false });
+    }
+    let placed = false;
+    if (layout && this.records.size === fresh.length) {
+      try {
+        this.api.fromJSON(layout);
+        placed = fresh.every((v) => this.api.getPanel(panelId(v.id)));
+      } catch {
+        placed = false;
+      }
+    }
+    if (!placed) {
+      // Layout ausente ou inválido: põe os painéis um a um.
+      this.api.clear();
+      for (const view of fresh) this.addPanel(this.records.get(view.id)!);
+    }
+    await Promise.all(fresh.map((v) => this.attach(this.records.get(v.id)!)));
+    this.events.onChange();
   }
 
   get count(): number {

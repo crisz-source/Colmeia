@@ -7,6 +7,8 @@ SessionStart → UserPromptSubmit → PreToolUse → [Notification] → PostTool
 
 Gatilhos no texto da tarefa ou da pasta:
   PERMISSAO   pede permissão (Notification permission_prompt) e espera Enter
+  DEMORADA    fica 60 s "trabalhando" (para testar o fechamento com agente ativo)
+  --resume ID retoma a sessão ID (como o Claude real: mesmo session_id)
   untrusted   (no caminho da pasta) mostra o diálogo de confiança antes de tudo
 """
 import json
@@ -23,7 +25,8 @@ if settings_path:
     with open(settings_path) as f:
         hooks = json.load(f).get("hooks", {})
 delay = float(os.environ.get("FAKE_CLAUDE_DELAY", "1.2"))
-session = f"fake-{os.getpid()}"
+resume = args[args.index("--resume") + 1] if "--resume" in args else None
+session = resume or f"fake-{os.getpid()}"
 
 
 def fire(event, **extra):
@@ -41,7 +44,7 @@ def say(text):
 def handle(prompt):
     fire("UserPromptSubmit", prompt=prompt)
     say(f"\x1b[38;5;214m●\x1b[0m trabalhando em: {prompt}")
-    time.sleep(delay)
+    time.sleep(60 if "DEMORADA" in prompt else delay)
     fire("PreToolUse", tool_name="Bash", tool_input={"command": "true"})
     if "PERMISSAO" in prompt:
         fire("Notification", notification_type="permission_prompt", message="Claude needs your permission to use Bash")
@@ -60,7 +63,9 @@ if "untrusted" in os.getcwd():
     sys.stdout.write("\x1b[2GQuick\x1b[8Gsafety\x1b[15Gcheck\r\n\x1b[2G\x1b[1mYes,\x1b[7GI\x1b[9Gtrust\x1b[15Gthis\x1b[20Gfolder\x1b[0m\r\n")
     sys.stdout.flush()
     sys.stdin.readline()
-fire("SessionStart", source="startup")
+if resume:
+    say(f"Retomando sessão {resume}")
+fire("SessionStart", source="resume" if resume else "startup")
 if task:
     handle(task)
 for line in sys.stdin:

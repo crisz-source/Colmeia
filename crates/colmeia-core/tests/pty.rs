@@ -56,8 +56,10 @@ fn spawn_in(mgr: &PaneManager, cwd: PathBuf, program: &str, args: &[&str]) -> (P
         args: args.iter().map(|s| s.to_string()).collect(),
         cwd,
         env: vec![],
+        env_remove: vec![],
         rows: 24,
         cols: 80,
+        history: vec![],
     };
     let id = mgr
         .spawn(spec, Arc::new(move |ev| {
@@ -156,8 +158,10 @@ fn cwd_inexistente_falha_com_mensagem_clara() {
         args: vec![],
         cwd: "/nao/existe/colmeia".into(),
         env: vec![],
+        env_remove: vec![],
         rows: 24,
         cols: 80,
+        history: vec![],
     };
     let err = mgr.spawn(spec, Arc::new(|_| {})).err().expect("deveria falhar");
     assert!(matches!(err, Error::InvalidCwd(_)));
@@ -317,4 +321,50 @@ fn processo_do_painel_nao_herda_sinais_ignorados_do_app() {
         assert_eq!(bits & (1 << (sig - 1)), 0, "{name} ignorado no filho (SigIgn {mask})");
     }
     assert!(!out.contains("Broken pipe"), "{out}");
+}
+
+#[test]
+fn painel_nasce_com_historico_antes_da_saida_nova() {
+    let mgr = PaneManager::new();
+    let (tx, rx) = channel();
+    let spec = SpawnSpec {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "echo saida-nova; sleep 1000".into()],
+        cwd: std::env::temp_dir(),
+        env: vec![],
+        env_remove: vec![],
+        rows: 24,
+        cols: 80,
+        history: b"tela-da-sessao-anterior\r\n".to_vec(),
+    };
+    let id = mgr.spawn(spec, Arc::new(move |ev| { let _ = tx.send(ev); })).unwrap();
+    let mut p = Probe { rx, out: vec![], exit: None };
+    p.wait_output("saída nova", |s| s.contains("saida-nova"));
+    let hist = String::from_utf8(mgr.scrollback(id).unwrap()).unwrap();
+    let (a, b) = (hist.find("tela-da-sessao-anterior").unwrap(), hist.find("saida-nova").unwrap());
+    assert!(a < b, "histórico antigo deve vir antes: {hist:?}");
+    mgr.close(id).unwrap();
+}
+
+#[test]
+fn variaveis_removidas_nao_chegam_ao_processo() {
+    // SAFETY: variável exclusiva deste teste.
+    unsafe { std::env::set_var("COLMEIA_TESTE_HERDADA", "vazou") };
+    let mgr = PaneManager::new();
+    let (tx, rx) = channel();
+    let spec = SpawnSpec {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "echo herdada=[$COLMEIA_TESTE_HERDADA] home=[${HOME:+ok}]".into()],
+        cwd: std::env::temp_dir(),
+        env: vec![],
+        env_remove: vec!["COLMEIA_TESTE_HERDADA".into()],
+        rows: 24,
+        cols: 80,
+        history: vec![],
+    };
+    mgr.spawn(spec, Arc::new(move |ev| { let _ = tx.send(ev); })).unwrap();
+    let mut p = Probe { rx, out: vec![], exit: None };
+    p.wait_output("saída", |s| s.contains("home=["));
+    let out = String::from_utf8_lossy(&p.out);
+    assert!(out.contains("herdada=[]") && out.contains("home=[ok]"), "{out}");
 }

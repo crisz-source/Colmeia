@@ -95,6 +95,9 @@ export class TerminalPane {
     const onExitCh = new Channel<ExitInfo>();
     onExitCh.onmessage = (info) => (ready ? pane.handleExit(info) : (pendingExit = info));
 
+    // Ajusta a largura antes de redesenhar o histórico: as linhas quebram
+    // na largura do painel, não nas 80 colunas padrão do xterm.
+    if (host.clientWidth > 0) pane.fit.fit();
     const history = await invoke<ArrayBuffer>("attach_pane", { id, onOutput, onExit: onExitCh });
     pane.term.write(new Uint8Array(history));
     queue.forEach((b) => pane.term.write(b));

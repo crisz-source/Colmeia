@@ -38,8 +38,13 @@ pub struct SpawnSpec {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// Variáveis herdadas que o processo não deve receber.
+    pub env_remove: Vec<String>,
     pub rows: u16,
     pub cols: u16,
+    /// Histórico que o painel já nasce tendo (tela de uma sessão anterior).
+    /// Entra no histórico antes de qualquer saída do processo novo.
+    pub history: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +133,9 @@ impl PaneManager {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("COLMEIA_PANE_ID", id.to_string());
+        for k in &spec.env_remove {
+            cmd.env_remove(k);
+        }
         for (k, v) in &spec.env {
             cmd.env(k, v);
         }
@@ -141,8 +149,10 @@ impl PaneManager {
         let writer = pair.master.take_writer().map_err(|e| spawn_err(e.to_string()))?;
         let pid = child.process_id().ok_or_else(|| spawn_err("processo sem PID".into()))?;
         let process = Arc::new(ProcessHandle::open(pid).map_err(|e| spawn_err(format!("pidfd_open({pid}): {e}")))?);
+        let mut scrollback = Scrollback::new(SCROLLBACK_BYTES);
+        scrollback.push(&spec.history);
         let state = Arc::new(Mutex::new(PaneState {
-            scrollback: Scrollback::new(SCROLLBACK_BYTES),
+            scrollback,
             sink,
             status: Status::Starting,
             trust: TrustDetector::default(),

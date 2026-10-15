@@ -22,6 +22,7 @@ const MAX_RESULT_CHARS: usize = 256 * 1024;
 /// Campos que o app usa; o resto (tool_input, prompt...) não sai daqui.
 const KEEP: &[&str] = &[
     "hook_event_name",
+    "session_id",
     "notification_type",
     "message",
     "stop_hook_active",
@@ -81,7 +82,7 @@ mod tests {
             "tool_input": {"command": "rm -rf /"}, "prompt": "segredo", "session_id": "s"
         }));
         let o = v.as_object().unwrap();
-        assert_eq!(o.len(), 2, "{o:?}");
+        assert_eq!(o.len(), 3, "{o:?}");
         assert!(o["last_assistant_message"].as_str().unwrap().ends_with("[… cortado pelo Colmeia]"));
     }
 
