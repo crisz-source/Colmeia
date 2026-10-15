@@ -3,7 +3,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
-export type Agent = "shell" | "claude";
+export type Launch = { kind: "shell" } | { kind: "claude" } | { kind: "custom"; command: string };
+
+export interface PaneOptions {
+  launch: Launch;
+  shell: string;
+  cwd: string;
+}
 
 export interface ExitInfo {
   code: number;
@@ -11,7 +17,7 @@ export interface ExitInfo {
 }
 
 const THEME = {
-  background: "#16130f",
+  background: "#14110d",
   foreground: "#ece4d6",
   cursor: "#f5a524",
   selectionBackground: "#f5a52455",
@@ -41,13 +47,12 @@ export class TerminalPane {
     this.term.open(host);
     this.fit.fit();
 
-    this.term.onData((data) => {
-      if (this.id !== null) void invoke("write_pane", { id: this.id, data });
-    });
+    this.term.onData((data) => this.write(data));
     this.term.onResize(({ rows, cols }) => {
       if (this.id !== null) void invoke("resize_pane", { id: this.id, rows, cols });
     });
-    // Arrastar a janela dispara dezenas de eventos; um fit por frame basta.
+    // Mudar o grid ou arrastar a janela dispara dezenas de eventos; um fit
+    // por frame basta.
     this.resizeObserver = new ResizeObserver(() => {
       if (this.resizeQueued) return;
       this.resizeQueued = true;
@@ -59,7 +64,7 @@ export class TerminalPane {
     this.resizeObserver.observe(host);
   }
 
-  static async open(host: HTMLElement, agent: Agent, cwd: string, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
+  static async open(host: HTMLElement, opts: PaneOptions, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
     const pane = new TerminalPane(host, onExit);
     // Os canais existem antes do spawn: a primeira saída do processo pode
     // chegar antes de o invoke devolver o id.
@@ -70,19 +75,31 @@ export class TerminalPane {
 
     try {
       pane.id = await invoke<number>("spawn_pane", {
-        agent,
-        cwd,
+        launch: opts.launch,
+        shell: opts.shell,
+        cwd: opts.cwd,
         rows: pane.term.rows,
         cols: pane.term.cols,
         onOutput,
         onExit: onExitCh,
       });
     } catch (err) {
-      pane.term.write(`\x1b[31mNão foi possível iniciar ${agent}: ${String(err)}\x1b[0m\r\n`);
+      pane.term.write(`\x1b[31mNão foi possível iniciar: ${String(err)}\x1b[0m\r\n`);
       throw err;
     }
-    pane.term.focus();
     return pane;
+  }
+
+  get alive(): boolean {
+    return this.id !== null;
+  }
+
+  write(data: string): void {
+    if (this.id !== null) void invoke("write_pane", { id: this.id, data });
+  }
+
+  focus(): void {
+    this.term.focus();
   }
 
   private handleExit(info: ExitInfo): void {

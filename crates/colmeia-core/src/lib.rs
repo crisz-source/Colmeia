@@ -8,10 +8,12 @@ mod pane;
 mod process;
 mod program;
 mod scrollback;
+mod shells;
 
 pub use pane::{PaneEvent, PaneId, PaneManager, Sink, SpawnSpec};
 pub use program::resolve_program;
 pub use scrollback::Scrollback;
+pub use shells::{parse_shells, Shell};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

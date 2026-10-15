@@ -3,7 +3,7 @@
 Grid de terminais reais para rodar vários agentes Claude lado a lado.
 App desktop em Tauri 2 (Rust + WebKitGTK), Linux.
 
-> Em desenvolvimento. Fase atual: **F0**, um terminal por vez (shell ou `claude`).
+> Em desenvolvimento. Fase atual: **F1**, grid de até 16 terminais (shell, Claude ou comando livre), presets 2×2/3×3/4×4, projetos e envio a todos os painéis.
 
 ## Estrutura
 
@@ -31,4 +31,5 @@ npm install
 npm run tauri dev          # desenvolvimento
 npm run tauri build        # gera o .deb em target/release/bundle/deb/
 cargo test -p colmeia-core # testes do núcleo
+scripts/e2e-webdriver.sh   # app real via WebDriver (requer xvfb, webkit2gtk-driver, tauri-driver)
 ```

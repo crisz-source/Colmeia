@@ -6,13 +6,64 @@
     <title>Colmeia</title>
   </head>
   <body>
-    <header class="toolbar">
-      <span class="brand">⬡ Colmeia</span>
-      <button id="new-shell" type="button">Shell</button>
-      <button id="new-claude" type="button">Claude</button>
-      <span id="status" class="status" role="status"></span>
-    </header>
-    <main id="pane-host"></main>
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
+
+      <section class="group">
+        <h2>Shell</h2>
+        <div class="seg" id="shells" role="radiogroup" aria-label="Shell"></div>
+      </section>
+
+      <section class="group">
+        <h2>Abrir</h2>
+        <div class="list" id="launch" role="radiogroup" aria-label="O que abrir">
+          <button type="button" role="radio" data-kind="shell"><span class="ico" data-icon="prompt"></span>Shell</button>
+          <button type="button" role="radio" data-kind="claude"><span class="ico ico-accent" data-icon="hexFilled"></span>Claude</button>
+          <button type="button" role="radio" data-kind="custom"><span class="ico" data-icon="sliders"></span>Personalizado</button>
+        </div>
+        <input id="custom-cmd" class="field" type="text" placeholder="comando + Enter, ex.: htop" spellcheck="false" hidden />
+      </section>
+
+      <section class="group">
+        <h2>Layout</h2>
+        <div class="seg seg-4" id="layouts">
+          <button type="button" data-n="1" title="1 terminal" aria-label="1 terminal"></button>
+          <button type="button" data-n="2" title="Grade 2×2" aria-label="Grade 2 por 2"></button>
+          <button type="button" data-n="3" title="Grade 3×3" aria-label="Grade 3 por 3"></button>
+          <button type="button" data-n="4" title="Grade 4×4" aria-label="Grade 4 por 4"></button>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Central</h2>
+        <div class="row">
+          <button type="button" class="btn" id="clear-all"><span class="ico" data-icon="broom"></span>Limpar todos</button>
+        </div>
+        <form class="send" id="broadcast">
+          <input class="field" name="text" type="text" placeholder="Enviar a todos os painéis…" spellcheck="false" autocomplete="off" />
+          <button type="submit" class="btn btn-icon" aria-label="Enviar a todos"><span class="ico" data-icon="send"></span></button>
+        </form>
+      </section>
+
+      <section class="group group-grow">
+        <h2>Projetos <button type="button" class="h-action" id="add-project" aria-label="Adicionar pasta" title="Adicionar pasta"><span class="ico" data-icon="plus"></span></button></h2>
+        <ul class="projects" id="projects"></ul>
+      </section>
+
+      <footer class="foot">
+        <div class="agent-card">
+          <span class="agent-mark" id="agent-mark"></span>
+          <div>
+            <div class="agent-title">Claude</div>
+            <div class="agent-sub">Integração ainda não conectada</div>
+          </div>
+        </div>
+        <div class="foot-line"><span id="where"></span><span id="count"></span></div>
+        <div class="foot-msg" id="msg" role="status"></div>
+      </footer>
+    </aside>
+
+    <main class="workspace" id="workspace"></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

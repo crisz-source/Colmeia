@@ -1,10 +1,17 @@
 :root {
-  --bg: #16130f;
-  --panel: #201b15;
-  --border: #3a3127;
+  --bg: #0f0d0a;
+  --side: #17140f;
+  --raised: #1f1b15;
+  --hover: #29231b;
+  --border: #2f2820;
+  --border-strong: #463b2e;
   --text: #ece4d6;
-  --muted: #a8998a;
+  --muted: #9a8c7c;
+  --faint: #6b5f52;
   --accent: #f5a524;
+  --accent-soft: #f5a5241f;
+  --danger: #e5634d;
+  --radius: 7px;
   color-scheme: dark;
 }
 
@@ -20,50 +27,460 @@ body {
 
 body {
   display: flex;
-  flex-direction: column;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.4 system-ui, sans-serif;
+  font: 13px/1.4 "Inter", system-ui, sans-serif;
+  overflow: hidden;
 }
 
-.toolbar {
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.ico-accent {
+  color: var(--accent);
+}
+
+/* ---------- Barra lateral ---------- */
+
+.sidebar {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  width: 236px;
+  flex: none;
+  background: var(--side);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
 }
 
 .brand {
-  color: var(--accent);
-  font-weight: 600;
-  margin-right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 6px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
 }
 
-.toolbar button {
-  background: transparent;
-  color: var(--text);
-  border: 1px solid var(--border);
+.brand-mark {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.group {
+  padding: 10px 12px 4px;
+}
+
+.group-grow {
+  flex: 1;
+}
+
+.group h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 7px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.h-action {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
   border-radius: 4px;
-  padding: 3px 10px;
-  font: inherit;
+  background: none;
   cursor: pointer;
 }
 
-.toolbar button:hover,
-.toolbar button:focus-visible {
+.h-action:hover .ico {
+  color: var(--text);
+}
+
+/* Segmentado: shells e layouts */
+.seg {
+  display: flex;
+  gap: 6px;
+}
+
+.seg-4 > * {
+  flex: 1;
+}
+
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.seg button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.seg button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* Lista: o que abrir */
+.list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--raised);
+  text-align: left;
+  cursor: pointer;
+}
+
+.list button:last-child {
+  border-bottom: 0;
+}
+
+.list button:hover {
+  background: var(--hover);
+}
+
+.list button[aria-checked="true"] {
+  background: var(--hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.field {
+  width: 100%;
+  height: 30px;
+  margin-top: 6px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1 "JetBrains Mono", "DejaVu Sans Mono", monospace;
+}
+
+.field:focus {
   border-color: var(--accent);
   outline: none;
 }
 
-.status {
-  margin-left: auto;
+.row {
+  display: flex;
+  gap: 6px;
+}
+
+.btn {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--hover);
+}
+
+.btn-icon {
+  flex: none;
+  width: 32px;
+  margin-top: 6px;
+}
+
+.send {
+  display: flex;
+  gap: 6px;
+}
+
+button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Projetos */
+.projects {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.projects-empty {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.project {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.project:hover,
+.project.active {
+  background: var(--raised);
+}
+
+.project.active .project-pick .ico {
+  color: var(--accent);
+}
+
+.project-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-remove {
+  display: inline-flex;
+  padding: 4px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.project:hover .project-remove,
+.project-remove:focus-visible {
+  opacity: 1;
+}
+
+.project-remove:hover {
+  color: var(--danger);
+}
+
+/* Rodapé */
+.foot {
+  border-top: 1px solid var(--border);
+}
+
+.agent-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+}
+
+.agent-mark {
+  display: inline-flex;
+  color: var(--faint);
+}
+
+.agent-mark svg {
+  width: 30px;
+  height: 30px;
+}
+
+.agent-title {
+  font-weight: 600;
+}
+
+.agent-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.foot-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+#where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foot-msg {
+  padding: 0 14px;
+  color: var(--accent);
+  font-size: 11.5px;
+}
+
+.foot-msg:not(:empty) {
+  padding-bottom: 8px;
+}
+
+/* ---------- Área de trabalho ---------- */
+
+.workspace {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   color: var(--muted);
 }
 
-#pane-host {
+.empty-state p {
+  margin: 0;
+}
+
+.empty-mark {
+  color: var(--border-strong);
+}
+
+.empty-mark svg {
+  width: 44px;
+  height: 44px;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  cursor: pointer;
+}
+
+.btn-primary:hover {
+  border-color: var(--accent);
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #14110d;
+  overflow: hidden;
+}
+
+.pane.focused {
+  border-color: var(--border-strong);
+}
+
+.pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--side);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.pane.focused .pane-head {
+  color: var(--text);
+}
+
+.pane-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.pane.focused .pane-dot {
+  background: var(--accent);
+}
+
+.pane.exited .pane-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--faint);
+}
+
+.pane.exited .pane-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+
+.pane-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-close {
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.pane-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pane-body {
   flex: 1;
   min-height: 0;
-  padding: 4px;
+  padding: 4px 0 0 6px;
 }
