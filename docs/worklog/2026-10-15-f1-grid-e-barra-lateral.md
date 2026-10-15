@@ -93,6 +93,9 @@ de terceiros (Anthropic, OpenAI).
 | `xdotool` + screenshot para o grid | ❌ | Coordenadas frágeis e sem asserção; substituído por WebDriver |
 | dockview (arrastar/dividir) já nesta fase | ⏸ F1b | Grid por quantidade entrega presets e projetos agora; dockview muda o modelo de layout e merece fase própria |
 
+## Ajuste pedido pelo usuário (mesmo dia)
+Removidos **Personalizado** (comando livre) e **Limpar todos**, da interface, do backend (`Launch::Custom`) e dos testes. Os testes 12 (Personalizado) e o comportamento de Ctrl+L deixam de existir. e2e revalidado: 10/10.
+
 ## Estado final
 ```bash
 cd ~/colmeia

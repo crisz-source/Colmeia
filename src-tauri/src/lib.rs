@@ -14,9 +14,6 @@ use tauri::State;
 enum Launch {
     Shell,
     Claude,
-    /// Comando livre, rodado pelo shell escolhido como shell de login
-    /// interativo, para carregar o PATH do usuário (nvm etc.).
-    Custom { command: String },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,13 +59,6 @@ fn command_for(launch: Launch, shell: PathBuf) -> Result<(PathBuf, Vec<String>),
             let path = env::var("PATH").ok();
             let claude = resolve_program("claude", path.as_deref(), home().as_deref()).map_err(|e| e.to_string())?;
             (claude, vec![])
-        }
-        Launch::Custom { command } => {
-            let command = command.trim();
-            if command.is_empty() {
-                return Err("comando personalizado vazio".into());
-            }
-            (shell, ["-l", "-i", "-c", command].map(String::from).to_vec())
         }
     })
 }

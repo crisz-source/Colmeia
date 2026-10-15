@@ -19,9 +19,7 @@
         <div class="list" id="launch" role="radiogroup" aria-label="O que abrir">
           <button type="button" role="radio" data-kind="shell"><span class="ico" data-icon="prompt"></span>Shell</button>
           <button type="button" role="radio" data-kind="claude"><span class="ico ico-accent" data-icon="hexFilled"></span>Claude</button>
-          <button type="button" role="radio" data-kind="custom"><span class="ico" data-icon="sliders"></span>Personalizado</button>
         </div>
-        <input id="custom-cmd" class="field" type="text" placeholder="comando + Enter, ex.: htop" spellcheck="false" hidden />
       </section>
 
       <section class="group">
@@ -36,9 +34,6 @@
 
       <section class="group">
         <h2>Central</h2>
-        <div class="row">
-          <button type="button" class="btn" id="clear-all"><span class="ico" data-icon="broom"></span>Limpar todos</button>
-        </div>
         <form class="send" id="broadcast">
           <input class="field" name="text" type="text" placeholder="Enviar a todos os painéis…" spellcheck="false" autocomplete="off" />
           <button type="submit" class="btn btn-icon" aria-label="Enviar a todos"><span class="ico" data-icon="send"></span></button>

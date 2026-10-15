@@ -162,19 +162,6 @@ try {
     return `${ms} ms para 16 × ~1,3 MB; memória ${before} → ${rssMiB()} MiB; ida e volta da UI depois: ${ui} ms`;
   });
 
-  await check("Personalizado roda o comando digitado", async () => {
-    await click(".pane:first-child .pane-close");
-    await until("15", async () => (await paneCount()) === 15);
-    await click('#launch [data-kind="custom"]');
-    await until("campo visível", () => js("return !document.querySelector('#custom-cmd').hidden"));
-    if ((await paneCount()) !== 15) throw new Error("abriu painel com comando vazio");
-    await type("#custom-cmd", "echo custom-$((6*7)); sleep 30");
-    await until("16 painéis", async () => (await paneCount()) === 16);
-    await until("saída do comando", async () => (await paneTexts()).at(-1).includes("custom-42"));
-    const title = await js("return [...document.querySelectorAll('.pane-title')].at(-1).textContent");
-    return `título: "${title}"`;
-  });
-
   await check("shell fora de /etc/shells é recusado pelo backend", async () => {
     // Canais válidos (formato __CHANNEL__:<id> do Tauri), para a recusa vir
     // da validação do shell e não de argumento malformado.

@@ -3,7 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
-export type Launch = { kind: "shell" } | { kind: "claude" } | { kind: "custom"; command: string };
+export type Launch = { kind: "shell" } | { kind: "claude" };
 
 export interface PaneOptions {
   launch: Launch;

@@ -35,8 +35,7 @@ const state = {
   home: "/",
   shells: [] as ShellInfo[],
   shell: "",
-  kind: (prefs.get("kind") as Kind | null) ?? "claude",
-  custom: prefs.get("custom") ?? "",
+  kind: prefs.get("kind") === "shell" ? "shell" : ("claude" as Kind),
 };
 
 let msgTimer = 0;
@@ -47,19 +46,8 @@ function say(text: string): void {
   msgTimer = window.setTimeout(() => (el.textContent = ""), 6000);
 }
 
-function currentLaunch(): Launch | null {
-  if (state.kind !== "custom") return { kind: state.kind };
-  const command = state.custom.trim();
-  if (!command) {
-    say("Escreva o comando personalizado antes de abrir.");
-    $("#custom-cmd").focus();
-    return null;
-  }
-  return { kind: "custom", command };
-}
-
 function launchTitle(launch: Launch, cwd: string): string {
-  const what = launch.kind === "claude" ? "Claude" : launch.kind === "shell" ? basename(state.shell) : launch.command;
+  const what = launch.kind === "claude" ? "Claude" : basename(state.shell);
   return `${what} · ${cwd === state.home ? "~" : basename(cwd)}`;
 }
 
@@ -67,8 +55,7 @@ const projects = new Projects(() => renderProjects());
 const workspace = new Workspace($("#workspace"), () => void openPanes(1), () => renderFooter());
 
 async function openPanes(n: number): Promise<void> {
-  const launch = currentLaunch();
-  if (!launch) return;
+  const launch: Launch = { kind: state.kind };
   const cwd = projects.active ?? state.home;
   const opened = await workspace.open(n, launchTitle(launch, cwd), { launch, shell: state.shell, cwd });
   if (opened < n) say(`Limite de ${MAX_PANES} painéis: ${opened === 0 ? "nenhum aberto" : `abri ${opened} de ${n}`}.`);
@@ -100,9 +87,6 @@ function renderLaunch(): void {
   document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) => {
     b.setAttribute("aria-checked", String(b.dataset.kind === state.kind));
   });
-  const input = $<HTMLInputElement>("#custom-cmd");
-  input.hidden = state.kind !== "custom";
-  if (input.value !== state.custom) input.value = state.custom;
 }
 
 // Clicar escolhe o tipo (usado pelos presets) e já abre um terminal dele.
@@ -111,21 +95,9 @@ document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) 
     state.kind = b.dataset.kind as Kind;
     prefs.set("kind", state.kind);
     renderLaunch();
-    if (state.kind === "custom" && !state.custom.trim()) {
-      $("#custom-cmd").focus();
-      return;
-    }
     void openPanes(1);
   }),
 );
-const customInput = $<HTMLInputElement>("#custom-cmd");
-customInput.addEventListener("input", () => {
-  state.custom = customInput.value;
-  prefs.set("custom", state.custom);
-});
-customInput.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") void openPanes(1);
-});
 
 // --- Layout ------------------------------------------------------------
 document.querySelectorAll<HTMLButtonElement>("#layouts [data-n]").forEach((b) => {
@@ -144,11 +116,6 @@ document.querySelectorAll<HTMLButtonElement>("#layouts [data-n]").forEach((b) =>
 });
 
 // --- Central -----------------------------------------------------------
-$("#clear-all").addEventListener("click", () => {
-  // Ctrl+L: limpa a tela no shell e redesenha no Claude, sem apagar nada digitado.
-  const n = workspace.broadcast("\x0c");
-  say(n ? `Limpei ${n} painel(is).` : "Nenhum painel ativo.");
-});
 $<HTMLFormElement>("#broadcast").addEventListener("submit", (e) => {
   e.preventDefault();
   const input = (e.target as HTMLFormElement).elements.namedItem("text") as HTMLInputElement;

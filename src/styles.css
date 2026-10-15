@@ -194,11 +194,6 @@ button {
   outline: none;
 }
 
-.row {
-  display: flex;
-  gap: 6px;
-}
-
 .btn {
   display: inline-flex;
   flex: 1;
