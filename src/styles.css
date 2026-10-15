@@ -79,10 +79,6 @@ button {
   padding: 10px 12px 4px;
 }
 
-.group-grow {
-  flex: 1;
-}
-
 .group h2 {
   display: flex;
   align-items: center;
@@ -226,6 +222,118 @@ button {
 button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* Explorador de arquivos do projeto ativo */
+/* A seção ocupa o espaço que sobra, sem transbordar sobre o rodapé: a
+   árvore rola dentro dela. Se nem o mínimo couber, a barra lateral rola. */
+.group-grow {
+  display: flex;
+  flex: 1 0 260px;
+  flex-direction: column;
+  min-height: 260px;
+  overflow: hidden;
+}
+
+.explorer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.explorer-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 2px 4px;
+}
+
+.explorer-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.explorer-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tree,
+.tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 24px;
+  padding-right: 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tree-row:hover {
+  background: var(--raised);
+}
+
+.tree-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.tree-chevron {
+  display: inline-flex;
+  width: 12px;
+  flex: none;
+  color: var(--faint);
+}
+
+.tree-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.tree-row[aria-expanded] .tree-icon,
+li[aria-expanded] > .tree-row .tree-icon {
+  color: var(--accent);
+}
+
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-note {
+  height: 22px;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 22px;
+}
+
+.projects-empty .btn {
+  width: 100%;
 }
 
 /* Projetos */

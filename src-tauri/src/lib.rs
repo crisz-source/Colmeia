@@ -2,6 +2,7 @@ mod agents;
 mod app;
 mod connect;
 mod control;
+mod explorer;
 mod hook_cli;
 mod mcp;
 mod paths;
@@ -181,6 +182,17 @@ async fn mcp_disconnect() -> Result<connect::McpStatus, String> {
 #[tauri::command]
 fn app_info() -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path() })
+}
+
+#[tauri::command]
+async fn list_dir(root: String, path: String) -> Result<explorer::Listing, String> {
+    explorer::list(&root, &path)
+}
+
+/// Abre o arquivo no editor externo; devolve o nome do editor usado.
+#[tauri::command]
+async fn open_in_editor(root: String, path: String) -> Result<String, String> {
+    explorer::open_in_editor(&root, &path)
 }
 
 /// A interface manda o layout a cada mudança; vira o salvamento automático.
@@ -447,7 +459,9 @@ pub fn run() {
             session_info,
             restore_session,
             discard_session,
-            confirm_quit
+            confirm_quit,
+            list_dir,
+            open_in_editor
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Colmeia")

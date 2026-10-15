@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
+import { Explorer } from "./explorer";
 import { icons } from "./icons";
 import type { Kind, PaneView, Status } from "./pane";
 import { basename, Projects } from "./projects";
@@ -57,6 +58,7 @@ function say(text: string): void {
 
 let workspace: Workspace;
 let projects: Projects;
+let explorer: Explorer;
 
 async function openPanes(n: number): Promise<number> {
   const cwd = projects.active ?? state.home;
@@ -191,8 +193,14 @@ function shortState(s: Status): string {
 // --- Projetos ----------------------------------------------------------
 function renderProjects(): void {
   const ul = $("#projects");
+  const active = projects.active;
+  $("#explorer").hidden = !active;
+  $("#explorer-title").textContent = active ? basename(active) : "";
+  $("#explorer-title").title = active ?? "";
+  explorer?.setRoot(active);
   if (projects.all.length === 0) {
-    ul.innerHTML = `<li class="projects-empty">Nenhuma pasta ainda. Clique em + para adicionar.</li>`;
+    ul.innerHTML = `<li class="projects-empty"><button type="button" class="btn" id="open-project-empty">${icons.folder}<span>Abrir projeto</span></button></li>`;
+    $("#open-project-empty").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
   } else {
     ul.replaceChildren(
       ...projects.all.map((path) => {
@@ -306,6 +314,9 @@ export async function runMain(): Promise<void> {
   $("#agent-mark").innerHTML = icons.hex;
   paintIcons();
 
+  explorer = new Explorer($("#explorer-tree"), say);
+  $("#explorer-refresh").addEventListener("click", () => void explorer.refresh());
+  $("#explorer-editor").addEventListener("click", () => void explorer.openInEditor());
   projects = new Projects(() => renderProjects());
   workspace = new Workspace($("#workspace"), {
     onNewTerminal: () => void openPanes(1),

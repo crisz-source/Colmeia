@@ -29,6 +29,10 @@ mkdir -m 700 "$E2E_TMP/run" "$E2E_TMP/claude-config"
 export XDG_RUNTIME_DIR=$E2E_TMP/run
 export CLAUDE_CONFIG_DIR=$E2E_TMP/claude-config
 export COLMEIA_DATA_DIR=$E2E_TMP/data
+# "Editor" que só registra o que pediram para abrir.
+printf '#!/bin/sh\necho "$@" >> "%s/editor.log"\n' "$E2E_TMP" > "$E2E_TMP/editor.sh"
+chmod +x "$E2E_TMP/editor.sh"
+export COLMEIA_EDITOR=$E2E_TMP/editor.sh
 export COLMEIA_CLAUDE_BIN=$ROOT/tests/e2e/fake-claude.py
 export FAKE_CLAUDE_DELAY=${FAKE_CLAUDE_DELAY:-1.0}
 
