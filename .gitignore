@@ -1,0 +1,7 @@
+/target
+/dist
+node_modules/
+*.log
+
+# Gerado pelo tauri-build a cada compilação
+/src-tauri/gen/schemas

@@ -1,0 +1,19 @@
+[package]
+name = "colmeia"
+description = "Grid de terminais com agentes Claude"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "colmeia_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+colmeia-core = { path = "../crates/colmeia-core" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
