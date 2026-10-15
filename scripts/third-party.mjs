@@ -1,5 +1,5 @@
-// Gera THIRD_PARTY_NOTICES.txt: dependências Rust (só as que entram no
-// binário Linux) e JS (só as de produção), com versão e licença.
+// Gera THIRD_PARTY_NOTICES.txt: dependências Rust (só as que entram nos
+// binários Linux e Windows) e JS (só as de produção), com versão e licença.
 // Uso: node scripts/third-party.mjs   (rodar após mudar dependências)
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -7,13 +7,18 @@ import { readFileSync, writeFileSync } from "node:fs";
 const root = new URL("..", import.meta.url).pathname;
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
 
-const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-gnu"]));
-const tree = run("cargo", ["tree", "-p", "colmeia", "-e", "normal", "--prefix", "none", "--target", "x86_64-unknown-linux-gnu"]);
-const used = new Set(tree.split("\n").map((l) => l.trim().split(" ").slice(0, 2).join(" ")).filter(Boolean));
+// Binários distribuídos: Linux e Windows (as dependências diferem).
+const TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
+const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1"]));
+const used = new Set();
+for (const t of TARGETS) {
+  const tree = run("cargo", ["tree", "-p", "colmeia", "-e", "normal", "--prefix", "none", "--target", t]);
+  tree.split("\n").map((l) => l.trim().split(" ").slice(0, 2).join(" ")).filter(Boolean).forEach((x) => used.add(x));
+}
 const ours = new Set(["colmeia", "colmeia-core"]);
-const rust = meta.packages
+const rust = [...new Set(meta.packages
   .filter((p) => used.has(`${p.name} v${p.version}`) && !ours.has(p.name))
-  .map((p) => `${p.name} ${p.version} — ${p.license ?? "ver repositório"}`)
+  .map((p) => `${p.name} ${p.version} — ${p.license ?? "ver repositório"}`))]
   .sort();
 
 const lock = JSON.parse(readFileSync(`${root}/package-lock.json`, "utf8"));
