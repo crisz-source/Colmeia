@@ -5,8 +5,12 @@ e para o próprio Claude dividir um trabalho entre vários agentes enquanto
 você assiste. App desktop em Tauri 2 (Rust + WebKitGTK no Linux, WebView2
 no Windows).
 
-> **Windows:** o código compila para Windows, mas ainda não foi testado
-> lá. Como compilar e o roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
+> **Windows:** testado e funcionando (2026-10-16). Como compilar e o
+> roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
+
+Documentação: [arquitetura](docs/ARQUITETURA.md) (como funciona por
+dentro, MCP, padrões de uso de agentes) · [roteiro DevOps/infra](docs/ROADMAP-DEVOPS.md)
+· [mercado e origem das funcionalidades](docs/MERCADO.md) · [worklogs](docs/worklog/).
 
 ## O que faz
 

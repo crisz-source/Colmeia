@@ -1,7 +1,7 @@
 # F8: porte para Windows
 
 - **Data:** 2026-10-15
-- **Status:** código pronto e compilando para Windows; **não executado num Windows** (teste do usuário, roteiro em `docs/WINDOWS.md`)
+- **Status:** concluído. **Testado e funcionando no Windows pelo usuário em 2026-10-16** (ver "Confirmação do usuário" no fim)
 - **Arquivos tocados:** `crates/colmeia-core/{Cargo.toml,src/process.rs,src/process_unix.rs (renomeado),src/process_windows.rs,src/program.rs,src/shells.rs,src/lib.rs,tests/pty.rs,tests/pty_windows.rs}`, `src-tauri/{Cargo.toml,tauri.windows.conf.json,src/control.rs,src/paths.rs,src/hook_cli.rs,src/mcp.rs,src/app.rs,src/session.rs,src/explorer.rs,src/connect.rs,src/agents.rs,src/lib.rs}`, `src/{projects.ts,pane.ts,styles.css}`, `scripts/check-windows.sh`, `docs/WINDOWS.md`
 
 ## Objetivo
@@ -77,8 +77,28 @@ Pedido do usuário: fazer a versão Windows aqui; ele testa depois num Windows.
 - **Causa provável (UX):** os botões powershell/cmd/git bash da seção SHELL só escolhiam o tipo; abrir era em ABRIR → Shell. Agora clicar no shell já abre um terminal dele. WSL removido a pedido.
 - **A confirmar:** se ABRIR → Shell também falhava, a mensagem no rodapé dirá o motivo.
 
+## Confirmação do usuário (2026-10-16)
+Depois dos commits `ba3944e` (fim do processo no ConPTY) e `90833ab` (pipe, pasta do usuário, arrastar, fechar, shells), o usuário testou no Windows o instalador `Colmeia_0.1.0_x64-setup.exe` e respondeu: **"testes do commit ba3944e..90833ab — shells ok — agora sim funcionando perfeitamente"**.
+
+Evidência no print enviado:
+- orquestrador ("usando o colmeia, crie dois agentes, um chamado kuririn e o outro goku...") chamou o Colmeia 4 vezes e montou a tabela kuririn=UM (id 6), goku=DOIS (id 7);
+- os dois agentes abertos no grid com `claude.exe` (Claude Code 2.1.301), status "concluído" e barra lateral "3 de 3 concluídos";
+- shells powershell, cmd e git bash listados; projeto aberto com árvore de arquivos;
+- grid com painéis divididos (arrastar funcionando).
+
+| Item do roteiro (`docs/WINDOWS.md`) | Resultado |
+|---|---|
+| `cargo test -p colmeia-core` (inclui `pty_windows`) | ✅ após `ba3944e` |
+| Shells (powershell, cmd, git bash) | ✅ "shells - ok" |
+| Claude no painel; status trabalhando → concluído (hooks no Windows) | ✅ |
+| Orquestração via MCP (2 agentes, resultados lidos) | ✅ |
+| Projeto com árvore de arquivos | ✅ (visível no print) |
+| Arrastar painéis / X das abas | ✅ ("funcionando perfeitamente") |
+| Ícone novo e imagens do instalador (`a3de86a`) | ⏳ ainda não confirmado pelo usuário |
+
 ## Pendências
-- [ ] Teste do usuário num Windows (roteiro em `docs/WINDOWS.md`).
+- [x] Teste do usuário num Windows: **funcionando** (2026-10-16).
+- [ ] Confirmar no Windows o ícone novo e as imagens do instalador (`a3de86a`).
 - [ ] Job Object para encerrar filhos soltos do console.
 - [ ] e2e automatizado no Windows (tauri-driver + msedgedriver), idealmente em CI.
 

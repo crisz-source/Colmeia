@@ -1,8 +1,10 @@
 # Colmeia no Windows: compilar e testar
 
-O código compila para Windows (verificado a partir do Linux com
-`scripts/check-windows.sh`), mas **ainda não foi executado num Windows**.
-Este roteiro é para esse primeiro teste.
+**Situação: testado e funcionando no Windows** (usuário, 2026-10-16, após os
+commits `ba3944e` e `90833ab`): shells, Claude nos painéis, status pelos
+hooks, orquestração via MCP, projeto com árvore de arquivos, arrastar e
+fechar painéis. Ainda não confirmados: ícone novo e imagens do instalador
+(`a3de86a`). O roteiro abaixo continua valendo para novas versões.
 
 ## 1. Pré-requisitos (Windows 10/11 x64)
 
@@ -67,9 +69,20 @@ Anote o resultado de cada item (✅ / ❌ e, se falhar, um print ou a mensagem).
 | Arquivos temporários | `$XDG_RUNTIME_DIR/colmeia` | `%LOCALAPPDATA%\Colmeia\run` |
 | Instalador | `.deb` | `.exe` (NSIS, por usuário) e `.msi` |
 
-## Pontos incertos (o que mais pode falhar)
+## Problemas já encontrados e corrigidos no Windows
 
-- **Hooks:** o comando do hook vai como `"C:/.../colmeia.exe" hook` (aspas duplas e `/`), forma aceita pelo Git Bash e pelo cmd. A documentação não diz como o Claude Code no Windows executa hooks. Se o status não mudar (teste 7), rode no PowerShell, com o Colmeia aberto e um painel Claude aberto:
-  `Get-Content "$env:LOCALAPPDATA\Colmeia\run\hooks-settings.json"` e me mande a saída e a versão do Claude (`claude --version`).
+| Sintoma | Causa | Correção (commit) |
+|---|---|---|
+| Testes de ConPTY só viam `\x1b[6n` | ConPTY com `INHERIT_CURSOR` segura a saída até responderem a posição do cursor | painel responde a primeira pergunta (`7d4fc8e`) |
+| Processo encerrado nunca avisado | ConPTY não fecha a saída enquanto o pseudoconsole existe | thread de espera fecha o pseudoconsole (`ba3944e`) |
+| "named pipes do not support I/O timeouts" (MCP e hooks falhando) | tempo limite de E/S não suportado em named pipe | limite controlado por fora do pipe (`90833ab`) |
+| "Conectar" com "None"; terminais em "/" | `HOME` não existe no Windows | `USERPROFILE` (`90833ab`) |
+| Arrastar painéis não funcionava | handler de arquivos soltos do Tauri desliga o drag-and-drop do HTML | `dragDropEnabled: false` (`90833ab`) |
+| Botões de shell "não abriam" | só escolhiam o tipo | clicar abre o terminal; WSL removido (`90833ab`) |
+
+## Pontos incertos (o que ainda pode falhar)
+
+- **Hooks em outras versões do Claude Code:** o comando do hook vai como `"C:/.../colmeia.exe" hook` (aspas duplas e `/`); funcionou no Claude Code 2.1.301. Se o status parar de mudar, rode no PowerShell, com o Colmeia aberto e um painel Claude aberto:
+  `Get-Content "$env:LOCALAPPDATA\Colmeia\run\hooks-settings.json"` e envie a saída e a versão do Claude (`claude --version`).
 - **Arrastar aba para fora da janela:** depende das coordenadas que o WebView2 informa; o botão ⧉ sempre funciona.
 - **Fechamento dos processos filhos:** fechar o ConPTY encerra o processo do painel; filhos que ele tenha soltado do console podem sobreviver (não há Job Object ainda).
