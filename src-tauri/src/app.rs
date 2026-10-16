@@ -52,6 +52,8 @@ pub struct PaneMeta {
     pub kube: Option<KubeBinding>,
     /// Arquivos com cara de credencial na pasta (só Claude).
     pub credentials: Vec<String>,
+    /// Orquestrador de playbook (sem acesso direto ao cluster).
+    pub orchestrator: bool,
     /// KUBECONFIG próprio do painel; apagado ao fechar.
     #[serde(skip)]
     pub kubeconfig: Option<PathBuf>,
@@ -81,6 +83,9 @@ pub struct SpawnRequest {
     pub extra_args: Vec<String>,
     /// Prende o painel a um contexto do kubeconfig (já resolvido).
     pub kube: Option<KubeBinding>,
+    /// Orquestrador de playbook: settings sem shell/edição/web, modo
+    /// `dontAsk`, só o MCP do Colmeia (ver `playbooks.rs`).
+    pub orchestrator: bool,
 }
 
 /// Quanto tempo vale a varredura de credenciais de uma pasta (abrir 16
@@ -144,15 +149,21 @@ impl App {
         let profile = req.kube.as_ref().map(|k| k.profile);
         // Painel preso a um cluster nunca fica sem modo explícito: o padrão
         // das sessões interativas do Claude Code é `auto`.
-        let permission_mode = match profile {
-            Some(p) => Some(policy::permission_mode(p, req.permission_mode.as_deref())),
-            None => req.permission_mode.clone(),
+        let permission_mode = match (req.orchestrator, profile) {
+            (true, _) => Some("dontAsk".to_string()),
+            (false, Some(p)) => Some(policy::permission_mode(p, req.permission_mode.as_deref())),
+            (false, None) => req.permission_mode.clone(),
         };
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
-                let settings = paths::hooks_settings_path(profile).map_err(|e| e.to_string())?;
+                let settings = if req.orchestrator { paths::orchestrator_settings_path() } else { paths::hooks_settings_path(profile) }
+                    .map_err(|e| e.to_string())?;
                 let mut a = vec!["--settings".to_string(), settings.display().to_string()];
+                if req.orchestrator {
+                    let mcp = paths::mcp_config_path().map_err(|e| e.to_string())?;
+                    a.extend(["--mcp-config".to_string(), mcp.display().to_string(), "--strict-mcp-config".to_string()]);
+                }
                 if let Some(sid) = &req.resume {
                     a.extend(["--resume".to_string(), sid.clone()]);
                 }
@@ -175,6 +186,11 @@ impl App {
         env_remove.extend(POLICY_VARS.iter().map(|v| v.to_string()));
         if let Some(n) = &req.name {
             env.push(("COLMEIA_AGENT_NAME".into(), n.clone()));
+        }
+        if req.orchestrator {
+            // Vai para o `colmeia mcp` do orquestrador: os agentes que ele
+            // abrir são forçados a perfil leitura (`agents::spawn`).
+            env.push(("COLMEIA_ORQUESTRADOR".into(), "1".into()));
         }
         let kubeconfig = match &req.kube {
             Some(k) => {
@@ -230,6 +246,7 @@ impl App {
             permission_mode,
             kube: req.kube,
             credentials,
+            orchestrator: req.orchestrator,
             kubeconfig,
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
@@ -332,6 +349,7 @@ impl App {
                 claude_session: v.meta.claude_session,
                 permission_mode: v.meta.permission_mode,
                 kube: v.meta.kube,
+                orchestrator: v.meta.orchestrator,
                 history_file: None,
             })
             .collect();
@@ -390,7 +408,7 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
 ];
 
 /// Variáveis da política de cluster de um painel (lidas pelo `colmeia hook`).
-const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME"];
+const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR"];
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).

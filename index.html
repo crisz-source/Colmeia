@@ -18,19 +18,6 @@
         </div>
       </section>
 
-      <section class="group">
-        <h2>Shell</h2>
-        <div class="seg" id="shells" role="radiogroup" aria-label="Shell"></div>
-      </section>
-
-      <section class="group">
-        <h2>Abrir</h2>
-        <div class="list" id="launch" role="radiogroup" aria-label="O que abrir">
-          <button type="button" role="radio" data-kind="shell"><span class="ico" data-icon="prompt"></span>Shell</button>
-          <button type="button" role="radio" data-kind="claude"><span class="ico ico-accent" data-icon="hexFilled"></span>Claude</button>
-        </div>
-      </section>
-
       <section class="group" id="kube-group">
         <h2>Cluster <button type="button" class="h-action" id="audit-log" aria-label="Abrir registro de auditoria" title="Registro de auditoria dos agentes"><span class="ico" data-icon="log"></span></button></h2>
         <select class="field" id="kube-context" aria-label="Contexto do Kubernetes">
@@ -52,6 +39,39 @@
       </section>
 
       <div class="alert alert-warn" id="cred-alert" hidden></div>
+
+      <section class="group" id="ops-group">
+        <h2>Operação</h2>
+        <div class="list" id="playbooks">
+          <button type="button" data-pb="auditar"><span class="ico" data-icon="shield"></span>Auditar cluster</button>
+          <button type="button" data-pb="incidente"><span class="ico" data-icon="search"></span>Investigar incidente</button>
+          <button type="button" data-pb="comparar"><span class="ico" data-icon="compare"></span>Comparar ambientes</button>
+          <button type="button" data-pb="certificados"><span class="ico" data-icon="cert"></span>Certificados</button>
+        </div>
+        <form class="send" id="pb-incidente" hidden>
+          <input class="field" name="sintoma" type="text" placeholder="O que está acontecendo?" autocomplete="off" />
+          <button type="submit" class="btn btn-icon" aria-label="Investigar"><span class="ico" data-icon="send"></span></button>
+        </form>
+        <form class="send" id="pb-comparar" hidden>
+          <select class="field" name="outro" id="pb-outro" aria-label="Comparar com"></select>
+          <button type="submit" class="btn btn-icon" aria-label="Comparar"><span class="ico" data-icon="send"></span></button>
+        </form>
+        <div class="kube-hint" id="ops-hint"></div>
+      </section>
+
+      <section class="group">
+        <h2>Shell</h2>
+        <div class="seg" id="shells" role="radiogroup" aria-label="Shell"></div>
+      </section>
+
+      <section class="group">
+        <h2>Abrir</h2>
+        <div class="list" id="launch" role="radiogroup" aria-label="O que abrir">
+          <button type="button" role="radio" data-kind="shell"><span class="ico" data-icon="prompt"></span>Shell</button>
+          <button type="button" role="radio" data-kind="claude"><span class="ico ico-accent" data-icon="hexFilled"></span>Claude</button>
+        </div>
+      </section>
+
 
       <section class="group">
         <h2>Layout</h2>
@@ -113,7 +133,7 @@
     <dialog class="about" id="about">
       <form method="dialog">
         <h1><span class="brand-mark" id="about-mark"></span>Colmeia <span class="h-note" id="about-version"></span></h1>
-        <p>Grid de terminais reais para rodar vários agentes Claude lado a lado.</p>
+        <p>Agentes Claude para operar Kubernetes com segurança: cada agente preso a um cluster, PROD só em leitura, auditoria e registro de tudo o que eles fazem.</p>
         <h2>Componentes de terceiros</h2>
         <pre id="about-licenses"></pre>
         <button type="submit" class="btn">Fechar</button>

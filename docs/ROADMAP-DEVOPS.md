@@ -1,9 +1,10 @@
 # Roteiro: Colmeia focado em DevOps e infraestrutura
 
-> Registrado em 2026-10-16. **Situação (2026-10-16, F9):** etapa 1 (segurança),
-> etapa 2 (auditoria de Kubernetes, validada no cluster local) e o relatório
-> salvo com comparação entre rodadas estão **implementados**: ver
-> [DEVOPS.md](DEVOPS.md). Faltam playbooks, agendamento, Teams/e-mail e Azure.
+> Registrado em 2026-10-16. **Situação (2026-10-16, F9 e F10):** etapas 1 a 3
+> **implementadas** (segurança, auditoria de Kubernetes, playbooks, relatório
+> com comparação entre rodadas) e a linha de comando para agendar
+> (`colmeia auditar`): ver [DEVOPS.md](DEVOPS.md). Faltam aviso por
+> Teams/e-mail, Azure e a validação contra o HML real.
 >
 > Mudança em relação ao texto abaixo, pela documentação oficial do Claude
 > Code: o modo `plan` **não** é um perfil de leitura (comandos que não são
@@ -36,7 +37,7 @@ Para infraestrutura isso não basta.
 | Item | O que é |
 |---|---|
 | ✅ Auditoria de Kubernetes no MCP | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
-| Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
+| ✅ Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
 | Azure (depois; por decisão do usuário, a auditoria agora é só Kubernetes) | custos, discos órfãos, NSGs e firewalls abertos, reservas |
 
 Decisões já tomadas para a auditoria de Kubernetes:
@@ -51,7 +52,7 @@ Decisões já tomadas para a auditoria de Kubernetes:
 |---|---|
 | ✅ Relatório salvo | cada rodada gera um relatório (Markdown ou HTML) com achados, evidências e severidade, salvo no projeto |
 | ✅ Comparação entre rodadas | "o que mudou desde a auditoria da semana passada": novos problemas, resolvidos, que pioraram |
-| Agendamento (opcional) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
+| ✅ Agendamento (opcional; `colmeia auditar` + Agendador/cron; o aviso por Teams/e-mail ainda falta) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
 
 ## Ordem recomendada
 

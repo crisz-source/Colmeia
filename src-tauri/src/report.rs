@@ -1,7 +1,8 @@
-//! Relatório da auditoria: Markdown para ler, JSON para a próxima rodada
-//! comparar ("o que mudou desde a auditoria passada").
+//! Relatório da auditoria: Markdown para ler, PDF para enviar ou arquivar,
+//! JSON para a próxima rodada comparar ("o que mudou desde a auditoria
+//! passada").
 //!
-//! Gravado em `<pasta>/colmeia-relatorios/k8s-<contexto>-<AAAAMMDD-HHMMSS>.{md,json}`.
+//! Gravado em `<pasta>/colmeia-relatorios/k8s-<contexto>-<AAAAMMDD-HHMMSS>.{md,pdf,json}`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -72,47 +73,97 @@ fn stamp(iso: &str) -> String {
     iso.chars().filter(|c| c.is_ascii_digit()).collect::<String>().get(..14).map(|d| format!("{}-{}", &d[..8], &d[8..])).unwrap_or_else(|| "sem-data".into())
 }
 
-/// Relatório JSON mais recente do mesmo contexto, se houver.
+/// Subpasta com o JSON de cada rodada: só serve para a comparação "desde a
+/// rodada anterior". O que a pessoa lê é um `.md`/`.pdf` por cluster.
+pub const HIST_DIR: &str = "historico";
+
+/// `<prefixo><AAAAMMDD-HHMMSS>.<ext>`: o resto do nome tem de ser
+/// exatamente o carimbo, para o contexto "aks-hml" não pegar os arquivos do
+/// "aks-hml-2".
+fn is_round_file(name: &str, prefix: &str, ext: &str) -> bool {
+    name.strip_prefix(prefix).is_some_and(|rest| {
+        let b = rest.as_bytes();
+        rest.len() == 16 + ext.len()
+            && rest.ends_with(&format!(".{ext}"))
+            && b[8] == b'-'
+            && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit)
+    })
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str().map(String::from)).collect()
+}
+
+/// Rodada anterior do mesmo contexto (o JSON mais recente em `historico/`;
+/// também acha os da organização antiga, soltos na pasta).
 pub fn previous(dir: &Path, context: &str) -> Option<(PathBuf, Report)> {
     let prefix = format!("k8s-{}-", slug(context));
-    let mut files: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            // O resto tem de ser exatamente o carimbo `AAAAMMDD-HHMMSS.json`:
-            // o contexto "aks-hml" não pode pegar os relatórios do "aks-hml-2".
-            n.strip_prefix(&prefix).is_some_and(|rest| {
-                let b = rest.as_bytes();
-                rest.len() == 20
-                    && rest.ends_with(".json")
-                    && b[8] == b'-'
-                    && b[..8].iter().chain(&b[9..15]).all(u8::is_ascii_digit)
-            })
-        })
+    let hist = dir.join(HIST_DIR);
+    let mut files: Vec<(String, PathBuf)> = [&hist, &dir.to_path_buf()]
+        .iter()
+        .flat_map(|d| names_in(d).into_iter().filter(|n| is_round_file(n, &prefix, "json")).map(move |n| (n.clone(), d.join(n))))
         .collect();
     files.sort();
-    let last = files.pop()?;
+    let (_, last) = files.pop()?;
     let r: Report = serde_json::from_slice(&fs::read(&last).ok()?).ok()?;
     Some((last, r))
 }
 
-/// Compara com a rodada anterior e grava `.md` e `.json`. Devolve o
-/// caminho do `.md`.
-pub fn save(base: &Path, report: &mut Report) -> Result<PathBuf, String> {
-    let dir = base.join(DIR_NAME);
-    fs::create_dir_all(&dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
-    if let Some((file, prev)) = previous(&dir, &report.contexto) {
-        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        report.comparacao = Some(diff(&prev, &name, report));
+/// Organização antiga (um `.md`/`.pdf`/`.json` com data por rodada, soltos
+/// na pasta): o JSON vai para `historico/` e o `.md`/`.pdf` datado sai, porque
+/// o relatório atual do cluster o substitui.
+fn migrate_rounds(dir: &Path, prefix: &str) {
+    let hist = dir.join(HIST_DIR);
+    for name in names_in(dir) {
+        if is_round_file(&name, prefix, "json") {
+            let _ = fs::create_dir_all(&hist);
+            let _ = fs::rename(dir.join(&name), hist.join(&name));
+        } else if is_round_file(&name, prefix, "md") || is_round_file(&name, prefix, "pdf") {
+            let _ = fs::remove_file(dir.join(&name));
+        }
     }
-    let name = format!("k8s-{}-{}", slug(&report.contexto), stamp(&report.gerado_em));
-    let json = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+}
+
+/// Arquivos gravados. O PDF é melhor esforço: sem navegador para
+/// imprimir, o relatório segue em `.md`/`.json` e `aviso_pdf` diz por quê.
+#[derive(Debug)]
+pub struct Saved {
+    pub md: PathBuf,
+    pub pdf: Option<PathBuf>,
+    pub aviso_pdf: Option<String>,
+}
+
+fn with_pdf(md: PathBuf, html: &str) -> Saved {
+    let pdf = md.with_extension("pdf");
+    match crate::pdf::html_to_pdf(html, &pdf) {
+        Ok(()) => Saved { md, pdf: Some(pdf), aviso_pdf: None },
+        Err(e) => Saved { md, pdf: None, aviso_pdf: Some(format!("PDF não gerado: {e}")) },
+    }
+}
+
+/// Compara com a rodada anterior e grava o relatório do cluster
+/// (`k8s-<contexto>.md` e `.pdf`, sempre a versão atual e completa) e o JSON
+/// da rodada em `historico/`.
+pub fn save(base: &Path, report: &mut Report) -> Result<Saved, String> {
+    let dir = base.join(DIR_NAME);
+    let hist = dir.join(HIST_DIR);
+    fs::create_dir_all(&hist).map_err(|e| format!("não foi possível criar {}: {e}", hist.display()))?;
+    let name = format!("k8s-{}", slug(&report.contexto));
+    migrate_rounds(&dir, &format!("{name}-"));
+    // Rodada incompleta (leitura que falhou) não entra no histórico nem é
+    // comparada: o que não foi lido apareceria como "resolvido" agora e como
+    // "novo" na rodada seguinte.
+    if report.erros.is_empty() {
+        if let Some((file, prev)) = previous(&dir, &report.contexto) {
+            let shown = format!("{HIST_DIR}/{}", file.file_name().and_then(|n| n.to_str()).unwrap_or_default());
+            report.comparacao = Some(diff(&prev, &shown, report));
+        }
+        let json = serde_json::to_vec_pretty(report).map_err(|e| e.to_string())?;
+        fs::write(hist.join(format!("{name}-{}.json", stamp(&report.gerado_em))), json).map_err(|e| e.to_string())?;
+    }
     let md_path = dir.join(format!("{name}.md"));
-    fs::write(dir.join(format!("{name}.json")), json).map_err(|e| e.to_string())?;
     fs::write(&md_path, markdown(report)).map_err(|e| e.to_string())?;
-    Ok(md_path)
+    Ok(with_pdf(md_path, &html(report)))
 }
 
 fn esc(s: &str) -> String {
@@ -130,6 +181,12 @@ pub fn markdown(r: &Report) -> String {
         r.resumo.get("P1").unwrap_or(&0),
         r.resumo.get("P2").unwrap_or(&0)
     );
+    if !r.erros.is_empty() {
+        m += &format!(
+            "> **Auditoria incompleta:** {} leitura(s) falharam (ver \"Leituras que falharam\"). Os números acima não são a situação do cluster, e esta rodada não entra na comparação.\n\n",
+            r.erros.len()
+        );
+    }
     m += "| Severidade | O quê |\n|---|---|\n| P0 | fora do ar ou prestes a sair |\n| P1 | risco real de incidente |\n| P2 | boa prática / custo |\n\n";
 
     if let Some(d) = &r.comparacao {
@@ -161,6 +218,11 @@ pub fn markdown(r: &Report) -> String {
     } else {
         m += "| Sev. | Verificação | Problema | Recurso | Evidência | Recomendação |\n|---|---|---|---|---|---|\n";
         for f in &r.achados {
+            // Com origem GitOps, a recomendação diz quem gerencia o recurso.
+            let rec = match &f.origem {
+                Some(o) => format!("{} **Origem:** {o}", f.recomendacao),
+                None => f.recomendacao.clone(),
+            };
             m += &format!(
                 "| {:?} | {} | {} | `{}` | {} | {} |\n",
                 f.severidade,
@@ -168,7 +230,7 @@ pub fn markdown(r: &Report) -> String {
                 esc(&f.titulo),
                 esc(&f.recurso),
                 esc(&f.evidencia),
-                esc(&f.recomendacao)
+                esc(&rec)
             );
         }
         m += "\n";
@@ -215,12 +277,167 @@ pub fn compare_markdown(c: &Comparison, at: &str) -> String {
     m
 }
 
-pub fn save_compare(base: &Path, c: &Comparison, at: &str) -> Result<PathBuf, String> {
+pub fn save_compare(base: &Path, c: &Comparison, at: &str) -> Result<Saved, String> {
     let dir = base.join(DIR_NAME);
     fs::create_dir_all(&dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
-    let path = dir.join(format!("comparacao-{}-x-{}-{}.md", slug(&c.contexto_a), slug(&c.contexto_b), stamp(at)));
+    // Um relatório por par de contextos, sempre o atual (os datados da
+    // organização antiga saem).
+    let name = format!("comparacao-{}-x-{}", slug(&c.contexto_a), slug(&c.contexto_b));
+    for old in names_in(&dir) {
+        if is_round_file(&old, &format!("{name}-"), "md") || is_round_file(&old, &format!("{name}-"), "pdf") {
+            let _ = fs::remove_file(dir.join(old));
+        }
+    }
+    let path = dir.join(format!("{name}.md"));
     fs::write(&path, compare_markdown(c, at)).map_err(|e| e.to_string())?;
-    Ok(path)
+    Ok(with_pdf(path, &compare_html(c, at)))
+}
+
+// --- HTML (base do PDF) -------------------------------------------------------
+
+fn h(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Página A4 para impressão: sem dependência externa (fonte do sistema).
+const CSS: &str = "
+@page { size: A4; margin: 14mm 12mm 16mm; }
+* { box-sizing: border-box; }
+body { font: 10pt/1.45 'Segoe UI', 'DejaVu Sans', Arial, sans-serif; color: #1d1d1f; margin: 0; }
+header { border-bottom: 3px solid #f5a524; padding-bottom: 8px; margin-bottom: 12px; }
+h1 { font-size: 17pt; margin: 0 0 4px; }
+h2 { font-size: 12.5pt; margin: 18px 0 6px; border-bottom: 1px solid #ddd; padding-bottom: 3px; }
+.meta { color: #555; font-size: 9pt; }
+.env { display: inline-block; padding: 1px 7px; border-radius: 3px; color: #fff; font-weight: 700; font-size: 8.5pt; }
+.env-PROD { background: #c92a2a; } .env-HML { background: #2f9e44; } .env-DEV { background: #1971c2; }
+.warn { background: #fff4e6; border-left: 5px solid #e8590c; padding: 7px 10px; margin: 10px 0; }
+.cards { display: flex; gap: 8px; margin: 10px 0 4px; }
+.card { flex: 1; border: 1px solid #ddd; border-radius: 6px; padding: 7px 10px; }
+.card b { font-size: 18pt; display: block; line-height: 1.1; }
+.card span { color: #555; font-size: 8.5pt; }
+.c-P0 { border-left: 5px solid #c92a2a; } .c-P1 { border-left: 5px solid #e8590c; } .c-P2 { border-left: 5px solid #868e96; }
+table { width: 100%; border-collapse: collapse; font-size: 8.8pt; }
+th { background: #f1f3f5; text-align: left; padding: 5px 6px; }
+td { border-top: 1px solid #e9ecef; padding: 5px 6px; vertical-align: top; }
+tr { page-break-inside: avoid; }
+.sev { font-weight: 700; color: #fff; padding: 1px 6px; border-radius: 3px; }
+.s-P0 { background: #c92a2a; } .s-P1 { background: #e8590c; } .s-P2 { background: #868e96; }
+.rec { color: #1864ab; }
+.origem { margin-top: 3px; color: #5f3dc4; font-size: 8.3pt; }
+code { font: 8.3pt Consolas, 'DejaVu Sans Mono', monospace; background: #f8f9fa; padding: 0 2px; }
+ul { margin: 4px 0 4px 18px; padding: 0; }
+.muted { color: #666; }
+footer { margin-top: 18px; color: #888; font-size: 8pt; border-top: 1px solid #eee; padding-top: 6px; }
+";
+
+fn page(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>{}</title><style>{CSS}</style></head><body>{body}\
+         <footer>Gerado pelo Colmeia, somente leitura: nenhum recurso do cluster foi alterado e o conteúdo de Secrets nunca é lido.</footer></body></html>",
+        h(title)
+    )
+}
+
+pub fn html(r: &Report) -> String {
+    let n = |k: &str| r.resumo.get(k).copied().unwrap_or(0);
+    let mut b = format!(
+        "<header><h1>Auditoria Kubernetes: {} <span class=\"env env-{}\">{}</span></h1>\
+         <div class=\"meta\">Gerado em {} (UTC) · verificações: {}</div></header>",
+        h(&r.contexto),
+        h(&r.ambiente),
+        h(&r.ambiente),
+        h(&r.gerado_em),
+        h(&r.verificacoes.join(", "))
+    );
+    if !r.erros.is_empty() {
+        b += &format!(
+            "<p class=\"warn\"><b>Auditoria incompleta:</b> {} leitura(s) falharam (ver \"Leituras que falharam\"). Os números abaixo não são a situação do cluster, e esta rodada não entra na comparação.</p>",
+            r.erros.len()
+        );
+    }
+    b += "<div class=\"cards\">";
+    for (k, what) in [("P0", "fora do ar ou prestes a sair"), ("P1", "risco real de incidente"), ("P2", "boa prática / custo")] {
+        b += &format!("<div class=\"card c-{k}\"><b>{}</b><span>{k} · {what}</span></div>", n(k));
+    }
+    b += "</div>";
+    if let Some(d) = &r.comparacao {
+        b += &format!(
+            "<h2>Desde a rodada anterior ({})</h2><p>{} novo(s) · {} resolvido(s) · {} piorou(aram) · {} melhorou(aram)</p>",
+            h(&d.anterior),
+            d.novos.len(),
+            d.resolvidos.len(),
+            d.pioraram.len(),
+            d.melhoraram.len()
+        );
+        let list = |title: &str, items: Vec<String>| -> String {
+            if items.is_empty() {
+                String::new()
+            } else {
+                format!("<p><b>{title}</b></p><ul>{}</ul>", items.iter().map(|i| format!("<li>{}</li>", h(i))).collect::<String>())
+            }
+        };
+        b += &list("Novos", d.novos.iter().map(|f| format!("{:?} · {} · {}", f.severidade, f.titulo, f.recurso)).collect());
+        b += &list("Resolvidos", d.resolvidos.iter().map(|f| format!("{:?} · {} · {}", f.severidade, f.titulo, f.recurso)).collect());
+        b += &list("Pioraram", d.pioraram.iter().map(|c| format!("{} · {}: {} → {}", c.titulo, c.recurso, c.antes, c.agora)).collect());
+        b += &list("Melhoraram", d.melhoraram.iter().map(|c| format!("{} · {}: {} → {}", c.titulo, c.recurso, c.antes, c.agora)).collect());
+    }
+    b += "<h2>Achados</h2>";
+    if r.achados.is_empty() {
+        b += "<p>Nenhum achado nas verificações pedidas.</p>";
+    } else {
+        b += "<table><tr><th>Sev.</th><th>Problema e recurso</th><th>Evidência</th><th>Recomendação</th></tr>";
+        for f in &r.achados {
+            let origem = f.origem.as_deref().map(|o| format!("<div class=\"origem\">Origem: {}</div>", h(o))).unwrap_or_default();
+            b += &format!(
+                "<tr><td><span class=\"sev s-{sev:?}\">{sev:?}</span></td><td><b>{}</b><br><code>{}</code><br><span class=\"muted\">{}</span></td><td>{}</td><td class=\"rec\">{}{origem}</td></tr>",
+                h(&f.titulo),
+                h(&f.recurso),
+                h(&f.verificacao),
+                h(&f.evidencia),
+                h(&f.recomendacao),
+                sev = f.severidade,
+            );
+        }
+        b += "</table>";
+    }
+    if !r.observacoes.is_empty() {
+        b += &format!("<h2>Limites desta rodada</h2><ul>{}</ul>", r.observacoes.iter().map(|o| format!("<li>{}</li>", h(o))).collect::<String>());
+    }
+    if !r.erros.is_empty() {
+        b += &format!("<h2>Leituras que falharam</h2><ul>{}</ul>", r.erros.iter().map(|o| format!("<li>{}</li>", h(o))).collect::<String>());
+    }
+    page(&format!("Auditoria {}", r.contexto), &b)
+}
+
+pub fn compare_html(c: &Comparison, at: &str) -> String {
+    let mut b = format!(
+        "<header><h1>Comparação: {} × {}</h1><div class=\"meta\">Gerado em {} (UTC) · {} só em {} · {} só em {} · {} diferença(s)</div></header>\
+         <p class=\"muted\">Valores de ConfigMap aparecem como hash: dá para ver que diferem sem expor o conteúdo.</p>",
+        h(&c.contexto_a),
+        h(&c.contexto_b),
+        h(at),
+        c.so_em_a.len(),
+        h(&c.contexto_a),
+        c.so_em_b.len(),
+        h(&c.contexto_b),
+        c.diferencas.len()
+    );
+    for (title, items) in [(format!("Só em {}", c.contexto_a), &c.so_em_a), (format!("Só em {}", c.contexto_b), &c.so_em_b)] {
+        if !items.is_empty() {
+            b += &format!("<h2>{}</h2><ul>{}</ul>", h(&title), items.iter().map(|i| format!("<li><code>{}</code></li>", h(i))).collect::<String>());
+        }
+    }
+    if !c.diferencas.is_empty() {
+        b += &format!("<h2>Diferenças</h2><table><tr><th>Recurso</th><th>Campo</th><th>{}</th><th>{}</th></tr>", h(&c.contexto_a), h(&c.contexto_b));
+        for d in &c.diferencas {
+            b += &format!("<tr><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>", h(&d.recurso), h(&d.campo), h(&d.a), h(&d.b));
+        }
+        b += "</table>";
+    }
+    if !c.erros.is_empty() {
+        b += &format!("<h2>Leituras que falharam</h2><ul>{}</ul>", c.erros.iter().map(|e| format!("<li>{}</li>", h(e))).collect::<String>());
+    }
+    page(&format!("Comparação {} x {}", c.contexto_a, c.contexto_b), &b)
 }
 
 #[cfg(test)]
@@ -236,6 +453,7 @@ mod tests {
             recurso: recurso.into(),
             evidencia: "e | com barra".into(),
             recomendacao: "r".into(),
+            origem: None,
         }
     }
 
@@ -269,24 +487,106 @@ mod tests {
         let base = std::env::temp_dir().join(format!("colmeia-rel-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let mut r1 = report("2026-10-09T10:00:00Z", vec![f(Severity::P1, "A", "Pod x/a")]);
-        let md1 = save(&base, &mut r1).unwrap();
-        assert!(md1.ends_with("colmeia-relatorios/k8s-aks-hml-20261009-100000.md") || md1.ends_with("colmeia-relatorios\\k8s-aks-hml-20261009-100000.md"), "{md1:?}");
+        let saved1 = save(&base, &mut r1).unwrap();
+        let md1 = saved1.md.clone();
+        assert_eq!(md1, base.join("colmeia-relatorios").join("k8s-aks-hml.md"));
         assert!(r1.comparacao.is_none());
+        let text1 = fs::read_to_string(&md1).unwrap();
+        assert!(text1.contains("e \\| com barra"), "barra escapada na tabela: {text1}");
         // Outro contexto com prefixo parecido não conta como rodada anterior.
         let mut other = report("2026-10-12T10:00:00Z", vec![]);
         other.contexto = "aks-hml-2".into();
         save(&base, &mut other).unwrap();
         let mut r2 = report("2026-10-16T10:00:00Z", vec![]);
-        let md2 = save(&base, &mut r2).unwrap();
+        let md2 = save(&base, &mut r2).unwrap().md;
         let d = r2.comparacao.as_ref().unwrap();
-        assert_eq!(d.arquivo_anterior, "k8s-aks-hml-20261009-100000.json");
+        assert_eq!(d.arquivo_anterior, "historico/k8s-aks-hml-20261009-100000.json");
         assert_eq!(d.resolvidos.len(), 1);
+        // Mesmo arquivo, sobrescrito com a rodada atual.
+        assert_eq!(md2, md1);
         let text = fs::read_to_string(md2).unwrap();
         assert!(text.contains("## Desde a rodada anterior (2026-10-09T10:00:00Z)"), "{text}");
         assert!(text.contains("Nenhum achado"), "{text}");
-        let text1 = fs::read_to_string(md1).unwrap();
-        assert!(text1.contains("e \\| com barra"), "barra escapada na tabela: {text1}");
+        // Na pasta: um .md (e .pdf) por cluster; as rodadas só no histórico.
+        let dir = base.join("colmeia-relatorios");
+        let mut top: Vec<String> = names_in(&dir).into_iter().filter(|n| n.ends_with(".md")).collect();
+        top.sort();
+        assert_eq!(top, ["k8s-aks-hml-2.md", "k8s-aks-hml.md"]);
+        assert_eq!(names_in(&dir.join(HIST_DIR)).len(), 3);
+        // PDF ao lado do .md (ou o motivo de não ter).
+        match (&saved1.pdf, crate::pdf::browser()) {
+            (Some(p), _) => assert!(fs::read(p).unwrap().starts_with(b"%PDF")),
+            (None, None) => assert!(saved1.aviso_pdf.as_deref().unwrap().contains("PDF não gerado")),
+            (None, Some(b)) => panic!("havia navegador ({b:?}) e o PDF não saiu: {:?}", saved1.aviso_pdf),
+        }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Token vencido (caso real, 2026-10-16): nada foi lido. A rodada não pode
+    /// virar a "anterior", senão tudo sairia como resolvido e depois como novo.
+    #[test]
+    fn rodada_com_leitura_que_falhou_nao_entra_no_historico() {
+        let base = std::env::temp_dir().join(format!("colmeia-rel-inc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mut r1 = report("2026-10-09T10:00:00Z", vec![f(Severity::P1, "A", "Pod x/a")]);
+        save(&base, &mut r1).unwrap();
+        let mut falha = report("2026-10-12T10:00:00Z", vec![]);
+        falha.erros = vec!["pods: the server has asked for the client to provide credentials".into()];
+        let md = save(&base, &mut falha).unwrap().md;
+        assert!(falha.comparacao.is_none(), "rodada incompleta não é comparada");
+        let text = fs::read_to_string(&md).unwrap();
+        assert!(text.contains("**Auditoria incompleta:** 1 leitura(s)"), "{text}");
+        assert!(html(&falha).contains("Auditoria incompleta:"));
+        assert_eq!(names_in(&base.join("colmeia-relatorios").join(HIST_DIR)).len(), 1);
+        // A rodada completa seguinte compara com a de 09/10, não com a vazia.
+        let mut r3 = report("2026-10-16T10:00:00Z", vec![f(Severity::P1, "A", "Pod x/a")]);
+        save(&base, &mut r3).unwrap();
+        let d = r3.comparacao.as_ref().unwrap();
+        assert_eq!(d.arquivo_anterior, "historico/k8s-aks-hml-20261009-100000.json");
+        assert!(d.novos.is_empty() && d.resolvidos.is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Pasta na organização antiga (um .md/.pdf/.json datado por rodada,
+    /// como a do HML em 2026-10-16): a próxima rodada deixa um relatório só.
+    #[test]
+    fn organizacao_antiga_e_migrada_e_a_comparacao_continua() {
+        let base = std::env::temp_dir().join(format!("colmeia-rel-mig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dir = base.join("colmeia-relatorios");
+        fs::create_dir_all(&dir).unwrap();
+        let old = report("2026-10-16T18:56:02Z", vec![f(Severity::P1, "A", "Pod x/a")]);
+        for (name, body) in [
+            ("k8s-aks-hml-20261016-185602.json", serde_json::to_vec(&old).unwrap()),
+            ("k8s-aks-hml-20261016-185602.md", b"velho".to_vec()),
+            ("k8s-aks-hml-20261016-185602.pdf", b"%PDF velho".to_vec()),
+            ("k8s-aks-hml-2-20261016-185602.md", b"outro contexto".to_vec()),
+            ("anotacoes.md", b"do usuario".to_vec()),
+        ] {
+            fs::write(dir.join(name), body).unwrap();
+        }
+        let mut r = report("2026-10-16T19:44:06Z", vec![]);
+        save(&base, &mut r).unwrap();
+        assert_eq!(r.comparacao.as_ref().unwrap().arquivo_anterior, "historico/k8s-aks-hml-20261016-185602.json");
+        let mut top = names_in(&dir);
+        top.sort();
+        assert!(top.contains(&"k8s-aks-hml.md".to_string()), "{top:?}");
+        assert!(!top.iter().any(|n| n.starts_with("k8s-aks-hml-2026")), "datados do contexto saíram: {top:?}");
+        assert!(top.contains(&"k8s-aks-hml-2-20261016-185602.md".to_string()), "outro contexto intocado");
+        assert!(top.contains(&"anotacoes.md".to_string()), "arquivo do usuário intocado");
+        assert!(dir.join(HIST_DIR).join("k8s-aks-hml-20261016-185602.json").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn html_escapa_conteudo_do_cluster_e_mostra_origem() {
+        let mut f1 = f(Severity::P1, "Credencial <script>", "Pod x/<a>");
+        f1.origem = Some("Argo CD `app`: repo".into());
+        let page = html(&report("2026-10-16T00:00:00Z", vec![f1]));
+        assert!(page.contains("Credencial &lt;script&gt;") && !page.contains("<script>"), "texto do cluster não vira HTML");
+        assert!(page.contains("Origem: Argo CD `app`: repo"));
+        assert!(page.contains("class=\"env env-HML\""));
+        assert!(page.contains("@page { size: A4"));
     }
 
     #[test]

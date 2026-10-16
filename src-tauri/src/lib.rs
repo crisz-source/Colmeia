@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 mod auditlog;
+mod cli;
 mod connect;
 mod control;
 mod credscan;
@@ -10,6 +11,8 @@ mod k8s;
 mod kube;
 mod mcp;
 mod paths;
+mod pdf;
+mod playbooks;
 mod policy;
 mod report;
 mod session;
@@ -33,6 +36,7 @@ use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, W
 use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
 use policy::{Env, KubeBinding, Profile};
 
+pub use cli::{run as cli_main, ERROR as CLI_ERROR};
 pub use hook_cli::run as hook_main;
 pub use mcp::run as mcp_main;
 
@@ -117,7 +121,41 @@ async fn spawn_pane(
         history: vec![],
         extra_args: vec![],
         kube,
+        orchestrator: false,
     })
+}
+
+/// Abre um playbook: um Claude orquestrador com o trabalho descrito, sem
+/// acesso direto ao cluster (ver `playbooks.rs`).
+#[tauri::command]
+async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, context: String, cwd: String) -> Result<PaneView, String> {
+    let program = kube::kubectl()?;
+    for c in playbook.contexts(&context) {
+        kube::require_context(&program, c)?;
+    }
+    let envs = policy::load_environments();
+    let other = match &playbook {
+        playbooks::Playbook::Comparar { outro } if outro == &context => return Err("escolha dois contextos diferentes para comparar".into()),
+        playbooks::Playbook::Comparar { outro } => Some(policy::env_of(outro, &envs)),
+        _ => None,
+    };
+    let prompt = playbooks::prompt(&playbook, &context, policy::env_of(&context, &envs), other);
+    let view = app.spawn(SpawnRequest {
+        kind: Kind::Claude,
+        shell: None,
+        cwd: PathBuf::from(cwd),
+        origin: Origin::User,
+        name: Some(format!("{} · {context}", playbook.name())),
+        task: Some(prompt.clone()),
+        branch: None,
+        permission_mode: None,
+        resume: None,
+        history: vec![],
+        extra_args: vec!["--".into(), prompt],
+        kube: None,
+        orchestrator: true,
+    })?;
+    Ok(view)
 }
 
 #[derive(Debug, Serialize)]
@@ -365,6 +403,7 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             history,
             extra_args: vec![],
             kube,
+            orchestrator: p.orchestrator,
         };
         match app.spawn(req) {
             Ok(view) => {
@@ -456,7 +495,7 @@ fn control_handler(handle: AppHandle) -> control::Handler {
             Some("tool") => {
                 let name = req["name"].as_str().ok_or("name ausente")?;
                 let cwd = req["cwd"].as_str().unwrap_or("/");
-                agents::handle(&app, name, req["args"].clone(), cwd)
+                agents::handle(&app, name, req["args"].clone(), cwd, &req["caller"])
             }
             Some("focus") => {
                 if let Some(w) = handle.get_webview_window("main") {
@@ -496,6 +535,15 @@ pub fn run() {
         let path = paths::hooks_settings_path(profile).expect("pasta de execução do Colmeia");
         let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path(), profile)).expect("json");
         write_private(&path, &settings).expect("arquivo de hooks");
+    }
+    // Orquestrador de playbook: settings sem shell/edição e MCP só do Colmeia.
+    let orchestrator = [
+        (paths::orchestrator_settings_path(), hook_cli::orchestrator_settings_json(&exe_path())),
+        (paths::mcp_config_path(), hook_cli::mcp_config_json(&exe_path())),
+    ];
+    for (path, json) in orchestrator {
+        let path = path.expect("pasta de execução do Colmeia");
+        write_private(&path, &serde_json::to_vec_pretty(&json).expect("json")).expect("arquivo do orquestrador");
     }
     kube::clean(kube::Clean::Stale);
 
@@ -576,7 +624,8 @@ pub fn run() {
             open_in_editor,
             kube_contexts,
             set_context_env,
-            open_audit_dir
+            open_audit_dir,
+            run_playbook
         ])
         .build(tauri::generate_context!())
         .expect("falha ao iniciar o Colmeia")

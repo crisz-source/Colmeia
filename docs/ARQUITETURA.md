@@ -54,6 +54,8 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/report.rs` | relatório Markdown/JSON e comparação com a rodada anterior |
 | `src-tauri/src/auditlog.rs` | registro de auditoria (JSONL diário) e máscara de segredos |
 | `src-tauri/src/credscan.rs` | alerta de arquivos com cara de credencial na pasta |
+| `src-tauri/src/playbooks.rs` | playbooks (prompt de cada um) e as regras do orquestrador de playbook |
+| `src-tauri/src/cli.rs` | `colmeia auditar` / `colmeia comparar` para agendar, com código de saída pela gravidade |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 

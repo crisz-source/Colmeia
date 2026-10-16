@@ -8,3 +8,14 @@ fazer um novo: edite a seção DIAGRAMA do `gerar_NN_*.py` correspondente e rode
 |---|---|---|
 | `01-devops-tres-travas.excalidraw` | `gerar_01_devops.py` | F9: agente preso a um cluster, as três travas (regras do Claude Code, guarda do Colmeia, usuário só leitura), registro de auditoria e auditoria pronta |
 | `02-segurancas-colmeia.excalidraw` | `gerar_02_segurancas.py` | Todas as proteções do Colmeia: canal só do usuário, o que o orquestrador pode, o que o agente pode, o que fica anotado |
+| `03-playbooks.excalidraw` | `gerar_03_playbooks.py` | F10: playbook — coordenador sem acesso ao cluster, auditoria pronta, agentes só de leitura, laudo |
+| `04-rotina-diaria.excalidraw` | `gerar_04_rotina_diaria.py` | Proposta: rotina diária — coordenador, checagem de pods (código), investigadores por pod com problema, agente de custos Azure, relatório |
+| `05-colmeia-cli.excalidraw` | `gerar_05_colmeia_cli.py` | colmeia-cli: quem chama, o que lê, relatório e código de saída (0/1/2/3) |
+| `06-gitops-hml.excalidraw` | `gerar_06_gitops.py` | GitOps no HML: o Argo CD desfaz mudança manual nas aplicações; infraestrutura instalada só com Helm |
+| `07-teste-real-hml.excalidraw` | `gerar_07_teste_hml.py` | F11: primeiro teste no HML real — usuário só leitura, achados (senhas à vista, Services vazios, nó apertado), melhorias de precisão |
+| `06-correcao-colmeia-cli.excalidraw` | `gerar_06_correcao_cli.py` | Correção: colmeia-cli fora do instalador (instalador velho) e `--help` com código 3 |
+| `08-auditoria-incompleta.excalidraw` | `gerar_08_auditoria_incompleta.py` | Correção: token vencido fazia a auditoria sair "0 achados, código 0"; agora é código 3, aviso de incompleta e fora do histórico |
+| `09-mudanca-para-c.excalidraw` | `gerar_09_mudanca_para_c.py` | Projeto sai do OneDrive para `C:\Colmeia`: copiar, conferir, compilar, apagar a cópia antiga |
+| `10-auditar-regras.excalidraw` | `gerar_10_auditar_regras.py` | Playbook Auditar: parar se a leitura falhou, agrupar por causa, até 4 agentes, confirmada/hipótese, GitOps |
+| `11-camadas-de-regras.excalidraw` | `gerar_11_camadas_de_regras.py` | As camadas de regras (prompt, permissões, guarda, KUBECONFIG próprio, RBAC); detalhe em `docs/REGRAS.md` |
+| `12-icone-novo.excalidraw` | `gerar_12_icone_novo.py` | Ícone novo (abelha no hexágono): fundo removido, tamanhos gerados, telas do instalador e o build que não percebia ícone novo |

@@ -88,7 +88,10 @@ fn call_tool(name: &str, args: Value) -> Value {
     let result = if name.starts_with("k8s_") {
         k8s_tool(name, &args, &cwd)
     } else {
-        let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
+        // Marca do orquestrador de playbook (posta pelo app no ambiente do
+        // Claude que iniciou este processo; o modelo não a altera).
+        let orchestrator = env::var("COLMEIA_ORQUESTRADOR").is_ok_and(|v| v == "1");
+        let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd, "caller": { "orquestrador": orchestrator } });
         control::endpoint()
             .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
             .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT))
@@ -139,7 +142,7 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
                 out["achados"] = json!(report.achados[..MAX_FINDINGS_RETURNED]);
                 out["achados_omitidos"] = json!(total - MAX_FINDINGS_RETURNED);
             }
-            out["relatorio"] = json!(saved.map(|p| p.display().to_string()));
+            saved_fields(&mut out, saved.as_ref());
             Ok(out)
         }
         "k8s_compare" => {
@@ -150,10 +153,19 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
             let at = crate::auditlog::iso(crate::session::now());
             let saved = if args["save"] != false { Some(report::save_compare(&dir(args), &c, &at)?) } else { None };
             let mut out = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-            out["relatorio"] = json!(saved.map(|p| p.display().to_string()));
+            saved_fields(&mut out, saved.as_ref());
             Ok(out)
         }
         other => Err(format!("ferramenta desconhecida: {other}")),
+    }
+}
+
+/// Caminhos do relatório salvo (Markdown e PDF) no resultado da ferramenta.
+fn saved_fields(out: &mut Value, saved: Option<&report::Saved>) {
+    out["relatorio"] = json!(saved.map(|s| s.md.display().to_string()));
+    out["relatorio_pdf"] = json!(saved.and_then(|s| s.pdf.as_ref()).map(|p| p.display().to_string()));
+    if let Some(aviso) = saved.and_then(|s| s.aviso_pdf.clone()) {
+        out["aviso_pdf"] = json!(aviso);
     }
 }
 

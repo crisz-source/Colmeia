@@ -633,6 +633,40 @@ li[aria-expanded] > .tree-row .tree-icon {
   border-color: var(--accent);
 }
 
+.empty-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.empty-sub {
+  max-width: 460px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.empty-actions .btn,
+.empty-actions .btn-primary {
+  height: 36px;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+/* Botões da Operação ficam apagados sem cluster escolhido. */
+#playbooks button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* ---------- Sessão anterior e confirmação ---------- */
 
 .restore {

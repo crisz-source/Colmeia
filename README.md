@@ -1,12 +1,27 @@
 # Colmeia
 
-Grid de terminais reais para rodar vários agentes Claude Code lado a lado,
-e para o próprio Claude dividir um trabalho entre vários agentes enquanto
-você assiste. App desktop em Tauri 2 (Rust + WebKitGTK no Linux, WebView2
-no Windows).
+**Agentes Claude para operar Kubernetes com segurança.** Escolha o cluster,
+clique em "Auditar cluster" ou "Investigar incidente", e o Colmeia abre um
+grid de agentes que investigam em paralelo, cada um preso àquele cluster e,
+em PROD, só em leitura. Você assiste a tudo ao vivo, aprova o que altera
+algo, e cada comando fica registrado.
+
+- **Seguro por padrão:** PROD só aceita leitura (contexto desconhecido conta
+  como PROD); KUBECONFIG próprio por painel; guarda que lê o comando inteiro;
+  registro de auditoria; RBAC somente leitura pronto para aplicar.
+- **Playbooks:** auditoria, incidente, comparação PROD × HML, certificados.
+- **Auditoria agendável:** `colmeia-cli auditar --contexto <ctx>` sai com código
+  pela gravidade (0/1/2), compara com a rodada anterior e gera o relatório
+  em Markdown e **PDF**.
+
+Por baixo, é um grid de terminais reais (PTY) para shells e Claude Code, que
+também serve para qualquer trabalho com vários agentes. App desktop em Tauri 2
+(Rust + WebKitGTK no Linux, WebView2 no Windows). Guia: [docs/DEVOPS.md](docs/DEVOPS.md).
 
 > **Windows:** testado e funcionando (2026-10-16). Como compilar e o
 > roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
+
+**Como usar: [docs/MANUAL.md](docs/MANUAL.md).** Regras de segurança e onde estão no código: [docs/REGRAS.md](docs/REGRAS.md).
 
 Documentação: [arquitetura](docs/ARQUITETURA.md) (como funciona por
 dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e auditoria](docs/DEVOPS.md)

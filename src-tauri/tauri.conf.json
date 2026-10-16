@@ -21,7 +21,7 @@
     "active": true,
     "targets": ["deb"],
     "category": "DeveloperTool",
-    "shortDescription": "Grid de terminais com agentes Claude",
+    "shortDescription": "Agentes Claude para operar Kubernetes com segurança",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"]
   }
 }

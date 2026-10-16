@@ -18,6 +18,10 @@ export const icons = {
   dock: svg(`<rect x="2.5" y="2.5" width="11" height="11" rx="1.2"/><path d="M9.5 6.5 6.5 9.5M6.5 6.5v3h3"/>`),
   plug: svg(`<path d="M6 2.5v3M10 2.5v3"/><path d="M4.5 5.5h7v2a3.5 3.5 0 0 1-7 0Z"/><path d="M8 11v2.5"/>`),
   alert: svg(`<path d="M8 2.2 14 13H2Z"/><path d="M8 6.5v3"/><path d="M8 11.2v.1"/>`),
+  shield: svg(`<path d="M8 1.8 13 3.6v4.1c0 3-2.2 5.3-5 6.5-2.8-1.2-5-3.5-5-6.5V3.6Z"/><path d="m5.8 8 1.6 1.6 3-3"/>`),
+  search: svg(`<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>`),
+  compare: svg(`<path d="M3 5h8.5M9 2.5 11.5 5 9 7.5"/><path d="M13 11H4.5M7 8.5 4.5 11 7 13.5"/>`),
+  cert: svg(`<rect x="2.5" y="2.5" width="11" height="8" rx="1"/><circle cx="8" cy="12" r="1.8"/><path d="M5 5.5h6"/>`),
   log: svg(`<path d="M4 2.5h8v11H4Z"/><path d="M6 5.5h4M6 8h4M6 10.5h2.5"/>`, 14),
   info: svg(`<circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.7"/><path d="M8 5v.1"/>`),
   grid: (n: number) => {

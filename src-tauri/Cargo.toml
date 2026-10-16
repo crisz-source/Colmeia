@@ -1,9 +1,11 @@
 [package]
 name = "colmeia"
-description = "Grid de terminais com agentes Claude"
+description = "Agentes Claude para operar Kubernetes com segurança"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# O app; `colmeia-cli` (src/bin) é a entrada de console da auditoria.
+default-run = "colmeia"
 
 [lib]
 name = "colmeia_lib"

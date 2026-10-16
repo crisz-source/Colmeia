@@ -186,6 +186,7 @@ function renderKube(): void {
   const ctx = state.contexts.find((c) => c.name === state.kube?.context);
   $("#kube-row").hidden = !ctx;
   const hint = $("#kube-hint");
+  renderOps();
   if (!ctx || !state.kube) {
     hint.textContent = state.kubeError && state.contexts.length === 0 ? state.kubeError : "";
     delete hint.dataset.env;
@@ -198,6 +199,111 @@ function renderKube(): void {
   const where = ctx.chosen ? "" : " (pelo nome; desconhecido conta como PROD)";
   hint.textContent = `Terminais novos ficam presos a ${ctx.name}${where}. ${PROFILE_HINT[state.kube.profile]}`;
   hint.dataset.env = ctx.env;
+}
+
+// --- Operação (playbooks) ------------------------------------------------
+type PlaybookReq = { kind: "auditar" } | { kind: "incidente"; sintoma: string } | { kind: "comparar"; outro: string } | { kind: "certificados" };
+
+async function runPlaybook(pb: PlaybookReq): Promise<void> {
+  if (!state.kube) {
+    say("Escolha um cluster na seção Cluster.");
+    return;
+  }
+  try {
+    const view = await invoke<PaneView>("run_playbook", { playbook: pb, context: state.kube.context, cwd: projects.active ?? state.home });
+    await workspace.add(view);
+    say(`Playbook aberto: ${view.name ?? view.title}. Os agentes que ele abrir são só de leitura.`);
+  } catch (e) {
+    say(`Não foi possível abrir o playbook: ${e}`);
+  }
+}
+
+function renderOps(): void {
+  const ctx = state.kube?.context;
+  document.querySelectorAll<HTMLButtonElement>("#playbooks [data-pb]").forEach((b) => (b.disabled = !ctx));
+  const others = state.contexts.filter((c) => c.name !== ctx);
+  $<HTMLSelectElement>("#pb-outro").replaceChildren(...others.map((c) => new Option(`${c.name} · ${c.env.toUpperCase()}`, c.name)));
+  $("#ops-hint").textContent = ctx
+    ? `Abre um Claude que coordena agentes só de leitura em ${ctx}; ele mesmo não toca no cluster.`
+    : state.contexts.length
+      ? "Escolha um cluster acima para usar os playbooks."
+      : "Nenhum contexto do kubectl encontrado.";
+  if (!ctx) {
+    $("#pb-incidente").hidden = true;
+    $("#pb-comparar").hidden = true;
+  }
+  workspace?.refreshEmpty();
+}
+
+function wireOps(): void {
+  document.querySelectorAll<HTMLButtonElement>("#playbooks [data-pb]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const kind = b.dataset.pb!;
+      // Incidente e comparação pedem um dado antes; os outros abrem direto.
+      $("#pb-incidente").hidden = kind !== "incidente";
+      $("#pb-comparar").hidden = kind !== "comparar";
+      if (kind === "incidente") $<HTMLInputElement>("#pb-incidente input").focus();
+      else if (kind === "comparar" && !$<HTMLSelectElement>("#pb-outro").options.length) say("Só há um contexto no kubeconfig: nada a comparar.");
+      else if (kind === "auditar" || kind === "certificados") void runPlaybook({ kind });
+    }),
+  );
+  $<HTMLFormElement>("#pb-incidente").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $<HTMLInputElement>("#pb-incidente input");
+    if (!input.value.trim()) return;
+    void runPlaybook({ kind: "incidente", sintoma: input.value.trim() });
+    input.value = "";
+    $("#pb-incidente").hidden = true;
+  });
+  $<HTMLFormElement>("#pb-comparar").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const outro = $<HTMLSelectElement>("#pb-outro").value;
+    if (!outro) return;
+    void runPlaybook({ kind: "comparar", outro });
+    $("#pb-comparar").hidden = true;
+  });
+}
+
+/** Tela vazia: o que fazer primeiro, já com o cluster escolhido. */
+function renderEmpty(host: HTMLElement): void {
+  const ctx = state.contexts.find((c) => c.name === state.kube?.context);
+  host.innerHTML = `
+    <div class="empty-mark">${icons.hex}</div>
+    <h2 class="empty-title">Operação de Kubernetes com agentes</h2>
+    <p class="empty-sub"></p>
+    <div class="empty-actions"></div>`;
+  const sub = host.querySelector(".empty-sub")!;
+  const actions = host.querySelector(".empty-actions")!;
+  const button = (label: string, icon: string, primary: boolean, run: () => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = primary ? "btn-primary" : "btn";
+    b.innerHTML = `${icon}<span></span>`;
+    b.querySelector("span")!.textContent = label;
+    b.addEventListener("click", run);
+    return b;
+  };
+  if (ctx) {
+    sub.innerHTML = `Cluster <span class="env-tag"></span> <strong></strong>: escolha um playbook ou abra um terminal preso a ele.`;
+    const tag = sub.querySelector<HTMLElement>(".env-tag")!;
+    tag.textContent = ctx.env.toUpperCase();
+    tag.dataset.env = ctx.env;
+    sub.querySelector("strong")!.textContent = ctx.name;
+    actions.append(
+      button("Auditar cluster", icons.shield, true, () => void runPlaybook({ kind: "auditar" })),
+      button("Investigar incidente", icons.search, false, () => {
+        $("#pb-incidente").hidden = false;
+        $("#pb-comparar").hidden = true;
+        $<HTMLInputElement>("#pb-incidente input").focus();
+      }),
+      button("Novo terminal", icons.plus, false, () => void openPanes(1)),
+    );
+  } else {
+    sub.textContent = state.contexts.length
+      ? "Escolha um cluster na barra lateral (seção Cluster) para auditar, investigar ou abrir agentes presos a ele."
+      : "Nenhum contexto do kubectl encontrado. Você ainda pode abrir terminais e agentes sem cluster.";
+    actions.append(button("Novo terminal", icons.plus, true, () => void openPanes(1)));
+  }
 }
 
 function wireKube(): void {
@@ -445,14 +551,15 @@ export async function runMain(): Promise<void> {
   $("#explorer-editor").addEventListener("click", () => void explorer.openInEditor());
   projects = new Projects(() => renderProjects());
   workspace = new Workspace($("#workspace"), {
-    onNewTerminal: () => void openPanes(1),
     onChange,
+    renderEmpty,
     onPopout: (id) => void invoke("popout_pane", { id }).catch((e) => say(String(e))),
     onLayout: (layout) => void invoke("set_layout", { layout }).catch(() => undefined),
   });
   wireConfirmClose();
   wireLaunchAndLayout();
   wireKube();
+  wireOps();
   wireBroadcast();
   wireAbout();
   $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));

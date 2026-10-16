@@ -150,6 +150,39 @@ pub fn settings_json(exe: &str, profile: Option<Profile>) -> Value {
     s
 }
 
+/// Ferramentas do MCP do Colmeia liberadas para o orquestrador de playbook.
+pub const ORCHESTRATOR_TOOLS: &[&str] = &[
+    "mcp__colmeia__k8s_contexts",
+    "mcp__colmeia__k8s_audit",
+    "mcp__colmeia__k8s_compare",
+    "mcp__colmeia__spawn_agents",
+    "mcp__colmeia__list_agents",
+    "mcp__colmeia__wait_for_agents",
+    "mcp__colmeia__read_agent_result",
+    "mcp__colmeia__send_to_agent",
+    "mcp__colmeia__close_agent",
+];
+
+/// Settings do orquestrador de playbook: os hooks de sempre, as ferramentas
+/// do Colmeia liberadas e **sem acesso direto** a shell, edição e web
+/// (negar a ferramenta inteira a tira do alcance do modelo; nenhuma regra
+/// "allow" dos settings do usuário a devolve).
+pub fn orchestrator_settings_json(exe: &str) -> Value {
+    let mut s = settings_json(exe, None);
+    s["permissions"] = json!({
+        "allow": ORCHESTRATOR_TOOLS,
+        "deny": ["Bash", "PowerShell", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"],
+        "disableBypassPermissionsMode": "disable",
+        "disableAutoMode": "disable"
+    });
+    s
+}
+
+/// Configuração MCP passada ao orquestrador (`--mcp-config`): só o Colmeia.
+pub fn mcp_config_json(exe: &str) -> Value {
+    json!({ "mcpServers": { "colmeia": { "type": "stdio", "command": exe, "args": ["mcp"] } } })
+}
+
 /// O comando roda num shell. Unix: caminho entre aspas simples.
 #[cfg(unix)]
 fn hook_command(exe: &str) -> String {
@@ -204,6 +237,18 @@ mod tests {
         let s = settings_json("colmeia", Some(Profile::Leitura));
         assert!(s["permissions"]["deny"].as_array().unwrap().contains(&json!("Bash(kubectl delete *)")));
         assert_eq!(s["hooks"].as_object().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn orquestrador_so_tem_as_ferramentas_do_colmeia() {
+        let s = orchestrator_settings_json("colmeia");
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        for t in ["Bash", "PowerShell", "Edit", "Write", "WebFetch"] {
+            assert!(deny.contains(&json!(t)), "{t}");
+        }
+        assert!(s["permissions"]["allow"].as_array().unwrap().contains(&json!("mcp__colmeia__spawn_agents")));
+        assert_eq!(s["hooks"].as_object().unwrap().len(), 8, "status e auditoria continuam");
+        assert_eq!(mcp_config_json("C:/c.exe")["mcpServers"]["colmeia"]["args"], json!(["mcp"]));
     }
 
     #[test]

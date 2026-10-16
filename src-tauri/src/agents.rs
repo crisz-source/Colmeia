@@ -42,9 +42,12 @@ fn parse_profile(s: Option<&str>) -> Result<Option<Profile>, String> {
     s.map(|p| Profile::parse(p).ok_or_else(|| format!("profile '{p}' não existe; use leitura, aprovacao ou livre"))).transpose()
 }
 
-pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Value, String> {
+/// `caller`: quem chamou, segundo o `colmeia mcp` (que lê o ambiente do
+/// Claude que o iniciou). `{"orquestrador": true}` vem de um orquestrador
+/// de playbook.
+pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str, caller: &Value) -> Result<Value, String> {
     match name {
-        "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd),
+        "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd, caller["orquestrador"] == true),
         "list_agents" => Ok(json!({ "agents": app.views(Some(Origin::Agent)) })),
         "wait_for_agents" => wait(app, &args),
         "read_agent_result" => {
@@ -76,15 +79,35 @@ fn agent_id(app: &App, v: &Value) -> Result<u64, String> {
     }
 }
 
-fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> {
+/// Modo de permissão de um agente aberto pelo MCP. Sem pedido explícito é
+/// `default` (manual): o padrão das sessões interativas do Claude Code
+/// (v2.1.283+) é `auto`, em que um classificador aprova no lugar do
+/// usuário, e um agente aberto por outro modelo não deve herdar isso.
+/// `bypassPermissions`, `auto` e `dontAsk` nunca são aceitos daqui.
+fn agent_mode(requested: Option<&str>) -> Result<String, String> {
+    match requested.unwrap_or("default") {
+        m @ ("default" | "acceptEdits" | "plan") => Ok(m.to_string()),
+        m => Err(format!("permission_mode '{m}' não permitido; use default, acceptEdits ou plan")),
+    }
+}
+
+/// Agente aberto por um orquestrador de playbook: sempre perfil leitura e
+/// sempre preso a um contexto. Imposto aqui, não no prompt dele.
+fn orchestrator_profile(requested: Option<Profile>, has_context: bool) -> Result<Profile, String> {
+    if !has_context {
+        return Err("o orquestrador de playbook só abre agentes presos a um contexto: informe kube_context".into());
+    }
+    match requested {
+        None | Some(Profile::Leitura) => Ok(Profile::Leitura),
+        Some(p) => Err(format!("o orquestrador de playbook só abre agentes no perfil leitura (pedido: '{}')", p.as_str())),
+    }
+}
+
+fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, from_orchestrator: bool) -> Result<Value, String> {
     if args.agents.is_empty() {
         return Err("informe ao menos um agente".into());
     }
-    if let Some(m) = &args.permission_mode {
-        if !["default", "acceptEdits", "plan"].contains(&m.as_str()) {
-            return Err(format!("permission_mode '{m}' não permitido; use default, acceptEdits ou plan"));
-        }
-    }
+    let permission_mode = agent_mode(args.permission_mode.as_deref())?;
     let free = app.free_slots();
     if args.agents.len() > free {
         return Err(format!("o grid tem {free} lugar(es) livre(s) de 16; peça no máximo {free} agente(s) ou feche painéis"));
@@ -106,7 +129,14 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             return Err(format!("agente {}: pasta '{}' não existe", i + 1, cwd.display()));
         }
         let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("agente-{}", i + 1));
-        let kube = match a.kube_context.as_deref().or(args.kube_context.as_deref()) {
+        let ctx = a.kube_context.as_deref().or(args.kube_context.as_deref());
+        let requested = parse_profile(a.profile.as_deref())?.or(default_profile);
+        let requested = if from_orchestrator {
+            Some(orchestrator_profile(requested, ctx.is_some()).map_err(|e| format!("agente {}: {e}", i + 1))?)
+        } else {
+            requested
+        };
+        let kube = match ctx {
             Some(ctx) => {
                 if known_contexts.is_none() {
                     known_contexts = Some(crate::kube::kubectl().and_then(|k| crate::kube::contexts(&k))?);
@@ -114,8 +144,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
                 if !known_contexts.as_ref().is_some_and(|all| all.iter().any(|c| c == ctx)) {
                     return Err(format!("agente {}: contexto '{ctx}' não existe no kubeconfig", i + 1));
                 }
-                let profile = parse_profile(a.profile.as_deref())?.or(default_profile);
-                Some(policy::resolve(ctx, profile, &envs).map_err(|e| format!("agente {}: {e}", i + 1))?)
+                Some(policy::resolve(ctx, requested, &envs).map_err(|e| format!("agente {}: {e}", i + 1))?)
             }
             None if a.profile.is_some() || args.profile.is_some() => {
                 return Err(format!("agente {}: profile só vale com kube_context", i + 1));
@@ -147,11 +176,12 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             name: Some(name.clone()),
             task: Some(task),
             branch: branch.clone(),
-            permission_mode: args.permission_mode.clone(),
+            permission_mode: Some(permission_mode.clone()),
             resume: None,
             history: vec![],
             extra_args: extra,
             kube: kube.clone(),
+            orchestrator: false,
         })?;
         app.announce_created(&view);
         let mut item = json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch });
@@ -265,6 +295,24 @@ mod tests {
         assert_eq!((ba.as_str(), bb.as_str()), ("colmeia/testes-auth", "colmeia/testes-auth-1"));
         assert!(a.join(".git").exists());
         assert!(a.parent().unwrap().file_name().unwrap().to_str().unwrap().ends_with(".colmeia-worktrees"));
+    }
+
+    #[test]
+    fn agente_sem_modo_nasce_manual_e_modos_perigosos_sao_recusados() {
+        assert_eq!(agent_mode(None).unwrap(), "default");
+        assert_eq!(agent_mode(Some("plan")).unwrap(), "plan");
+        for m in ["auto", "bypassPermissions", "dontAsk", ""] {
+            assert!(agent_mode(Some(m)).unwrap_err().contains("não permitido"), "{m}");
+        }
+    }
+
+    #[test]
+    fn orquestrador_de_playbook_so_abre_agentes_de_leitura_presos_a_um_contexto() {
+        assert_eq!(orchestrator_profile(None, true).unwrap(), Profile::Leitura);
+        assert_eq!(orchestrator_profile(Some(Profile::Leitura), true).unwrap(), Profile::Leitura);
+        assert!(orchestrator_profile(Some(Profile::Livre), true).unwrap_err().contains("perfil leitura"));
+        assert!(orchestrator_profile(Some(Profile::Aprovacao), true).unwrap_err().contains("perfil leitura"));
+        assert!(orchestrator_profile(None, false).unwrap_err().contains("kube_context"));
     }
 
     #[test]

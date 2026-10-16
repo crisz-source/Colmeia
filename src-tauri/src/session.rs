@@ -33,6 +33,8 @@ pub struct SavedPane {
     /// Cluster do painel; sessões antigas não têm o campo.
     #[serde(default)]
     pub kube: Option<crate::policy::KubeBinding>,
+    #[serde(default)]
+    pub orchestrator: bool,
     /// Arquivo com a tela do shell (só no salvamento ao fechar).
     pub history_file: Option<String>,
 }
@@ -272,6 +274,7 @@ mod tests {
             claude_session: None,
             permission_mode: None,
             kube: None,
+            orchestrator: false,
             history_file: None,
         };
         let s = SavedSession { version: 0, saved_at: 42, layout: Some(layout()), panes: vec![pane] };

@@ -47,6 +47,17 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods", "nodes"]
     verbs: ["get", "list"]
+  # GitOps: saber se um recurso é gerenciado pelo Argo CD ou pelo Flux (e
+  # se o selfHeal está ligado), para a correção ir para o Git certo. O papel
+  # "view" não inclui esses tipos. Só leitura. Atenção: Applications e
+  # HelmReleases podem ter `values` escritos direto no objeto; se algum tiver
+  # senha ali, ela fica legível (o certo é tirá-la para um Secret).
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications", "applicationsets", "appprojects"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["source.toolkit.fluxcd.io", "kustomize.toolkit.fluxcd.io", "helm.toolkit.fluxcd.io"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

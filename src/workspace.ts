@@ -25,11 +25,12 @@ interface PaneRecord {
 }
 
 export interface WorkspaceEvents {
-  onNewTerminal: () => void;
   onChange: () => void;
   onPopout: (id: number) => void;
   /** Layout mudou (já com atraso para agrupar mudanças seguidas). */
   onLayout: (layout: SerializedDockview) => void;
+  /** Preenche a tela vazia (o app sabe o cluster e os playbooks). */
+  renderEmpty: (host: HTMLElement) => void;
 }
 
 const panelId = (id: number) => `p${id}`;
@@ -41,6 +42,8 @@ export class Workspace {
   private readonly api: DockviewApi;
   /** Painéis saindo do layout sem fechar o processo (destacar, MCP). */
   private readonly silent = new Set<number>();
+  /** Tela vazia atual (o dockview a recria quando o grid esvazia). */
+  private emptyHost: HTMLElement | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -107,6 +110,11 @@ export class Workspace {
     }
     await Promise.all(fresh.map((v) => this.attach(this.records.get(v.id)!)));
     this.events.onChange();
+  }
+
+  /** Redesenha a tela vazia (ex.: o cluster escolhido mudou). */
+  refreshEmpty(): void {
+    if (this.emptyHost?.isConnected) this.events.renderEmpty(this.emptyHost);
   }
 
   get count(): number {
@@ -306,11 +314,8 @@ export class Workspace {
   private watermark(): IWatermarkRenderer {
     const element = document.createElement("div");
     element.className = "empty-state";
-    element.innerHTML = `
-      <div class="empty-mark">${icons.hex}</div>
-      <p>Nenhum terminal aberto.</p>
-      <button type="button" class="btn-primary">${icons.plus}<span>Novo terminal</span></button>`;
-    element.querySelector("button")!.addEventListener("click", () => this.events.onNewTerminal());
+    this.emptyHost = element;
+    this.events.renderEmpty(element);
     return { element, init: () => undefined };
   }
 

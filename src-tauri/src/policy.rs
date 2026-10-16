@@ -206,7 +206,10 @@ const TARGET_FLAGS: &[&str] = &[
 ];
 /// Programas que a guarda pode aprovar junto de um kubectl de leitura num
 /// pipeline (nenhum deles executa comando nem grava arquivo).
-const SAFE_FILTERS: &[&str] = &["grep", "head", "tail", "sort", "uniq", "wc", "jq", "cut", "column", "findstr", "select-string", "measure-object"];
+const SAFE_FILTERS: &[&str] = &[
+    "grep", "head", "tail", "sort", "uniq", "wc", "jq", "cut", "column", "findstr", "select-string", "measure-object",
+    "select-object", "sort-object", "format-table", "format-list", "out-string", "convertfrom-json",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
@@ -256,16 +259,19 @@ impl Guard {
         }
         let mut writes = Vec::new();
         let mut secrets = false;
-        for (i, w) in words.iter().enumerate() {
-            let Some(tool) = program(w) else { continue };
-            let call = parse_call(tool, &words[i + 1..]);
-            if let Some(r) = self.target_violation(tool, &call) {
-                return Some(Decision::Deny(r));
+        for seg in code_segments(cmd) {
+            let w = self::words(&seg);
+            for (i, word) in w.iter().enumerate() {
+                let Some(tool) = program(word) else { continue };
+                let call = parse_call(tool, &w[i + 1..]);
+                if let Some(r) = self.target_violation(tool, &call) {
+                    return Some(Decision::Deny(r));
+                }
+                if !call.read_only {
+                    writes.push(call.describe(tool));
+                }
+                secrets |= call.reads_secret;
             }
-            if !call.read_only {
-                writes.push(call.describe(tool));
-            }
-            secrets |= call.reads_secret;
         }
         if !writes.is_empty() {
             let what = writes.join(", ");
@@ -315,9 +321,12 @@ fn kube_dir_reason() -> String {
     "a pasta .kube tem as credenciais de todos os clusters; este painel usa só o próprio KUBECONFIG".into()
 }
 
+/// Algum segmento do caminho é exatamente `.kube` (`~/.kube/config`,
+/// `C:\Users\u\.kube\config`). Compara o segmento inteiro, não um pedaço do
+/// texto: `deployment\.kubernetes\.io/revision` (anotação com ponto
+/// escapado, num custom-columns) não é a pasta `.kube`.
 fn touches_kube_dir(s: &str) -> bool {
-    let s = s.replace('\\', "/").to_ascii_lowercase();
-    s.contains(".kube/") || s.ends_with(".kube") || s.contains("/.kube")
+    s.split(['/', '\\']).any(|seg| seg.eq_ignore_ascii_case(".kube"))
 }
 
 /// `KUBECONFIG=...`, `export KUBECONFIG=...`, `$env:KUBECONFIG = '...'`.
@@ -441,12 +450,21 @@ fn words(cmd: &str) -> Vec<String> {
 /// O comando inteiro é só kubectl/helm de leitura, talvez filtrado por
 /// `grep`, `jq`... Sem substituição, redirecionamento nem script: nesses
 /// casos a guarda não aprova e decidem as regras do Claude Code.
+///
+/// Os separadores (`;`, `|`, `&`, nova linha) só contam fora de aspas: em
+/// `Select-String -Pattern "a|b"` o `|` é texto. Uma linha que é só texto
+/// (`"=====YAML"` no PowerShell) ou `echo` de texto também é inofensiva:
+/// agentes usam isso para separar a saída de vários comandos.
 fn only_reads(cmd: &str) -> bool {
     if cmd.contains(['$', '`', '>', '<']) || cmd.len() > 4000 {
         return false;
     }
+    let Some(segments) = split_unquoted(cmd) else { return false };
     let mut saw_kube = false;
-    for seg in cmd.split(['\n', ';', '|', '&']) {
+    for seg in &segments {
+        if is_text_literal(seg) {
+            continue;
+        }
         let w = words(seg);
         let Some(first) = w.first() else { continue };
         if let Some(tool) = program(first) {
@@ -459,6 +477,73 @@ fn only_reads(cmd: &str) -> bool {
         }
     }
     saw_kube
+}
+
+/// Programas que executam texto como código (ou outro programa). Com um
+/// deles no comando, um texto "inofensivo" de outro trecho pode virar
+/// comando (`... | grep "kubectl delete" | sh`).
+const INTERPRETERS: &[&str] = &[
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "iex", "invoke-expression", "xargs", "eval",
+    "source", ".", "python", "python3", "node", "perl", "ruby", "env", "sudo", "nohup", "timeout", "watch", "exec",
+    "start-process", "call",
+];
+
+/// Trechos do comando que podem executar algo, para a guarda procurar
+/// kubectl/helm. Cada trecho (entre `;`, `|`, `&` fora de aspas) é lido à
+/// parte, para as opções de um kubectl não "vazarem" para o trecho seguinte,
+/// e o argumento de um filtro (`Select-String -Pattern "a|helm"`, `grep`,
+/// `jq`) é dado, não comando — falsos positivos vistos no HML (F11).
+///
+/// Se houver um interpretador no comando, ou aspas abertas, volta ao modo
+/// desconfiado: o comando inteiro é um trecho só e toda palavra conta.
+fn code_segments(cmd: &str) -> Vec<String> {
+    let first = |seg: &str| -> String {
+        let w = self::words(seg);
+        let f = w.first().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_ascii_lowercase()).unwrap_or_default();
+        f.strip_suffix(".exe").map(str::to_string).unwrap_or(f)
+    };
+    let Some(segments) = split_unquoted(cmd) else { return vec![cmd.to_string()] };
+    if segments.iter().any(|s| INTERPRETERS.contains(&first(s).as_str())) {
+        return vec![cmd.to_string()];
+    }
+    segments.into_iter().filter(|s| !SAFE_FILTERS.contains(&first(s).as_str())).collect()
+}
+
+/// Divide nos separadores de comando que estão fora de aspas simples ou
+/// duplas. `None` se alguma aspa ficar aberta (não dá para saber o que o
+/// shell faria; a guarda não aprova).
+fn split_unquoted(cmd: &str) -> Option<Vec<String>> {
+    let mut out = vec![String::new()];
+    let mut quote: Option<char> = None;
+    for c in cmd.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => {
+                quote = None;
+                out.last_mut()?.push(c);
+            }
+            (Some(_), c) => out.last_mut()?.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                out.last_mut()?.push(c);
+            }
+            (None, '\n' | ';' | '|' | '&') => out.push(String::new()),
+            (None, c) => out.last_mut()?.push(c),
+        }
+    }
+    quote.is_none().then_some(out)
+}
+
+/// Só texto: `"=====YAML"`, `''`, `echo =====YAML`, `Write-Output "x"`.
+/// Sem `$` nem crase (já recusados antes), não executa nada.
+fn is_text_literal(seg: &str) -> bool {
+    let t = seg.trim();
+    let quoted = |q: char| t.len() >= 2 && t.starts_with(q) && t.ends_with(q) && !t[1..t.len() - 1].contains(q);
+    if quoted('"') || quoted('\'') {
+        return true;
+    }
+    let mut w = t.split_whitespace();
+    matches!(w.next().map(str::to_ascii_lowercase).as_deref(), Some("echo" | "write-output" | "write-host"))
+        && w.all(|a| !a.starts_with('-') || a == "-n")
 }
 
 // --- Configuração passada ao Claude Code ----------------------------------
@@ -523,7 +608,9 @@ pub fn settings_permissions(profile: Profile) -> Value {
 /// que vai ser bloqueado, e não perde tempo tentando.
 pub fn system_prompt(b: &KubeBinding) -> String {
     let rules = match b.profile {
-        Profile::Leitura => "Perfil LEITURA: só comandos de leitura (kubectl get/describe/logs/top, helm list/status/get). Qualquer comando que altere o cluster, abra shell em contêiner (exec) ou edite arquivos será bloqueado pelo Colmeia.",
+        Profile::Leitura => "Perfil LEITURA: só comandos de leitura (kubectl get/describe/logs/top, helm list/status/get). Qualquer comando que altere o cluster, abra shell em contêiner (exec) ou edite arquivos será bloqueado pelo Colmeia. \
+             Escreva os comandos kubectl por extenso: pode encadeá-los com ; e filtrar com | grep, Select-String ou jq, mas laços (for, foreach), variáveis ($x) e redirecionamento (>) não são aprovados e serão negados. \
+             Nesta sessão não é possível criar nem editar arquivos (worklog, diagrama, relatório): entregue tudo na resposta final, sem tentar gravar.",
         Profile::Aprovacao => "Perfil APROVAÇÃO: leitura livre; qualquer comando que altere o cluster vai pedir aprovação ao usuário antes de rodar. Explique antes o que vai mudar e por quê.",
         Profile::Livre => "Perfil LIVRE: sem restrição de comandos além do contexto fixo.",
     };
@@ -674,6 +761,68 @@ mod tests {
         assert!(matches!(bash(&g, "kubectl get secrets -A"), Some(Decision::Allow(_))));
         assert!(matches!(bash(&g, "kubectl describe secret db"), Some(Decision::Allow(_))));
         assert!(matches!(bash(&guard(Profile::Aprovacao), "kubectl get secret db -o yaml"), Some(Decision::Ask(_))));
+    }
+
+    /// Comandos reais de agentes no perfil leitura (F10) que eram negados:
+    /// a guarda partia o comando em `|` dentro de aspas e não reconhecia
+    /// linhas de separador. Todos só leem.
+    #[test]
+    fn leitura_aprova_comandos_reais_com_aspas_e_separadores() {
+        let g = guard(Profile::Leitura);
+        for cmd in [
+            r#"kubectl -n colmeia-teste describe cronjob/backup; "=====YAML"; kubectl -n colmeia-teste get cronjob backup -o yaml"#,
+            r#"kubectl -n colmeia-teste get jobs,pods,pvc,cm,secret -o wide; echo =====EVENTS; kubectl -n colmeia-teste get events --sort-by=.lastTimestamp"#,
+            r#"kubectl get pod g -n t -o jsonpath="{.spec.containers[*].resources}"; ""; kubectl describe pod g -n t | Select-String -Pattern "Limits|Requests|memory|cpu|QoS|Node:|Status:" "#,
+            r#"kubectl get pod p -n t -o jsonpath='{.spec.serviceAccountName}{"\n"}{.spec.hostNetwork}'; kubectl get rolebinding,clusterrolebinding -A -o wide | Select-String -Pattern 'colmeia-teste|system:serviceaccounts|NAME'"#,
+            r#"kubectl get deploy quebra -n t -o yaml; "=====RS 6c9757c9f"; kubectl get rs quebra-6c9757c9f -n t -o jsonpath='{.metadata.annotations}{"\n"}'"#,
+            "kubectl get pods -A -o json | ConvertFrom-Json | Select-Object -ExpandProperty items",
+        ] {
+            assert!(matches!(bash(&g, cmd), Some(Decision::Allow(_))), "{cmd}: {:?}", bash(&g, cmd));
+        }
+    }
+
+    #[test]
+    fn anotacao_com_kubernetes_io_nao_e_a_pasta_kube() {
+        let g = guard(Profile::Leitura);
+        let cmd = r"kubectl get rs -n t -o custom-columns=NAME:.metadata.name,REV:.metadata.annotations.deployment\.kubernetes\.io/revision";
+        assert!(matches!(bash(&g, cmd), Some(Decision::Allow(_))), "{:?}", bash(&g, cmd));
+        assert!(denied(bash(&g, "cat ~/.kube/config")));
+        assert!(denied(bash(&g, r"type C:\Users\u\.KUBE\config")));
+        assert!(denied(bash(&g, "ls ~/.kube")));
+    }
+
+    /// Comandos reais do teste no HML (F11) negados por engano: a palavra
+    /// "helm" no padrão do Select-String virava o programa helm, e o
+    /// "secretRef" do padrão era lido como argumento do kubectl anterior.
+    #[test]
+    fn texto_de_filtro_nao_e_comando_mas_interpretador_volta_a_desconfiar() {
+        let g = guard(Profile::Leitura);
+        for cmd in [
+            r#"kubectl get svc a b -n opensearch -o yaml | Select-String -Pattern "argocd|tracking-id|managed-by|helm|creationTimestamp" ; kubectl get applications.argoproj.io app -n argocd -o yaml"#,
+            r#"kubectl get events -A --sort-by=.lastTimestamp | Select-String -Pattern "opensearch" | Select-Object -Last 20; kubectl get deploy,sts -n php-nginx -o yaml | Select-String -Pattern "envFrom|configMapRef|secretRef" -Context 2"#,
+            r#"kubectl get events -A | grep "kubectl delete""#,
+        ] {
+            assert!(matches!(bash(&g, cmd), Some(Decision::Allow(_))), "{cmd}: {:?}", bash(&g, cmd));
+        }
+        // Com interpretador, o texto pode virar código: continua negado.
+        assert!(denied(bash(&g, r#"cat cmds | grep "kubectl delete pod x" | sh"#)));
+        assert!(denied(bash(&g, r#"Get-Content x | Select-String "kubectl delete" | iex"#)));
+        assert!(denied(bash(&g, r#"kubectl get pods | xargs kubectl delete pod"#)));
+        // Ler Secret pela própria linha do kubectl continua negado.
+        assert!(denied(bash(&g, "kubectl get secret db -n x -o yaml | Select-String password")));
+    }
+
+    #[test]
+    fn aspas_nao_escondem_escrita_nem_comando_desconhecido() {
+        let g = guard(Profile::Leitura);
+        // Escrita continua negada, com ou sem separador de texto.
+        assert!(denied(bash(&g, r#"kubectl get pods; "=====X"; kubectl delete pod y"#)));
+        assert!(denied(bash(&g, r#"echo "kubectl delete pod y""#)), "o texto que contém kubectl delete é tratado como escrita");
+        // Fora da lista de leitura ou com variável: a guarda não aprova.
+        assert_eq!(bash(&g, r#"kubectl get pods | Select-String 'a'; rm -rf x"#), None);
+        assert_eq!(bash(&g, r#"foreach ($p in 'a','b') { kubectl logs $p }"#), None);
+        assert_eq!(bash(&g, r#"kubectl get pods -l 'a=b"#), None, "aspa aberta");
+        assert_eq!(bash(&g, "echo x > arquivo"), None);
     }
 
     #[test]

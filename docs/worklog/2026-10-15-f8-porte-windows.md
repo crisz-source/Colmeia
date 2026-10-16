@@ -106,3 +106,39 @@ Evidência no print enviado:
 - Imagem do usuário (`assets/colmeia-original.png`, 1254×1254, fundo preto) virou o ícone: fundo **externo** removido por preenchimento a partir dos 4 cantos (fuzz 7%), para as telas pretas dos terminais, dentro do hexágono, continuarem opacas (filtro "remover preto" as furaria). Recorte, quadrado com 6% de margem, 1024×1024 → `assets/icone-colmeia.png` → `tauri icon` (Linux e Windows; `.ico` com 16–256 px). Conferido sobre fundo claro e escuro e em 32 px.
 - Instalador Windows (`src-tauri/installer/`, BMP 24 bits): NSIS barra lateral 164×314 e cabeçalho 150×57; WiX diálogo 493×312 (faixa escura de 164 px à esquerda; o texto do WiX vai na parte branca) e banner 493×58. Configurados em `tauri.windows.conf.json` (validado com `tauri build --config`).
 - A pasta `icons/` criada pelo usuário foi substituída por `assets/colmeia-original.png` (mesmo arquivo, nome sem espaços).
+
+## 2026-10-16 (noite): segundo ícone — abelha no hexágono
+- **Arquivos tocados:** `assets/colmeia-original.png`, `assets/icone-colmeia.png`, `src-tauri/icons/{32x32,64x64,128x128,128x128@2x,icon}.png`, `icon.ico`, `icon.icns`, `src-tauri/installer/*.bmp`, `src-tauri/build.rs`, `excalidraw/12-icone-novo.excalidraw`.
+- Imagem nova do usuário: `icons/Emblema Hexagonal com Abelha Dourada.png` (1254×1254, fundo preto com brilho laranja). Copiada para `assets/colmeia-original.png` (a anterior continua no git, `a3de86a`). A pasta `icons/` do usuário foi **mantida**.
+- **Fundo:** mesmo princípio do primeiro ícone (preenchimento a partir dos 4 cantos, para o preto de dentro do hexágono da abelha continuar opaco), mas com alfa suave em vez de corte: na região externa (pixels ligados aos cantos com canal máximo ≤ 120), alfa = (máx − 16) / (120 − 16) e a cor é desfeita do preto (rgb·255/máx). Assim o brilho laranja vira halo translúcido. **Descartado:** alfa sem piso de ruído; o preto da imagem tem ruído até (8,8,8), que virava um contorno acinzentado visível em fundo branco. O anel preto em volta do hexágono central está ligado ao fundo pelas frestas e fica transparente (aceitável: em fundo claro vira um anel claro).
+- Recorte pelo alfa > 8, quadrado com 6% de margem, 1024×1024 → `assets/icone-colmeia.png` → `npx tauri icon -o <pasta temporária>`; copiados só os 7 arquivos que o projeto usa (os de Android/iOS/Square* não). `.ico` com 16, 24, 32, 48, 64 e 256 px.
+- **Instalador:** as 4 BMPs têm fundo uniforme por linha (conferido). Caixa do ícone antigo medida pela diferença para o fundo da linha (barra NSIS 27,49–137,174; diálogo WiX 28,55–135,176; cabeçalho NSIS 98,5–140,51; banner WiX 438,6–479,51); a caixa (+3 px) foi repintada com a cor de fundo da linha e o ícone novo foi colado centralizado, sem distorcer. Textos ("Colmeia", "agentes Claude em grid") intocados. Salvas como BMP 24 bits.
+
+### Problema: `colmeia.exe` continuava com o ícone antigo
+- **Sintoma:** após `npm run tauri build`, o `Colmeia_0.1.0_x64-setup.exe` mostrava o ícone novo, mas o ícone extraído de `target\release\colmeia.exe` (`[System.Drawing.Icon]::ExtractAssociatedIcon`) era o antigo.
+- **Causa raiz:** o ícone do `.exe` é embutido pelo `build.rs` (`tauri_build::build()` gera `out/resource.rc` com `32512 ICON "...\icons\icon.ico"` e compila `resource.lib`). O `tauri-build` só declara `rerun-if-changed` para `tauri.conf.json`, `tauri.windows.conf.json` e `capabilities`; trocar `icons/icon.ico` não fazia o cargo rodar o build script de novo, e o `resource.lib` das 17:54 (ícone antigo) foi reaproveitado.
+- **Como cheguei nela:** `target/release/build/colmeia-*/output` só listava esses três `rerun-if-changed`; `resource.lib` com data 17:54, anterior à troca do ícone.
+- **Solução:** `src-tauri/build.rs` passa a emitir `cargo:rerun-if-changed=icons`. Depois do build, `output` lista `rerun-if-changed=icons`, `resource.lib` é das 18:34 e o ícone extraído do `colmeia.exe` é o novo.
+- **Prevenção:** a própria linha no `build.rs`; serve para qualquer troca de ícone futura.
+- (Hipótese, não verificada: o primeiro ícone, em `a3de86a`, não teve esse problema porque o mesmo commit mudou o `tauri.windows.conf.json`, que faz o build script rodar de novo.)
+
+### Outro tropeço: "arquivo já está sendo usado por outro processo"
+- O primeiro `npm run tauri build` falhou no empacotamento (`os error 32`). O cargo mostrou `Blocking waiting for file lock on build directory`: havia outro build rodando ao mesmo tempo nessa pasta, e os dois disputaram o mesmo arquivo do bundle. Depois que esse outro terminou, o build seguinte passou. Nenhum processo foi encerrado.
+
+### Testes
+| # | O que testa | Como | Resultado |
+|---|---|---|---|
+| 1 | Fundo transparente limpo | composição sobre branco e sobre cinza-escuro | ✅ sem contorno |
+| 2 | Legível pequeno | 32 px sobre branco, cinza-claro, cinza-escuro, preto e azul | ✅ |
+| 3 | Tamanhos gerados | leitura do `.ico` e dos PNGs | ✅ ico 16–256; PNG 32/64/128/256/512 RGBA |
+| 4 | Telas do instalador | visualização das 4 BMPs (antes e depois) | ✅ ícone novo, texto intacto, 24 bits |
+| 5 | Build | `npm run tauri build` | ✅ `nsis\Colmeia_0.1.0_x64-setup.exe` e `msi\Colmeia_0.1.0_x64_en-US.msi` |
+| 6 | Ícone embutido | `ExtractAssociatedIcon` no `colmeia.exe` e no setup | ✅ os dois com o ícone novo (depois da correção do `build.rs`) |
+
+**Não coberto:** a instalação em si e a aparência na barra de tarefas/atalho. O Windows guarda ícones em cache; se o atalho continuar com o ícone antigo depois de instalar, isso é o cache do Explorer, não o arquivo.
+
+### Depois de instalar: atalho com o ícone antigo
+- **Sintoma:** o atalho criado pelo instalador (Área de Trabalho e Menu Iniciar) aparecia com o ícone antigo.
+- **Causa raiz:** cache de ícones do Explorer. O atalho aponta para `%LOCALAPPDATA%\Colmeia\colmeia.exe` com `IconLocation=",0"` (ícone de dentro do exe), e esse exe (18:39:32, do build corrigido) tem o ícone novo.
+- **Como cheguei nela:** `ExtractAssociatedIcon` no `colmeia.exe` instalado e no `.lnk` da Área de Trabalho: os dois devolvem o ícone novo. (O hash do exe instalado é diferente do de `target\release\colmeia.exe` porque o bundler do Tauri altera o exe de `target` depois de empacotar, às 18:39:36; o tamanho é o mesmo.)
+- **Solução:** `ie4uinit.exe -show`, que faz o Explorer recarregar os ícones. Nada no projeto precisa mudar.
