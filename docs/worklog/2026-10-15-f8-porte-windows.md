@@ -81,3 +81,8 @@ Pedido do usuário: fazer a versão Windows aqui; ele testa depois num Windows.
 - [ ] Teste do usuário num Windows (roteiro em `docs/WINDOWS.md`).
 - [ ] Job Object para encerrar filhos soltos do console.
 - [ ] e2e automatizado no Windows (tauri-driver + msedgedriver), idealmente em CI.
+
+## 2026-10-16: ícone novo e imagens do instalador
+- Imagem do usuário (`assets/colmeia-original.png`, 1254×1254, fundo preto) virou o ícone: fundo **externo** removido por preenchimento a partir dos 4 cantos (fuzz 7%), para as telas pretas dos terminais, dentro do hexágono, continuarem opacas (filtro "remover preto" as furaria). Recorte, quadrado com 6% de margem, 1024×1024 → `assets/icone-colmeia.png` → `tauri icon` (Linux e Windows; `.ico` com 16–256 px). Conferido sobre fundo claro e escuro e em 32 px.
+- Instalador Windows (`src-tauri/installer/`, BMP 24 bits): NSIS barra lateral 164×314 e cabeçalho 150×57; WiX diálogo 493×312 (faixa escura de 164 px à esquerda; o texto do WiX vai na parte branca) e banner 493×58. Configurados em `tauri.windows.conf.json` (validado com `tauri build --config`).
+- A pasta `icons/` criada pelo usuário foi substituída por `assets/colmeia-original.png` (mesmo arquivo, nome sem espaços).
