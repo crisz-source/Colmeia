@@ -3,7 +3,7 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
@@ -76,10 +76,14 @@ struct PaneState {
     last_result: Option<String>,
 }
 
+/// Lado mestre do PTY. `None` depois de fechado: no Windows, fechar o
+/// pseudoconsole é o que faz a leitura da saída terminar (ver `spawn`).
+type Master = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
+
 struct Pane {
     // MasterPty e o writer são Send mas não Sync; o Mutex permite usá-los
     // a partir de qualquer thread de comando.
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Master,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     process: Arc<ProcessHandle>,
     state: Arc<Mutex<PaneState>>,
@@ -87,8 +91,13 @@ struct Pane {
 
 impl Drop for Pane {
     fn drop(&mut self) {
+        // Fechar o PTY primeiro: no Linux dá hangup (SIGHUP) no terminal; no
+        // Windows manda CTRL_CLOSE ao processo. É a saída educada.
+        if let Ok(mut m) = self.master.lock() {
+            m.take();
+        }
         // Fechar um painel não pode deixar processo órfão para trás. A
-        // espera do SIGHUP até o SIGKILL roda fora de quem fechou, para não
+        // espera até a saída forçada roda fora de quem fechou, para não
         // travar a interface por até GRACE.
         let process = Arc::clone(&self.process);
         let _ = thread::Builder::new()
@@ -164,22 +173,40 @@ impl PaneManager {
         }));
 
         let writer = Arc::new(Mutex::new(writer));
+        let master: Master = Arc::new(Mutex::new(Some(pair.master)));
         let pane = Arc::new(Pane {
-            master: Mutex::new(pair.master),
+            master: Arc::clone(&master),
             writer: Arc::clone(&writer),
             process,
             state: Arc::clone(&state),
         });
+
+        // Espera o processo numa thread própria. No Linux a leitura da saída
+        // termina sozinha quando ele sai; no ConPTY não: o canal de saída fica
+        // aberto enquanto o pseudoconsole existir. Por isso, no Windows, quem
+        // espera fecha o pseudoconsole ao fim do processo; a leitura recebe o
+        // resto da saída e termina, e `Exited` continua sendo o último evento.
+        let (exit_tx, exit_rx) = mpsc::channel();
+        thread::Builder::new()
+            .name(format!("colmeia-wait-{id}"))
+            .spawn(move || {
+                let info = match child.wait() {
+                    Ok(st) => (st.exit_code(), st.signal().map(str::to_owned)),
+                    Err(_) => (u32::MAX, None),
+                };
+                if cfg!(windows) {
+                    master.lock().expect("master envenenado").take();
+                }
+                let _ = exit_tx.send(info);
+            })
+            .map_err(|e| spawn_err(e.to_string()))?;
 
         let listener = self.listener.clone();
         thread::Builder::new()
             .name(format!("colmeia-pane-{id}"))
             .spawn(move || {
                 pump_output(id, reader, &state, &writer, listener.as_ref());
-                let (code, signal) = match child.wait() {
-                    Ok(st) => (st.exit_code(), st.signal().map(str::to_owned)),
-                    Err(_) => (u32::MAX, None),
-                };
+                let (code, signal) = exit_rx.recv().unwrap_or((u32::MAX, None));
                 let exited = Status::Exited { code, signal: signal.clone() };
                 let mut st = state.lock().expect("estado envenenado");
                 st.status = exited.clone();
@@ -251,6 +278,8 @@ impl PaneManager {
         let pane = self.get(id)?;
         let master = pane.master.lock().expect("master envenenado");
         master
+            .as_ref()
+            .ok_or_else(|| Error::Pty { pane: id, reason: "terminal já fechado".into() })?
             .resize(size(rows, cols))
             .map_err(|e| Error::Pty { pane: id, reason: format!("resize {rows}x{cols} falhou: {e}") })
     }

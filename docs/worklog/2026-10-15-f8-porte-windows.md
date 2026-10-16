@@ -51,6 +51,12 @@ Pedido do usuário: fazer a versão Windows aqui; ele testa depois num Windows.
 - **Prevenção:** teste unitário `tira_a_pergunta_inicial_do_conpty`; os 5 testes de `pty_windows` devem passar no Windows (a confirmar pelo usuário).
 - **Limite conhecido:** a resposta "linha 1, coluna 1" faz o ConPTY desenhar a partir do topo; num shell restaurado com histórico, o começo pode sobrepor a tela antiga visível (a confirmar no teste 14).
 
+### "Processo encerrado" nunca chegava no Windows
+- **Sintoma (2º teste do usuário):** com a saída já chegando, 2 testes falharam: `saida_e_codigo_de_saida_pelo_conpty` (código de saída `None` em vez de `Some(7)`) e `historico_..._status_vira_exited` (status nunca `Exited`). O processo (`cmd /c ... & exit 7`) tinha terminado.
+- **Causa raiz:** o core só emitia `Exited` depois do fim da leitura da saída (EOF). No Linux o EOF vem quando o processo sai; **no ConPTY o canal de saída fica aberto enquanto o pseudoconsole existir**, e o painel o mantinha aberto. A leitura nunca terminava. No app, um Claude que saísse sozinho nunca apareceria como encerrado no Windows.
+- **Solução:** uma thread espera o processo; no Windows, ao fim dele, fecha o pseudoconsole; a leitura recebe o resto e termina; `Exited` segue sendo o último evento. Fechar um painel agora fecha o PTY antes de esperar (hangup no Linux, CTRL_CLOSE no Windows), restaurando a saída educada antes do `TerminateProcess`.
+- **Prevenção:** os 5 testes de `pty_windows` (a confirmar no Windows); suíte Linux 3× sem falha; e2e 27/27.
+
 ## Pendências
 - [ ] Teste do usuário num Windows (roteiro em `docs/WINDOWS.md`).
 - [ ] Job Object para encerrar filhos soltos do console.
