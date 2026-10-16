@@ -58,7 +58,26 @@ fn read_line(conn: &mut imp::Conn) -> io::Result<String> {
 }
 
 /// Faz uma requisição ao app. `timeout` cobre a espera pela resposta.
+#[cfg(unix)]
 pub fn request(endpoint: &str, req: &Value, timeout: Duration) -> Result<Value, String> {
+    request_blocking(endpoint, req, timeout)
+}
+
+/// Windows: named pipes não aceitam tempo limite de leitura
+/// (`set_recv_timeout` dá "named pipes do not support I/O timeouts"), então
+/// a requisição roda numa thread e a espera é limitada aqui.
+#[cfg(windows)]
+pub fn request(endpoint: &str, req: &Value, timeout: Duration) -> Result<Value, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (endpoint, req) = (endpoint.to_string(), req.clone());
+    thread::spawn(move || {
+        let _ = tx.send(request_blocking(&endpoint, &req, timeout));
+    });
+    rx.recv_timeout(timeout + Duration::from_secs(2))
+        .unwrap_or_else(|_| Err(format!("o Colmeia não respondeu em {} s", timeout.as_secs())))
+}
+
+fn request_blocking(endpoint: &str, req: &Value, timeout: Duration) -> Result<Value, String> {
     let mut conn = imp::connect(endpoint).map_err(|_| "O Colmeia não está aberto. Abra o app e tente de novo.".to_string())?;
     imp::set_timeouts(&conn, timeout).map_err(|e| e.to_string())?;
     let mut body = serde_json::to_vec(req).map_err(|e| e.to_string())?;
@@ -152,8 +171,9 @@ mod imp {
         Stream::connect(endpoint.to_fs_name::<GenericFilePath>()?)
     }
 
-    pub fn set_timeouts(c: &Conn, read: Duration) -> io::Result<()> {
-        c.set_recv_timeout(Some(read))?;
-        c.set_send_timeout(Some(Duration::from_secs(5)))
+    /// Named pipes não suportam tempo limite de E/S; o cliente limita a
+    /// espera por fora (ver `request`).
+    pub fn set_timeouts(_c: &Conn, _read: Duration) -> io::Result<()> {
+        Ok(())
     }
 }

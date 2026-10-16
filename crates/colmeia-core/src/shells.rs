@@ -19,8 +19,8 @@ pub fn installed_shells() -> Vec<Shell> {
     parse_shells(&fs::read_to_string("/etc/shells").unwrap_or_default())
 }
 
-/// Windows: PowerShell 7, Windows PowerShell, cmd, Git Bash e WSL, nesta
-/// ordem, os que existirem.
+/// Windows: PowerShell 7, Windows PowerShell, cmd e Git Bash, nesta ordem,
+/// os que existirem.
 #[cfg(windows)]
 pub fn installed_shells() -> Vec<Shell> {
     use std::env;
@@ -34,7 +34,6 @@ pub fn installed_shells() -> Vec<Shell> {
         ("powershell", Some(sys.join(r"WindowsPowerShell\v1.0\powershell.exe"))),
         ("cmd", var("ComSpec").or_else(|| Some(sys.join("cmd.exe")))),
         ("git bash", Some(pf.join(r"Git\bin\bash.exe"))),
-        ("wsl", Some(sys.join("wsl.exe"))),
     ];
     let mut seen = HashSet::new();
     candidates

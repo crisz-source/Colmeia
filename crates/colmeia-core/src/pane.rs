@@ -92,17 +92,16 @@ struct Pane {
 impl Drop for Pane {
     fn drop(&mut self) {
         // Fechar o PTY primeiro: no Linux dá hangup (SIGHUP) no terminal; no
-        // Windows manda CTRL_CLOSE ao processo. É a saída educada.
-        if let Ok(mut m) = self.master.lock() {
-            m.take();
-        }
-        // Fechar um painel não pode deixar processo órfão para trás. A
-        // espera até a saída forçada roda fora de quem fechou, para não
-        // travar a interface por até GRACE.
+        // Windows manda CTRL_CLOSE ao processo. É a saída educada. Tudo numa
+        // thread própria: no Windows fechar o pseudoconsole pode bloquear, e a
+        // espera até a saída forçada leva até GRACE; quem fechou (a interface)
+        // não pode travar.
+        let master = self.master.lock().ok().and_then(|mut m| m.take());
         let process = Arc::clone(&self.process);
-        let _ = thread::Builder::new()
-            .name("colmeia-terminate".into())
-            .spawn(move || process.terminate(GRACE));
+        let _ = thread::Builder::new().name("colmeia-terminate".into()).spawn(move || {
+            drop(master);
+            process.terminate(GRACE);
+        });
     }
 }
 

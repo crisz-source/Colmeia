@@ -130,7 +130,7 @@ fn resize_pane(app: State<'_, App>, id: u64, rows: u16, cols: u16) -> Result<(),
 }
 
 #[tauri::command]
-fn close_pane(handle: AppHandle, app: State<'_, App>, id: u64) -> Result<(), String> {
+async fn close_pane(handle: AppHandle, app: State<'_, App>, id: u64) -> Result<(), String> {
     if let Some(w) = handle.get_webview_window(&popout_label(id)) {
         let _ = w.destroy();
     }
@@ -318,6 +318,9 @@ async fn popout_pane(handle: AppHandle, id: u64) -> Result<(), String> {
         return w.set_focus().map_err(|e| e.to_string());
     }
     WebviewWindowBuilder::new(&handle, &label, WebviewUrl::App(format!("index.html?pane={id}").into()))
+        // Sem isso o Windows intercepta arrastar-e-soltar (para arquivos) e
+        // o arrastar de abas do HTML para de funcionar.
+        .disable_drag_drop_handler()
         .title(format!("{} — Colmeia", view.meta.title))
         .inner_size(900.0, 560.0)
         .min_inner_size(360.0, 220.0)

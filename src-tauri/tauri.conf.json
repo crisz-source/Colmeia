@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Colmeia", "width": 1200, "height": 800, "minWidth": 480, "minHeight": 320 }
+      { "label": "main", "title": "Colmeia", "width": 1200, "height": 800, "minWidth": 480, "minHeight": 320, "dragDropEnabled": false }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

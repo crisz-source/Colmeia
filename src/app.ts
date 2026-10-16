@@ -90,10 +90,15 @@ function renderShells(): void {
       b.setAttribute("aria-checked", String(s.path === state.shell));
       b.title = s.path;
       b.textContent = s.name;
+      // Clicar escolhe o shell e já abre um terminal dele.
       b.addEventListener("click", () => {
         state.shell = s.path;
+        state.kind = "shell";
         prefs.set("shell", s.path);
+        prefs.set("kind", "shell");
         renderShells();
+        renderLaunch();
+        void openPanes(1);
       });
       return b;
     }),

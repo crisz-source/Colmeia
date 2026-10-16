@@ -57,6 +57,26 @@ Pedido do usuário: fazer a versão Windows aqui; ele testa depois num Windows.
 - **Solução:** uma thread espera o processo; no Windows, ao fim dele, fecha o pseudoconsole; a leitura recebe o resto e termina; `Exited` segue sendo o último evento. Fechar um painel agora fecha o PTY antes de esperar (hangup no Linux, CTRL_CLOSE no Windows), restaurando a saída educada antes do `TerminateProcess`.
 - **Prevenção:** os 5 testes de `pty_windows` (a confirmar no Windows); suíte Linux 3× sem falha; e2e 27/27.
 
+## 2026-10-16: primeiro uso do app no Windows (relato do usuário)
+
+### 1. Comunicação app ↔ MCP/hooks falhando: "named pipes do not support I/O timeouts"
+- **Sintoma:** o orquestrador recebeu esse erro em `spawn_agents`; o status dos painéis ficou em "iniciando" e "precisa de você" nunca apareceu.
+- **Causa raiz:** `set_recv_timeout`/`set_send_timeout` no `Stream` do interprocess não são suportados em named pipes; o erro derrubava toda requisição, inclusive os hooks.
+- **Solução:** no Windows, sem tempo limite no pipe; o cliente roda a requisição numa thread e limita a espera (`recv_timeout`).
+
+### 2. "Conectar" respondendo "...não apareceu em None"; Claude abrindo em "/"
+- **Causa raiz:** `home()` lia só `HOME`, que não existe no Windows (`USERPROFILE`). Afetava também a pasta inicial dos terminais (viraram "/") e a busca do `claude.exe` em `~\.local\bin`.
+- **Solução:** `HOME` ou, no Windows, `USERPROFILE`.
+
+### 3. Não dá para arrastar painéis (e provavelmente o X das abas)
+- **Causa raiz (conhecida no Tauri/WebView2):** com `dragDropEnabled` ligado (padrão), o Tauri intercepta arrastar-e-soltar para receber arquivos e o arrastar do HTML (usado pelo dockview) deixa de funcionar no Windows.
+- **Solução:** `dragDropEnabled: false` na janela principal e `disable_drag_drop_handler()` nas destacadas (o Colmeia não recebe arquivos soltos).
+- **Risco adicional corrigido:** fechar o pseudoconsole pode bloquear no Windows e acontecia na thread da interface (`close_pane` síncrono + `Drop`). Agora o PTY é fechado na thread de encerramento e `close_pane` é async.
+
+### 4. Shells "não abrem"
+- **Causa provável (UX):** os botões powershell/cmd/git bash da seção SHELL só escolhiam o tipo; abrir era em ABRIR → Shell. Agora clicar no shell já abre um terminal dele. WSL removido a pedido.
+- **A confirmar:** se ABRIR → Shell também falhava, a mensagem no rodapé dirá o motivo.
+
 ## Pendências
 - [ ] Teste do usuário num Windows (roteiro em `docs/WINDOWS.md`).
 - [ ] Job Object para encerrar filhos soltos do console.

@@ -315,8 +315,13 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
     "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+/// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
+/// normalmente não existe).
 pub fn home() -> Option<PathBuf> {
-    env::var_os("HOME").map(PathBuf::from)
+    env::var_os("HOME")
+        .or_else(|| if cfg!(windows) { env::var_os("USERPROFILE") } else { None })
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
 }
 
 pub fn basename(p: &Path) -> String {
