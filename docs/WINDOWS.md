@@ -3,8 +3,8 @@
 **Situação: testado e funcionando no Windows** (usuário, 2026-10-16, após os
 commits `ba3944e` e `90833ab`): shells, Claude nos painéis, status pelos
 hooks, orquestração via MCP, projeto com árvore de arquivos, arrastar e
-fechar painéis. Ainda não confirmados: ícone novo e imagens do instalador
-(`a3de86a`). O roteiro abaixo continua valendo para novas versões.
+fechar painéis, ícone novo e imagens do instalador (`a3de86a`). O roteiro
+abaixo continua valendo para novas versões.
 
 ## 1. Pré-requisitos (Windows 10/11 x64)
 

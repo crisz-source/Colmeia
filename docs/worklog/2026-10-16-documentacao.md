@@ -25,7 +25,7 @@ Windows funciona.
 ## Observações
 - O panorama de mercado é do conhecimento até meados de 2026, sem pesquisa atualizada (anotado no próprio documento).
 - A conversa MCP em `ARQUITETURA.md` foi capturada do `colmeia mcp` real (release), não reconstruída de memória.
-- Pendente: confirmação do ícone novo e das imagens do instalador no Windows (`a3de86a`).
+- Ícone novo e imagens do instalador no Windows (`a3de86a`): confirmados pelo usuário depois deste registro.
 
 ## Testes feitos
 Nenhum código alterado. Conferência: links do README apontam para arquivos existentes; os commits citados existem (`git log`).

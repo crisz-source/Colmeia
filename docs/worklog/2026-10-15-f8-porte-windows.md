@@ -94,11 +94,11 @@ Evidência no print enviado:
 | Orquestração via MCP (2 agentes, resultados lidos) | ✅ |
 | Projeto com árvore de arquivos | ✅ (visível no print) |
 | Arrastar painéis / X das abas | ✅ ("funcionando perfeitamente") |
-| Ícone novo e imagens do instalador (`a3de86a`) | ⏳ ainda não confirmado pelo usuário |
+| Ícone novo e imagens do instalador (`a3de86a`) | ✅ confirmado pelo usuário: "deu tudo certo com ícones e imagem" |
 
 ## Pendências
 - [x] Teste do usuário num Windows: **funcionando** (2026-10-16).
-- [ ] Confirmar no Windows o ícone novo e as imagens do instalador (`a3de86a`).
+- [x] Ícone novo e imagens do instalador no Windows (`a3de86a`): confirmados (2026-10-16).
 - [ ] Job Object para encerrar filhos soltos do console.
 - [ ] e2e automatizado no Windows (tauri-driver + msedgedriver), idealmente em CI.
 
