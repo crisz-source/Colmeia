@@ -45,6 +45,13 @@ export class TerminalPane {
   private resizeQueued = false;
   private disposed = false;
   private exited = false;
+  /**
+   * Redesenhando o histórico. O xterm responde sozinho a perguntas do
+   * terminal (posição do cursor, tipo de terminal) que estiverem no
+   * histórico; essas respostas são velhas e iriam ao programa como se
+   * fossem digitadas. Até o histórico acabar de ser processado, nada vai.
+   */
+  private replaying = true;
 
   private constructor(
     private readonly host: HTMLElement,
@@ -62,7 +69,7 @@ export class TerminalPane {
     this.term.open(host);
 
     this.term.onData((data) => {
-      if (!this.exited) void invoke("write_pane", { id, data });
+      if (!this.exited && !this.replaying) void invoke("write_pane", { id, data });
     });
     this.term.onResize(({ rows, cols }) => this.sendSize(rows, cols));
     // Mudar o grid ou arrastar a janela dispara dezenas de eventos; um fit
@@ -99,7 +106,9 @@ export class TerminalPane {
     // na largura do painel, não nas 80 colunas padrão do xterm.
     if (host.clientWidth > 0) pane.fit.fit();
     const history = await invoke<ArrayBuffer>("attach_pane", { id, onOutput, onExit: onExitCh });
-    pane.term.write(new Uint8Array(history));
+    // O callback do write roda quando o xterm terminou de processar o
+    // histórico (incluindo as respostas automáticas, que são descartadas).
+    pane.term.write(new Uint8Array(history), () => (pane.replaying = false));
     queue.forEach((b) => pane.term.write(b));
     ready = true;
     if (pendingExit) pane.handleExit(pendingExit);

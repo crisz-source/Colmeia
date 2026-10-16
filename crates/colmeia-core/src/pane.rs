@@ -66,6 +66,9 @@ pub type StatusListener = Arc<dyn Fn(PaneId, &Status) + Send + Sync>;
 /// mesma trava: assim `attach` troca o destino sem perder nem duplicar
 /// nenhum byte entre o histórico devolvido e a saída ao vivo.
 struct PaneState {
+    /// Windows: o ConPTY ainda não fez a pergunta inicial da posição do
+    /// cursor (ver `take_conpty_handshake`).
+    handshake_pending: bool,
     scrollback: Scrollback,
     sink: Sink,
     status: Status,
@@ -77,7 +80,7 @@ struct Pane {
     // MasterPty e o writer são Send mas não Sync; o Mutex permite usá-los
     // a partir de qualquer thread de comando.
     master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     process: Arc<ProcessHandle>,
     state: Arc<Mutex<PaneState>>,
 }
@@ -152,6 +155,7 @@ impl PaneManager {
         let mut scrollback = Scrollback::new(SCROLLBACK_BYTES);
         scrollback.push(&spec.history);
         let state = Arc::new(Mutex::new(PaneState {
+            handshake_pending: cfg!(windows),
             scrollback,
             sink,
             status: Status::Starting,
@@ -159,9 +163,10 @@ impl PaneManager {
             last_result: None,
         }));
 
+        let writer = Arc::new(Mutex::new(writer));
         let pane = Arc::new(Pane {
             master: Mutex::new(pair.master),
-            writer: Mutex::new(writer),
+            writer: Arc::clone(&writer),
             process,
             state: Arc::clone(&state),
         });
@@ -170,7 +175,7 @@ impl PaneManager {
         thread::Builder::new()
             .name(format!("colmeia-pane-{id}"))
             .spawn(move || {
-                pump_output(id, reader, &state, listener.as_ref());
+                pump_output(id, reader, &state, &writer, listener.as_ref());
                 let (code, signal) = match child.wait() {
                     Ok(st) => (st.exit_code(), st.signal().map(str::to_owned)),
                     Err(_) => (u32::MAX, None),
@@ -281,7 +286,13 @@ impl PaneManager {
     }
 }
 
-fn pump_output(id: PaneId, mut reader: Box<dyn Read + Send>, state: &Mutex<PaneState>, listener: Option<&StatusListener>) {
+fn pump_output(
+    id: PaneId,
+    mut reader: Box<dyn Read + Send>,
+    state: &Mutex<PaneState>,
+    writer: &Mutex<Box<dyn Write + Send>>,
+    listener: Option<&StatusListener>,
+) {
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
         match reader.read(&mut buf) {
@@ -289,7 +300,20 @@ fn pump_output(id: PaneId, mut reader: Box<dyn Read + Send>, state: &Mutex<PaneS
             // de Ok(0); os dois significam fim da saída.
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let chunk = &buf[..n];
+                let pending = std::mem::take(&mut state.lock().expect("estado envenenado").handshake_pending);
+                let owned;
+                let mut chunk = &buf[..n];
+                if pending {
+                    if let Some(rest) = take_conpty_handshake(chunk) {
+                        let mut w = writer.lock().expect("writer envenenado");
+                        let _ = w.write_all(CONPTY_HANDSHAKE_REPLY).and_then(|_| w.flush());
+                        owned = rest;
+                        chunk = &owned;
+                    }
+                }
+                if chunk.is_empty() {
+                    continue;
+                }
                 let mut st = state.lock().expect("estado envenenado");
                 st.scrollback.push(chunk);
                 (st.sink)(PaneEvent::Output(chunk.to_vec()));
@@ -302,6 +326,34 @@ fn pump_output(id: PaneId, mut reader: Box<dyn Read + Send>, state: &Mutex<PaneS
                 }
             }
         }
+    }
+}
+
+/// Pergunta da posição do cursor (DSR) e a resposta "linha 1, coluna 1".
+const CONPTY_DSR: &[u8] = b"\x1b[6n";
+const CONPTY_HANDSHAKE_REPLY: &[u8] = b"\x1b[1;1R";
+
+/// O portable-pty cria o ConPTY com PSEUDOCONSOLE_INHERIT_CURSOR: ao abrir,
+/// o Windows pergunta a posição do cursor e **segura toda a saída do
+/// programa até receber resposta**. Sem tela ligada (agente aberto pelo
+/// MCP, testes) o processo ficaria parado; e uma tela que redesenhasse essa
+/// pergunta do histórico responderia de novo, mandando lixo ao programa.
+/// Por isso o painel responde a primeira pergunta ele mesmo e a tira da
+/// saída. Devolve o bloco sem a pergunta, se ela estava nele.
+fn take_conpty_handshake(chunk: &[u8]) -> Option<Vec<u8>> {
+    let at = chunk.windows(CONPTY_DSR.len()).position(|w| w == CONPTY_DSR)?;
+    Some([&chunk[..at], &chunk[at + CONPTY_DSR.len()..]].concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tira_a_pergunta_inicial_do_conpty() {
+        assert_eq!(take_conpty_handshake(b"\x1b[6n").unwrap(), b"");
+        assert_eq!(take_conpty_handshake(b"\x1b[?25l\x1b[6nC:\\>").unwrap(), b"\x1b[?25lC:\\>");
+        assert!(take_conpty_handshake(b"saida comum").is_none());
     }
 }
 

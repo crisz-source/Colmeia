@@ -41,6 +41,16 @@ Pedido do usuário: fazer a versão Windows aqui; ele testa depois num Windows.
 
 **Não coberto (precisa de Windows):** tudo em execução: ConPTY, named pipe, shells detectados, `claude.exe`, hooks no Claude do Windows, instalador, SmartScreen. Roteiro de 16 itens em `docs/WINDOWS.md`.
 
+## 2026-10-16: primeiro teste do usuário no Windows
+
+### Testes de ConPTY presos: só `"\x1b[6n"` na saída
+- **Sintoma (Windows, `cargo test -p colmeia-core`):** 3 de 5 testes de `pty_windows` falharam; a saída capturada era só `"\u{1b}[6n"` (e `"tela-anterior\r\n\u{1b}[6n"` no do histórico). Passaram os 2 que não dependem da saída (fechar processo; detectar shells).
+- **Causa raiz:** o portable-pty cria o ConPTY com `PSEUDOCONSOLE_INHERIT_CURSOR` (`portable-pty-0.9.0/src/win/psuedocon.rs:87`, fixo no crate). Com ele o Windows pergunta a posição do cursor (DSR, `ESC[6n`) ao abrir e **segura toda a saída do programa até receber resposta**. No app o xterm.js responde; nos testes ninguém respondia.
+- **Consequências no app, além dos testes:** (1) agente aberto pelo MCP sem tela ligada ficaria parado no Windows; (2) nas duas plataformas, redesenhar o histórico (janela destacada, devolver ao grid, recarregar) fazia o xterm responder de novo a perguntas antigas do histórico, e essas respostas iam ao programa como texto digitado.
+- **Solução:** (core, Windows) o painel responde a primeira pergunta (`ESC[1;1R`) e a tira da saída, para nenhuma tela responder de novo; (tela, ambas) respostas automáticas do xterm são descartadas enquanto o histórico é processado (callback do `write`).
+- **Prevenção:** teste unitário `tira_a_pergunta_inicial_do_conpty`; os 5 testes de `pty_windows` devem passar no Windows (a confirmar pelo usuário).
+- **Limite conhecido:** a resposta "linha 1, coluna 1" faz o ConPTY desenhar a partir do topo; num shell restaurado com histórico, o começo pode sobrepor a tela antiga visível (a confirmar no teste 14).
+
 ## Pendências
 - [ ] Teste do usuário num Windows (roteiro em `docs/WINDOWS.md`).
 - [ ] Job Object para encerrar filhos soltos do console.
