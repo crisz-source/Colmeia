@@ -1,6 +1,8 @@
 //! `colmeia mcp`: servidor MCP por stdio (JSON-RPC, uma mensagem por linha).
-//! Registrado no Claude Code pelo botão "Conectar". Cada chamada de
-//! ferramenta é repassada ao app aberto pelo socket de controle.
+//! Registrado no Claude Code pelo botão "Conectar". As ferramentas de
+//! agentes são repassadas ao app aberto pelo socket de controle; as de
+//! Kubernetes (`k8s_*`) rodam aqui mesmo, somente leitura, e funcionam com o
+//! app fechado.
 //!
 //! stdout é exclusivo do protocolo; qualquer log vai para stderr.
 
@@ -10,7 +12,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::control;
+use std::path::PathBuf;
+
+use crate::{control, k8s, kube, policy, report};
 
 const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// wait_for_agents espera no máximo 60 s; o resto é folga.
@@ -19,7 +23,10 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(90);
 const INSTRUCTIONS: &str = "Colmeia abre agentes Claude Code reais num grid de terminais que o usuário acompanha ao vivo. \
 Para dividir um trabalho: spawn_agents com uma tarefa por agente; depois wait_for_agents (repita até settled=true) \
 e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
-avise o usuário, não tente responder por ele.";
+avise o usuário, não tente responder por ele. \
+Para Kubernetes: k8s_contexts lista os contextos e o ambiente de cada um (PROD/HML/DEV); k8s_audit faz uma auditoria somente leitura \
+de um contexto e salva o relatório (comparando com a rodada anterior); k8s_compare compara dois contextos. Para abrir agentes num \
+cluster, passe kube_context em spawn_agents: cada agente fica preso a esse contexto, e em PROD só o perfil leitura é aceito.";
 
 pub fn run() -> i32 {
     let stdin = io::stdin();
@@ -78,10 +85,14 @@ pub fn handle(msg: &Value) -> Option<Value> {
 
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
-    let result = control::endpoint()
-        .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
-        .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT));
+    let result = if name.starts_with("k8s_") {
+        k8s_tool(name, &args, &cwd)
+    } else {
+        let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
+        control::endpoint()
+            .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
+            .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT))
+    };
     match result {
         Ok(v) => json!({
             "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }],
@@ -89,6 +100,60 @@ fn call_tool(name: &str, args: Value) -> Value {
             "isError": false
         }),
         Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+    }
+}
+
+/// Achados devolvidos ao modelo; o relatório salvo tem todos.
+const MAX_FINDINGS_RETURNED: usize = 150;
+
+fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
+    let envs = policy::load_environments();
+    let dir = |args: &Value| PathBuf::from(args["dir"].as_str().unwrap_or(cwd));
+    match name {
+        "k8s_contexts" => {
+            let program = kube::kubectl()?;
+            let list: Vec<Value> = kube::contexts(&program)?
+                .into_iter()
+                .map(|c| {
+                    let env = policy::env_of(&c, &envs);
+                    json!({
+                        "context": c,
+                        "env": env.label(),
+                        "default_profile": env.default_profile().as_str(),
+                        "allowed_profiles": policy::Profile::ALL.iter().filter(|p| env.allows(**p)).map(|p| p.as_str()).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            Ok(json!({ "contexts": list, "note": "Contexto sem classificação do usuário conta como PROD." }))
+        }
+        "k8s_audit" => {
+            let context = args["context"].as_str().ok_or("context é obrigatório")?;
+            let checks = k8s::parse_checks(&args["checks"])?;
+            let opts = k8s::Options { include_system: args["include_system"] == true, now: crate::session::now() };
+            let env = policy::env_of(context, &envs);
+            let mut report = k8s::audit(context, env.label(), &checks, opts)?;
+            let saved = if args["save"] != false { Some(report::save(&dir(args), &mut report)?) } else { None };
+            let total = report.achados.len();
+            let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+            if total > MAX_FINDINGS_RETURNED {
+                out["achados"] = json!(report.achados[..MAX_FINDINGS_RETURNED]);
+                out["achados_omitidos"] = json!(total - MAX_FINDINGS_RETURNED);
+            }
+            out["relatorio"] = json!(saved.map(|p| p.display().to_string()));
+            Ok(out)
+        }
+        "k8s_compare" => {
+            let a = args["context_a"].as_str().ok_or("context_a é obrigatório")?;
+            let b = args["context_b"].as_str().ok_or("context_b é obrigatório")?;
+            let namespaces: Vec<String> = args["namespaces"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+            let c = k8s::compare(a, b, &namespaces)?;
+            let at = crate::auditlog::iso(crate::session::now());
+            let saved = if args["save"] != false { Some(report::save_compare(&dir(args), &c, &at)?) } else { None };
+            let mut out = serde_json::to_value(&c).map_err(|e| e.to_string())?;
+            out["relatorio"] = json!(saved.map(|p| p.display().to_string()));
+            Ok(out)
+        }
+        other => Err(format!("ferramenta desconhecida: {other}")),
     }
 }
 
@@ -117,14 +182,18 @@ fn tools() -> Vec<Value> {
                             "properties": {
                                 "task": { "type": "string", "description": "Complete, self-contained instructions for this agent." },
                                 "name": { "type": "string", "description": "Short label shown on the pane, e.g. 'tests-auth'." },
-                                "cwd": { "type": "string", "description": "Working directory for this agent. Defaults to the top-level cwd." }
+                                "cwd": { "type": "string", "description": "Working directory for this agent. Defaults to the top-level cwd." },
+                                "kube_context": { "type": "string", "description": "Kubernetes context for this agent (overrides the top-level one)." },
+                                "profile": { "type": "string", "enum": ["leitura", "aprovacao", "livre"], "description": "Security profile for this agent's cluster access." }
                             },
                             "required": ["task"]
                         }
                     },
                     "cwd": { "type": "string", "description": "Default working directory. Defaults to your current directory." },
                     "worktree": { "type": "boolean", "description": "Give each agent its own git worktree and branch so they don't edit the same checkout. Default false." },
-                    "permission_mode": { "type": "string", "enum": ["default", "acceptEdits", "plan"], "description": "Claude Code permission mode for the agents. Default: default (they ask the user)." }
+                    "permission_mode": { "type": "string", "enum": ["default", "acceptEdits", "plan"], "description": "Claude Code permission mode for the agents. Default: default (they ask the user). Ignored for agents with a kube_context and profile leitura/aprovacao: the profile sets the mode." },
+                    "kube_context": { "type": "string", "description": "Pin every agent to this kubeconfig context: each gets its own KUBECONFIG with only this context, and Colmeia blocks switching contexts. See k8s_contexts." },
+                    "profile": { "type": "string", "enum": ["leitura", "aprovacao", "livre"], "description": "leitura: read-only commands only, everything else denied; aprovacao: changes to the cluster ask the user; livre: no command restriction. Default by environment: PROD leitura (the only one allowed), HML aprovacao, DEV livre." }
                 },
                 "required": ["agents"]
             }
@@ -169,6 +238,47 @@ fn tools() -> Vec<Value> {
             "description": "Close an agent's pane and end its session. Its git worktree, if any, is kept.",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
         }),
+        json!({
+            "name": "k8s_contexts",
+            "title": "Contextos Kubernetes",
+            "description": "List the kubeconfig contexts with their environment (PROD/HML/DEV) and allowed security profiles.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "k8s_audit",
+            "title": "Auditar cluster Kubernetes",
+            "description": "Read-only audit of one Kubernetes context: problem pods and nodes, requests vs real usage, pod security, network (services without endpoints, broken ingresses, NetworkPolicy), availability (single replica, PDB, replicas on one node) and cert-manager certificates. Never reads Secrets. Returns findings with severity P0/P1/P2, evidence and recommendation, saves a Markdown+JSON report in <dir>/colmeia-relatorios and compares with the previous run of the same context.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "context": { "type": "string", "description": "kubeconfig context name (see k8s_contexts)." },
+                    "checks": { "type": "array", "items": { "type": "string", "enum": k8s::CHECKS }, "description": "Subset of checks. Default: all." },
+                    "include_system": { "type": "boolean", "description": "Include kube-* namespaces in best-practice checks. Default false." },
+                    "save": { "type": "boolean", "description": "Save the report. Default true." },
+                    "dir": { "type": "string", "description": "Folder where colmeia-relatorios/ is created. Default: your current directory." }
+                },
+                "required": ["context"]
+            }
+        }),
+        json!({
+            "name": "k8s_compare",
+            "title": "Comparar dois contextos",
+            "description": "Read-only comparison of two Kubernetes contexts (e.g. PROD x HML): workloads only in one side, replicas, images, requests/limits, HPA and ConfigMap keys (values compared by hash, never shown).",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "context_a": { "type": "string" },
+                    "context_b": { "type": "string" },
+                    "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Only these namespaces. Default: all non-system." },
+                    "save": { "type": "boolean", "description": "Save a Markdown report. Default true." },
+                    "dir": { "type": "string", "description": "Folder where colmeia-relatorios/ is created. Default: your current directory." }
+                },
+                "required": ["context_a", "context_b"]
+            }
+        }),
     ]
 }
 
@@ -193,10 +303,13 @@ mod tests {
     }
 
     #[test]
-    fn lista_as_seis_ferramentas_com_schema() {
+    fn lista_as_ferramentas_com_schema() {
         let r = handle(&json!({"jsonrpc":"2.0","id":4,"method":"tools/list"})).unwrap();
         let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent"]);
+        assert_eq!(
+            names,
+            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent", "k8s_contexts", "k8s_audit", "k8s_compare"]
+        );
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
         }

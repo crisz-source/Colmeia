@@ -12,12 +12,22 @@
   --accent-soft: #f5a5241f;
   --danger: #e5634d;
   --ok: #7bbf6a;
+  /* Ambiente do cluster: vermelho PROD, verde HML, azul DEV. */
+  --env-prod: #e5634d;
+  --env-hml: #7bbf6a;
+  --env-dev: #6aa4d8;
   --radius: 7px;
   color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* O `hidden` do navegador é só `display: none` de baixa prioridade: uma
+   classe com `display: flex/grid` o anula e o elemento aparece. */
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -925,4 +935,108 @@ body.popout {
 .popout-body {
   flex: 1;
   min-height: 0;
+}
+
+/* ---------- Cluster (ambiente, perfil, credenciais) ---------- */
+
+.field-sm {
+  height: 26px;
+  margin-top: 3px;
+}
+
+.kube-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.kube-label {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.kube-hint {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.kube-hint:empty {
+  display: none;
+}
+
+.kube-hint[data-env="prod"] {
+  color: var(--env-prod);
+}
+
+/* Etiqueta do ambiente na aba e na lista de agentes. */
+.env-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #14110d;
+  font: 700 10px/1.4 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.env-tag:empty {
+  display: none;
+}
+
+.env-tag[data-env="prod"] {
+  background: var(--env-prod);
+}
+
+.env-tag[data-env="hml"] {
+  background: var(--env-hml);
+}
+
+.env-tag[data-env="dev"] {
+  background: var(--env-dev);
+}
+
+/* A aba inteira ganha um traço da cor do ambiente: num grid de 16
+   painéis, PROD tem de saltar aos olhos. */
+.ctab[data-env="prod"] {
+  box-shadow: inset 0 2px 0 var(--env-prod);
+}
+
+.ctab[data-env="hml"] {
+  box-shadow: inset 0 2px 0 var(--env-hml);
+}
+
+.ctab[data-env="dev"] {
+  box-shadow: inset 0 2px 0 var(--env-dev);
+}
+
+.alert-warn {
+  padding: 7px 9px;
+  border: 1px solid #f5a52466;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.alert-warn strong {
+  color: var(--accent);
+}
+
+.alert-warn code {
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.popout-head[data-env="prod"] {
+  box-shadow: inset 0 -2px 0 var(--env-prod);
+}
+
+.popout-head[data-env="hml"] {
+  box-shadow: inset 0 -2px 0 var(--env-hml);
+}
+
+.popout-head[data-env="dev"] {
+  box-shadow: inset 0 -2px 0 var(--env-dev);
 }

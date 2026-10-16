@@ -11,7 +11,7 @@ import type {
 import * as dockview from "dockview-core/dist/dockview-core.js";
 import { icons } from "./icons";
 import { type PaneView, type Status, TerminalPane } from "./pane";
-import { statusLabel } from "./status";
+import { paintEnv, statusLabel } from "./status";
 
 export const MAX_PANES = 16;
 
@@ -279,6 +279,7 @@ export class Workspace {
     element.dataset.paneTab = String(id);
     element.innerHTML = `
       <span class="badge" aria-hidden="true"></span>
+      <span class="env-tag"></span>
       <span class="ctab-title"></span>
       <button type="button" class="ctab-btn" data-act="pop" title="Destacar em janela" aria-label="Destacar em janela">${icons.popout}</button>
       <button type="button" class="ctab-btn" data-act="close" title="Fechar terminal" aria-label="Fechar terminal">${icons.close}</button>`;
@@ -325,6 +326,7 @@ export class Workspace {
 }
 
 function paintBadge(tab: HTMLElement, view: PaneView): void {
+  paintEnv(tab.querySelector<HTMLElement>(".env-tag")!, tab, view);
   const badge = tab.querySelector<HTMLElement>(".badge")!;
   if (view.kind === "shell") {
     badge.dataset.state = view.status.state === "exited" ? "exited" : "shell";

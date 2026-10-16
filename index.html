@@ -31,6 +31,28 @@
         </div>
       </section>
 
+      <section class="group" id="kube-group">
+        <h2>Cluster <button type="button" class="h-action" id="audit-log" aria-label="Abrir registro de auditoria" title="Registro de auditoria dos agentes"><span class="ico" data-icon="log"></span></button></h2>
+        <select class="field" id="kube-context" aria-label="Contexto do Kubernetes">
+          <option value="">Nenhum (sem cluster)</option>
+        </select>
+        <div class="kube-row" id="kube-row" hidden>
+          <label class="kube-label">Ambiente
+            <select class="field field-sm" id="kube-env" aria-label="Ambiente do contexto">
+              <option value="prod">PROD</option>
+              <option value="hml">HML</option>
+              <option value="dev">DEV</option>
+            </select>
+          </label>
+          <label class="kube-label">Perfil
+            <select class="field field-sm" id="kube-profile" aria-label="Perfil de segurança"></select>
+          </label>
+        </div>
+        <div class="kube-hint" id="kube-hint"></div>
+      </section>
+
+      <div class="alert alert-warn" id="cred-alert" hidden></div>
+
       <section class="group">
         <h2>Layout</h2>
         <div class="seg seg-4" id="layouts">

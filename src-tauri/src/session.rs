@@ -30,6 +30,9 @@ pub struct SavedPane {
     pub branch: Option<String>,
     pub claude_session: Option<String>,
     pub permission_mode: Option<String>,
+    /// Cluster do painel; sessões antigas não têm o campo.
+    #[serde(default)]
+    pub kube: Option<crate::policy::KubeBinding>,
     /// Arquivo com a tela do shell (só no salvamento ao fechar).
     pub history_file: Option<String>,
 }
@@ -97,7 +100,7 @@ fn history_dir() -> io::Result<PathBuf> {
 
 /// Grava de forma atômica (arquivo temporário + rename): uma queda no meio
 /// nunca deixa um session.json pela metade.
-fn write_atomic(path: &PathBuf, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &PathBuf, bytes: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -268,6 +271,7 @@ mod tests {
             branch: None,
             claude_session: None,
             permission_mode: None,
+            kube: None,
             history_file: None,
         };
         let s = SavedSession { version: 0, saved_at: 42, layout: Some(layout()), panes: vec![pane] };

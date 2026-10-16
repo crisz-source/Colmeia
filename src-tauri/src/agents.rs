@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::{App, Kind, Origin, PaneView, SpawnRequest};
+use crate::policy::{self, KubeBinding, Profile};
 
 const DEFAULT_WAIT: u64 = 50;
 const MAX_WAIT: u64 = 60;
@@ -21,6 +22,8 @@ struct AgentSpec {
     task: String,
     name: Option<String>,
     cwd: Option<String>,
+    kube_context: Option<String>,
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +33,13 @@ struct SpawnArgs {
     #[serde(default)]
     worktree: bool,
     permission_mode: Option<String>,
+    /// Contexto do kubeconfig para todos os agentes (cada um pode trocar).
+    kube_context: Option<String>,
+    profile: Option<String>,
+}
+
+fn parse_profile(s: Option<&str>) -> Result<Option<Profile>, String> {
+    s.map(|p| Profile::parse(p).ok_or_else(|| format!("profile '{p}' não existe; use leitura, aprovacao ou livre"))).transpose()
 }
 
 pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Value, String> {
@@ -80,6 +90,9 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
         return Err(format!("o grid tem {free} lugar(es) livre(s) de 16; peça no máximo {free} agente(s) ou feche painéis"));
     }
     let base = args.cwd.as_deref().unwrap_or(caller_cwd);
+    let envs = policy::load_environments();
+    let default_profile = parse_profile(args.profile.as_deref())?;
+    let mut known_contexts: Option<Vec<String>> = None;
 
     // Resolve tudo antes de abrir qualquer painel: um erro no 4º agente não
     // pode deixar 3 abertos pela metade.
@@ -93,17 +106,33 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             return Err(format!("agente {}: pasta '{}' não existe", i + 1, cwd.display()));
         }
         let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("agente-{}", i + 1));
-        plan.push((name, cwd, a.task.clone()));
+        let kube = match a.kube_context.as_deref().or(args.kube_context.as_deref()) {
+            Some(ctx) => {
+                if known_contexts.is_none() {
+                    known_contexts = Some(crate::kube::kubectl().and_then(|k| crate::kube::contexts(&k))?);
+                }
+                if !known_contexts.as_ref().is_some_and(|all| all.iter().any(|c| c == ctx)) {
+                    return Err(format!("agente {}: contexto '{ctx}' não existe no kubeconfig", i + 1));
+                }
+                let profile = parse_profile(a.profile.as_deref())?.or(default_profile);
+                Some(policy::resolve(ctx, profile, &envs).map_err(|e| format!("agente {}: {e}", i + 1))?)
+            }
+            None if a.profile.is_some() || args.profile.is_some() => {
+                return Err(format!("agente {}: profile só vale com kube_context", i + 1));
+            }
+            None => None,
+        };
+        plan.push((name, cwd, a.task.clone(), kube));
     }
     let mut worktrees = vec![None; plan.len()];
     if args.worktree {
-        for (i, (name, cwd, _)) in plan.iter().enumerate() {
+        for (i, (name, cwd, _, _)) in plan.iter().enumerate() {
             worktrees[i] = Some(create_worktree(cwd, name)?);
         }
     }
 
     let mut out = Vec::new();
-    for ((name, cwd, task), wt) in plan.into_iter().zip(worktrees) {
+    for ((name, cwd, task, kube), wt) in plan.into_iter().zip(worktrees) {
         let (cwd, branch) = match wt {
             Some((path, branch)) => (path, Some(branch)),
             None => (cwd, None),
@@ -122,13 +151,24 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             resume: None,
             history: vec![],
             extra_args: extra,
+            kube: kube.clone(),
         })?;
         app.announce_created(&view);
-        out.push(json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch }));
+        let mut item = json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch });
+        if let Some(KubeBinding { context, env, profile }) = &kube {
+            item["kube"] = json!({ "context": context, "env": env.label(), "profile": profile.as_str(), "permission_mode": view.meta.permission_mode });
+        }
+        if !view.meta.credentials.is_empty() {
+            item["warning"] = json!(format!(
+                "a pasta tem arquivos com cara de credencial, que o agente pode ler: {}. Tire-os da pasta antes de apontar agentes a ambientes reais.",
+                view.meta.credentials.join(", ")
+            ));
+        }
+        out.push(item);
     }
     Ok(json!({
         "agents": out,
-        "next": "Call wait_for_agents with these ids, then read_agent_result for each."
+        "next": "Call wait_for_agents with these ids, then read_agent_result for each. Tell the user about any warning."
     }))
 }
 

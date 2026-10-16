@@ -35,3 +35,17 @@ export function progress(views: PaneView[]): Progress {
     needsYou: count((s) => s.state === "needs_you"),
   };
 }
+
+/** Etiqueta PROD/HML/DEV do painel preso a um cluster. */
+export function paintEnv(tag: HTMLElement, holder: HTMLElement, view: PaneView): void {
+  const k = view.kube;
+  tag.textContent = k ? k.env.toUpperCase() : "";
+  tag.title = k ? `${k.context} · perfil ${k.profile}` : "";
+  if (k) {
+    tag.dataset.env = k.env;
+    holder.dataset.env = k.env;
+  } else {
+    delete tag.dataset.env;
+    delete holder.dataset.env;
+  }
+}

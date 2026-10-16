@@ -9,7 +9,8 @@ no Windows).
 > roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
 
 Documentação: [arquitetura](docs/ARQUITETURA.md) (como funciona por
-dentro, MCP, padrões de uso de agentes) · [roteiro DevOps/infra](docs/ROADMAP-DEVOPS.md)
+dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e auditoria](docs/DEVOPS.md)
+· [roteiro DevOps/infra](docs/ROADMAP-DEVOPS.md)
 · [mercado e origem das funcionalidades](docs/MERCADO.md) · [worklogs](docs/worklog/).
 
 ## O que faz
@@ -40,6 +41,18 @@ dentro, MCP, padrões de uso de agentes) · [roteiro DevOps/infra](docs/ROADMAP-
   **Desconectar** desfaz com `claude mcp remove`.
 - O MCP só controla os agentes que ele mesmo abriu; terminais abertos por
   você ficam fora do alcance dele.
+
+## DevOps: agentes em clusters Kubernetes
+
+- **Cluster** na barra lateral (ou `kube_context` no MCP): cada painel fica
+  preso a um contexto, com KUBECONFIG próprio e etiqueta PROD/HML/DEV.
+- **Perfis:** leitura (o que altera é negado), aprovação (pede você),
+  livre. **PROD só aceita leitura**; contexto de nome desconhecido conta
+  como PROD.
+- **Auditoria somente leitura** (`k8s_audit`, `k8s_compare` no MCP), com
+  relatório em `colmeia-relatorios/` comparado à rodada anterior.
+- **Registro de auditoria** de cada comando dos agentes e **alerta de
+  credenciais** na pasta. Detalhes e limites: [docs/DEVOPS.md](docs/DEVOPS.md).
 
 ## Estrutura
 

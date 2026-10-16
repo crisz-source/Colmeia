@@ -1,0 +1,62 @@
+# Usuário SOMENTE LEITURA para os agentes do Colmeia (3ª camada de proteção).
+#
+# As camadas 1 e 2 (regras do Claude Code e a guarda do Colmeia) leem o
+# texto do comando; um agente decidido escapa delas (ex.: um script que
+# chama a API direto). Esta camada é do próprio cluster: com este usuário, a
+# escrita é recusada pelo API Server, venha de onde vier.
+#
+# - Liga ao ClusterRole padrão "view": lê quase tudo, NÃO lê Secrets, não
+#   altera nada. Recursos de cert-manager e metrics-server se agregam a ele.
+# - Acrescenta leitura de nós (o "view" não inclui), usada pela auditoria.
+#
+# Aplicar (com um usuário administrador, uma vez por cluster):
+#   kubectl --context <ctx-admin> apply -f docs/k8s/colmeia-leitura.yaml
+# Gerar um token curto e um contexto só de leitura: ver docs/DEVOPS.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: colmeia
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: colmeia-leitura
+  namespace: colmeia
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: colmeia-leitura-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: colmeia-leitura
+    namespace: colmeia
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: colmeia-leitura-nos
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: colmeia-leitura-nos
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: colmeia-leitura-nos
+subjects:
+  - kind: ServiceAccount
+    name: colmeia-leitura
+    namespace: colmeia

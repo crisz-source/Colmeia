@@ -7,8 +7,8 @@ O Colmeia é **um único executável** com três papéis:
 | Papel | Comando | Quem inicia | O que faz |
 |---|---|---|---|
 | **App** | `colmeia` | o usuário | janela, grid, terminais, status, barra lateral |
-| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 6 ferramentas e repassa as chamadas ao app |
-| **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão" |
+| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 9 ferramentas: as 6 de agentes são repassadas ao app; as 3 de Kubernetes (`k8s_*`) rodam nele mesmo |
+| **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão"; num painel preso a um cluster, aplica a guarda (nega/pergunta) e grava o registro de auditoria |
 
 Eles conversam por um **canal local, só do usuário**: named pipe
 `\\.\pipe\colmeia-<usuário>` no Windows, socket Unix numa pasta 0700 no
@@ -48,6 +48,12 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
+| `src-tauri/src/policy.rs` | ambientes (PROD/HML/DEV), perfis, regras de permissão por perfil e a guarda que lê o comando |
+| `src-tauri/src/kube.rs` | kubectl sem shell, com tempo e tamanho limitados; KUBECONFIG de um contexto só por painel |
+| `src-tauri/src/k8s.rs` | auditoria de Kubernetes (verificações puras sobre o JSON) e comparação entre contextos |
+| `src-tauri/src/report.rs` | relatório Markdown/JSON e comparação com a rodada anterior |
+| `src-tauri/src/auditlog.rs` | registro de auditoria (JSONL diário) e máscara de segredos |
+| `src-tauri/src/credscan.rs` | alerta de arquivos com cara de credencial na pasta |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 

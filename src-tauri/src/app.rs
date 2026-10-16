@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use colmeia_core::{resolve_program, PaneManager, SpawnSpec, Status};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::session;
+use crate::policy::{self, KubeBinding};
+use crate::{credscan, kube, paths, session};
 
 pub const MAX_PANES: usize = 16;
 
@@ -47,6 +48,13 @@ pub struct PaneMeta {
     /// Id da sessão do Claude Code (dos hooks); permite `claude --resume`.
     pub claude_session: Option<String>,
     pub permission_mode: Option<String>,
+    /// Cluster ao qual o painel está preso (contexto, ambiente, perfil).
+    pub kube: Option<KubeBinding>,
+    /// Arquivos com cara de credencial na pasta (só Claude).
+    pub credentials: Vec<String>,
+    /// KUBECONFIG próprio do painel; apagado ao fechar.
+    #[serde(skip)]
+    pub kubeconfig: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,7 +79,13 @@ pub struct SpawnRequest {
     /// Tela de uma sessão anterior (shells restaurados).
     pub history: Vec<u8>,
     pub extra_args: Vec<String>,
+    /// Prende o painel a um contexto do kubeconfig (já resolvido).
+    pub kube: Option<KubeBinding>,
 }
+
+/// Quanto tempo vale a varredura de credenciais de uma pasta (abrir 16
+/// agentes na mesma pasta varre uma vez).
+const CRED_CACHE: Duration = Duration::from_secs(60);
 
 pub struct App {
     pub mgr: Arc<PaneManager>,
@@ -80,7 +94,6 @@ pub struct App {
     /// Canal de controle (caminho do socket ou nome do pipe), passado aos
     /// painéis em COLMEIA_SOCKET para os hooks.
     pub socket: String,
-    pub hooks_settings: PathBuf,
     // Serializa a reserva de vagas: dois spawn_agents simultâneos não
     // podem passar juntos do limite de 16.
     spawn_lock: Mutex<()>,
@@ -89,20 +102,34 @@ pub struct App {
     /// Há sessão salva esperando a decisão do usuário (restaurar ou não):
     /// até lá, nada é salvo por cima dela.
     pub restore_pending: AtomicBool,
+    cred_cache: Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>,
 }
 
 impl App {
-    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String, hooks_settings: PathBuf) -> Self {
+    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String) -> Self {
         Self {
             mgr,
             panes: Mutex::new(HashMap::new()),
             handle,
             socket,
-            hooks_settings,
             spawn_lock: Mutex::new(()),
             layout: Mutex::new(None),
             restore_pending: AtomicBool::new(session::load().is_some_and(|s| !s.panes.is_empty())),
+            cred_cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Arquivos com cara de credencial em `cwd` (cache curto).
+    pub fn credentials_in(&self, cwd: &Path) -> Vec<String> {
+        let mut cache = self.cred_cache.lock().expect("cred_cache");
+        if let Some((at, hits)) = cache.get(cwd) {
+            if at.elapsed() < CRED_CACHE {
+                return hits.clone();
+            }
+        }
+        let hits = credscan::scan(cwd);
+        cache.insert(cwd.to_path_buf(), (Instant::now(), hits.clone()));
+        hits
     }
 
     pub fn free_slots(&self) -> usize {
@@ -114,26 +141,58 @@ impl App {
         if self.free_slots() == 0 {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
+        let profile = req.kube.as_ref().map(|k| k.profile);
+        // Painel preso a um cluster nunca fica sem modo explícito: o padrão
+        // das sessões interativas do Claude Code é `auto`.
+        let permission_mode = match profile {
+            Some(p) => Some(policy::permission_mode(p, req.permission_mode.as_deref())),
+            None => req.permission_mode.clone(),
+        };
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
-                let mut a = vec!["--settings".to_string(), self.hooks_settings.display().to_string()];
+                let settings = paths::hooks_settings_path(profile).map_err(|e| e.to_string())?;
+                let mut a = vec!["--settings".to_string(), settings.display().to_string()];
                 if let Some(sid) = &req.resume {
                     a.extend(["--resume".to_string(), sid.clone()]);
                 }
-                if let Some(m) = &req.permission_mode {
+                if let Some(m) = &permission_mode {
                     a.extend(["--permission-mode".to_string(), m.clone()]);
+                }
+                if let Some(k) = &req.kube {
+                    a.extend(["--append-system-prompt".to_string(), policy::system_prompt(k)]);
                 }
                 (claude_program()?, a)
             }
         };
         args.extend(req.extra_args);
+        let mut env = vec![
+            ("COLMEIA_SOCKET".to_string(), self.socket.clone()),
+            ("PATH".to_string(), path_with_dir_of(&program)),
+        ];
+        let mut env_remove: Vec<String> = CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect();
+        // Herdadas de quem abriu o app, valeriam como política deste painel.
+        env_remove.extend(POLICY_VARS.iter().map(|v| v.to_string()));
+        if let Some(n) = &req.name {
+            env.push(("COLMEIA_AGENT_NAME".into(), n.clone()));
+        }
+        let kubeconfig = match &req.kube {
+            Some(k) => {
+                let file = kube::pinned_kubeconfig(&k.context)?;
+                env.extend([
+                    ("KUBECONFIG".to_string(), file.display().to_string()),
+                    ("COLMEIA_KUBE_CONTEXT".to_string(), k.context.clone()),
+                    ("COLMEIA_PROFILE".to_string(), k.profile.as_str().to_string()),
+                    ("COLMEIA_ENV".to_string(), k.env.label().to_string()),
+                ]);
+                Some(file)
+            }
+            None => None,
+        };
+        let credentials = if req.kind == Kind::Claude { self.credentials_in(&req.cwd) } else { vec![] };
         let spec = SpawnSpec {
-            env: vec![
-                ("COLMEIA_SOCKET".into(), self.socket.clone()),
-                ("PATH".into(), path_with_dir_of(&program)),
-            ],
-            env_remove: CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect(),
+            env,
+            env_remove,
             program,
             args,
             cwd: req.cwd.clone(),
@@ -142,7 +201,15 @@ impl App {
             history: req.history,
         };
         // A saída fica no histórico até a interface fazer attach.
-        let id = self.mgr.spawn(spec, Arc::new(|_| {})).map_err(|e| e.to_string())?.0;
+        let id = match self.mgr.spawn(spec, Arc::new(|_| {})) {
+            Ok(id) => id.0,
+            Err(e) => {
+                if let Some(f) = &kubeconfig {
+                    let _ = std::fs::remove_file(f);
+                }
+                return Err(e.to_string());
+            }
+        };
         let place = basename(&req.cwd);
         let what = match (&req.name, req.kind) {
             (Some(n), _) => n.clone(),
@@ -160,7 +227,10 @@ impl App {
             branch: req.branch,
             shell: req.shell,
             claude_session: req.resume,
-            permission_mode: req.permission_mode,
+            permission_mode,
+            kube: req.kube,
+            credentials,
+            kubeconfig,
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
         Ok(PaneView { meta, status: Status::Starting })
@@ -188,7 +258,10 @@ impl App {
     /// `announce`: avisa as janelas (fechamento pedido pelo MCP; quando é a
     /// interface que fecha, ela já sabe).
     pub fn close(&self, id: u64, announce: bool) -> Result<(), String> {
-        self.panes.lock().expect("painéis").remove(&id);
+        let meta = self.panes.lock().expect("painéis").remove(&id);
+        if let Some(f) = meta.and_then(|m| m.kubeconfig) {
+            let _ = std::fs::remove_file(f);
+        }
         self.mgr.close(id.into()).map_err(|e| e.to_string())?;
         if announce {
             let _ = self.handle.emit("pane-closed", id);
@@ -258,6 +331,7 @@ impl App {
                 branch: v.meta.branch,
                 claude_session: v.meta.claude_session,
                 permission_mode: v.meta.permission_mode,
+                kube: v.meta.kube,
                 history_file: None,
             })
             .collect();
@@ -314,6 +388,9 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT",
     "CLAUDE_AGENT_SDK_VERSION",
 ];
+
+/// Variáveis da política de cluster de um painel (lidas pelo `colmeia hook`).
+const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME"];
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).

@@ -3,14 +3,22 @@ import { listen } from "@tauri-apps/api/event";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
 import { Explorer } from "./explorer";
 import { icons } from "./icons";
-import type { Kind, PaneView, Status } from "./pane";
+import type { Env, Kind, PaneView, Profile, Status } from "./pane";
 import { basename, Projects } from "./projects";
-import { progress, statusLabel } from "./status";
+import { paintEnv, progress, statusLabel } from "./status";
 import { MAX_PANES, Workspace } from "./workspace";
 
 interface ShellInfo {
   name: string;
   path: string;
+}
+
+interface ContextInfo {
+  name: string;
+  env: Env;
+  chosen: boolean;
+  default_profile: Profile;
+  profiles: Profile[];
 }
 
 interface McpStatus {
@@ -46,6 +54,10 @@ const state = {
   kind: (prefs.get("kind") === "shell" ? "shell" : "claude") as Kind,
   mcp: null as McpStatus | null,
   mcpBusy: false,
+  contexts: [] as ContextInfo[],
+  kubeError: null as string | null,
+  /** Cluster dos terminais abertos pela interface (null: nenhum). */
+  kube: null as { context: string; profile: Profile } | null,
 };
 
 let msgTimer = 0;
@@ -66,7 +78,7 @@ async function openPanes(n: number): Promise<number> {
   for (let i = 0; i < n; i++) {
     if (workspace.count >= MAX_PANES) break;
     try {
-      const view = await invoke<PaneView>("spawn_pane", { kind: state.kind, shell: state.shell, cwd });
+      const view = await invoke<PaneView>("spawn_pane", { kind: state.kind, shell: state.shell, cwd, kube: state.kube });
       await workspace.add(view);
       opened++;
     } catch (e) {
@@ -139,6 +151,113 @@ function wireLaunchAndLayout(): void {
   });
 }
 
+// --- Cluster -----------------------------------------------------------
+const PROFILE_LABEL: Record<Profile, string> = {
+  leitura: "Leitura",
+  aprovacao: "Aprovação",
+  livre: "Livre",
+};
+
+const PROFILE_HINT: Record<Profile, string> = {
+  leitura: "Claude só roda comandos de leitura; o que altera o cluster é bloqueado sem perguntar.",
+  aprovacao: "Leitura livre; o que altera o cluster pede a sua aprovação.",
+  livre: "Sem restrição de comandos, só o contexto fixo.",
+};
+
+async function loadContexts(): Promise<void> {
+  const r = await invoke<{ contexts: ContextInfo[]; error: string | null }>("kube_contexts").catch((e) => ({ contexts: [], error: String(e) }));
+  state.contexts = r.contexts;
+  state.kubeError = r.error;
+  const saved = prefs.get("kube.context");
+  const ctx = state.contexts.find((c) => c.name === (state.kube?.context ?? saved));
+  if (!ctx) state.kube = null;
+  else {
+    const p = (state.kube?.profile ?? prefs.get("kube.profile")) as Profile | null;
+    state.kube = { context: ctx.name, profile: p && ctx.profiles.includes(p) ? p : ctx.default_profile };
+  }
+  renderKube();
+}
+
+function renderKube(): void {
+  const select = $<HTMLSelectElement>("#kube-context");
+  const none = new Option("Nenhum (sem cluster)", "");
+  select.replaceChildren(none, ...state.contexts.map((c) => new Option(`${c.name} · ${c.env.toUpperCase()}`, c.name)));
+  select.value = state.kube?.context ?? "";
+  const ctx = state.contexts.find((c) => c.name === state.kube?.context);
+  $("#kube-row").hidden = !ctx;
+  const hint = $("#kube-hint");
+  if (!ctx || !state.kube) {
+    hint.textContent = state.kubeError && state.contexts.length === 0 ? state.kubeError : "";
+    delete hint.dataset.env;
+    return;
+  }
+  $<HTMLSelectElement>("#kube-env").value = ctx.env;
+  const profile = $<HTMLSelectElement>("#kube-profile");
+  profile.replaceChildren(...ctx.profiles.map((p) => new Option(PROFILE_LABEL[p], p)));
+  profile.value = state.kube.profile;
+  const where = ctx.chosen ? "" : " (pelo nome; desconhecido conta como PROD)";
+  hint.textContent = `Terminais novos ficam presos a ${ctx.name}${where}. ${PROFILE_HINT[state.kube.profile]}`;
+  hint.dataset.env = ctx.env;
+}
+
+function wireKube(): void {
+  const select = $<HTMLSelectElement>("#kube-context");
+  // A lista pode mudar fora do app (kubectl config); relê ao abrir.
+  select.addEventListener("focus", () => void loadContexts());
+  select.addEventListener("change", () => {
+    const ctx = state.contexts.find((c) => c.name === select.value);
+    state.kube = ctx ? { context: ctx.name, profile: ctx.default_profile } : null;
+    prefs.set("kube.context", ctx?.name ?? "");
+    prefs.set("kube.profile", state.kube?.profile ?? "");
+    renderKube();
+  });
+  $<HTMLSelectElement>("#kube-profile").addEventListener("change", (e) => {
+    if (!state.kube) return;
+    state.kube.profile = (e.target as HTMLSelectElement).value as Profile;
+    prefs.set("kube.profile", state.kube.profile);
+    renderKube();
+  });
+  $<HTMLSelectElement>("#kube-env").addEventListener("change", async (e) => {
+    if (!state.kube) return;
+    const env = (e.target as HTMLSelectElement).value as Env;
+    try {
+      await invoke("set_context_env", { context: state.kube.context, env });
+      // Ambiente novo, perfil padrão dele: o recarregar escolhe pelo
+      // contexto salvo e, sem perfil salvo, usa o padrão.
+      prefs.set("kube.context", state.kube.context);
+      prefs.set("kube.profile", "");
+      state.kube = null;
+      await loadContexts();
+      say(`${select.value} agora é ${env.toUpperCase()}.`);
+    } catch (err) {
+      say(`Não foi possível salvar o ambiente: ${err}`);
+    }
+  });
+  $("#audit-log").addEventListener("click", () =>
+    void invoke<string>("open_audit_dir").then((d) => say(`Registro de auditoria: ${d}`)).catch((e) => say(String(e))),
+  );
+}
+
+/** Alerta de arquivos com cara de credencial nas pastas dos Claudes abertos. */
+function renderCredentials(): void {
+  const byDir = new Map<string, string[]>();
+  for (const v of workspace.views()) {
+    if (v.kind === "claude" && v.credentials.length) byDir.set(v.cwd, v.credentials);
+  }
+  const el = $("#cred-alert");
+  el.hidden = byDir.size === 0;
+  el.replaceChildren(
+    ...[...byDir].map(([dir, files]) => {
+      const p = document.createElement("div");
+      p.innerHTML = `<strong>Credenciais na pasta</strong> <code></code>: <span></span>. Os agentes podem ler esses arquivos; tire-os da pasta antes de apontar a ambientes reais.`;
+      p.querySelector("code")!.textContent = basename(dir);
+      p.querySelector("code")!.title = dir;
+      p.querySelector("span")!.textContent = files.join(", ");
+      return p;
+    }),
+  );
+}
+
 // --- Central -----------------------------------------------------------
 function wireBroadcast(): void {
   $<HTMLFormElement>("#broadcast").addEventListener("submit", (e) => {
@@ -179,8 +298,9 @@ function renderAgents(): void {
   $("#agents").replaceChildren(
     ...views.map((v) => {
       const li = document.createElement("li");
-      li.innerHTML = `<button type="button" class="agent-row"><span class="badge" aria-hidden="true"></span><span class="agent-name"></span><span class="agent-state"></span></button>`;
+      li.innerHTML = `<button type="button" class="agent-row"><span class="badge" aria-hidden="true"></span><span class="env-tag"></span><span class="agent-name"></span><span class="agent-state"></span></button>`;
       li.querySelector<HTMLElement>(".badge")!.dataset.state = v.status.state;
+      paintEnv(li.querySelector<HTMLElement>(".env-tag")!, li, v);
       li.querySelector(".agent-name")!.textContent = v.name ?? v.title;
       li.querySelector(".agent-state")!.textContent = shortState(v.status);
       li.querySelector<HTMLButtonElement>(".agent-row")!.title = v.task ?? v.title;
@@ -310,6 +430,7 @@ function wireAbout(): void {
 
 function onChange(): void {
   renderAgents();
+  renderCredentials();
   renderConnect();
   renderFooter();
 }
@@ -331,6 +452,7 @@ export async function runMain(): Promise<void> {
   });
   wireConfirmClose();
   wireLaunchAndLayout();
+  wireKube();
   wireBroadcast();
   wireAbout();
   $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
@@ -361,6 +483,7 @@ export async function runMain(): Promise<void> {
   renderProjects();
   onChange();
   void refreshMcp();
+  void loadContexts();
   if (workspace.count === 0) void offerRestore();
 }
 

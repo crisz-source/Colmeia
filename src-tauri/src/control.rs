@@ -153,7 +153,10 @@ mod imp {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        Ok(format!(r"\\.\pipe\colmeia-{user}"))
+        Ok(match crate::paths::instance() {
+            Some(i) => format!(r"\\.\pipe\colmeia-{user}-{i}"),
+            None => format!(r"\\.\pipe\colmeia-{user}"),
+        })
     }
 
     pub fn bind(endpoint: &str) -> io::Result<Listener> {

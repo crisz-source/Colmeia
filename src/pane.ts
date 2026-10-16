@@ -10,6 +10,15 @@ export type Status =
   | { state: "needs_you"; reason: "trust" | "permission" | "input"; message: string | null }
   | { state: "exited"; code: number; signal: string | null };
 
+export type Env = "prod" | "hml" | "dev";
+export type Profile = "leitura" | "aprovacao" | "livre";
+
+export interface KubeBinding {
+  context: string;
+  env: Env;
+  profile: Profile;
+}
+
 export interface PaneView {
   id: number;
   kind: Kind;
@@ -20,6 +29,10 @@ export interface PaneView {
   task: string | null;
   branch: string | null;
   status: Status;
+  /** Cluster ao qual o painel está preso. */
+  kube: KubeBinding | null;
+  /** Arquivos com cara de credencial na pasta do painel. */
+  credentials: string[];
 }
 
 export interface ExitInfo {

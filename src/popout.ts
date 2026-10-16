@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icons } from "./icons";
 import { type PaneView, type Status, TerminalPane } from "./pane";
-import { statusLabel } from "./status";
+import { paintEnv, statusLabel } from "./status";
 
 /** Janela destacada: um painel só, com botão para devolver ao grid. */
 export async function runPopout(id: number): Promise<void> {
@@ -10,6 +10,7 @@ export async function runPopout(id: number): Promise<void> {
   document.body.innerHTML = `
     <header class="popout-head">
       <span class="badge" aria-hidden="true"></span>
+      <span class="env-tag"></span>
       <span class="popout-title"></span>
       <span class="popout-state"></span>
       <button type="button" class="btn" id="dock">${icons.dock}<span>Devolver ao grid</span></button>
@@ -21,6 +22,7 @@ export async function runPopout(id: number): Promise<void> {
     return;
   }
   document.querySelector(".popout-title")!.textContent = view.title;
+  paintEnv(document.querySelector<HTMLElement>(".env-tag")!, document.querySelector<HTMLElement>(".popout-head")!, view);
   const paint = (s: Status) => {
     const badge = document.querySelector<HTMLElement>(".badge")!;
     badge.dataset.state = view.kind === "shell" ? (s.state === "exited" ? "exited" : "shell") : s.state;

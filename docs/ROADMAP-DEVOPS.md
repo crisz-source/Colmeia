@@ -1,6 +1,15 @@
 # Roteiro: Colmeia focado em DevOps e infraestrutura
 
-> Registrado em 2026-10-16. Nada desta lista está implementado ainda.
+> Registrado em 2026-10-16. **Situação (2026-10-16, F9):** etapa 1 (segurança),
+> etapa 2 (auditoria de Kubernetes, validada no cluster local) e o relatório
+> salvo com comparação entre rodadas estão **implementados**: ver
+> [DEVOPS.md](DEVOPS.md). Faltam playbooks, agendamento, Teams/e-mail e Azure.
+>
+> Mudança em relação ao texto abaixo, pela documentação oficial do Claude
+> Code: o modo `plan` **não** é um perfil de leitura (comandos que não são
+> da lista interna pedem aprovação ou vão ao classificador); o perfil
+> leitura usa o modo `dontAsk`. A seção "Cuidados no APP" continua valendo
+> até o usuário somente leitura existir em cada cluster.
 
 Hoje o Colmeia é genérico: abre agentes e mostra o trabalho deles. Para
 virar uma ferramenta de **DevOps e infraestrutura**, faltam três coisas, em
@@ -15,18 +24,18 @@ Para infraestrutura isso não basta.
 
 | Item | O que é | Por quê |
 |---|---|---|
-| Contexto fixo por agente | cada agente recebe um KUBECONFIG próprio, com um único contexto (ex.: só o HML) | um agente não consegue trocar de cluster nem atingir a PROD por engano, e um use-context dele não afeta os outros |
-| Perfis de permissão | "Somente leitura", "HML com aprovação", "PROD: só leitura" → o Colmeia passa --allowedTools/--disallowedTools ao Claude (ex.: bloqueia kubectl delete/apply/edit/scale) | a garantia sai do texto do prompt e passa a ser imposta pelo próprio Claude Code |
-| Usuário somente leitura no cluster (recomendação) | ServiceAccount com RBAC só de leitura, usada no kubeconfig dos agentes | a proteção mais forte: mesmo que tudo falhe, o cluster recusa a escrita |
-| Ambiente visível | aba e cabeçalho do painel vermelhos com "PROD" e verdes com "HML" | evita confundir ambientes no grid |
-| Registro de auditoria dos agentes | log de cada comando que cada agente executou (o hook PreToolUse já traz isso) | rastreabilidade: quem fez o quê, quando e onde. Importante no setor público |
-| Alerta de credenciais na pasta | antes de abrir agentes, avisa se a pasta tem chaves (\*key\*, \*.pem, id_rsa, .env) | o caso do app-manager-prod-key em chave_azure |
+| ✅ Contexto fixo por agente | cada agente recebe um KUBECONFIG próprio, com um único contexto (ex.: só o HML) | um agente não consegue trocar de cluster nem atingir a PROD por engano, e um use-context dele não afeta os outros |
+| ✅ Perfis de permissão | "Somente leitura", "HML com aprovação", "PROD: só leitura" → o Colmeia passa --allowedTools/--disallowedTools ao Claude (ex.: bloqueia kubectl delete/apply/edit/scale) | a garantia sai do texto do prompt e passa a ser imposta pelo próprio Claude Code |
+| ✅ Usuário somente leitura no cluster (recomendação; YAML em `docs/k8s/colmeia-leitura.yaml`) | ServiceAccount com RBAC só de leitura, usada no kubeconfig dos agentes | a proteção mais forte: mesmo que tudo falhe, o cluster recusa a escrita |
+| ✅ Ambiente visível | aba e cabeçalho do painel vermelhos com "PROD" e verdes com "HML" | evita confundir ambientes no grid |
+| ✅ Registro de auditoria dos agentes | log de cada comando que cada agente executou (o hook PreToolUse já traz isso) | rastreabilidade: quem fez o quê, quando e onde. Importante no setor público |
+| ✅ Alerta de credenciais na pasta | antes de abrir agentes, avisa se a pasta tem chaves (\*key\*, \*.pem, id_rsa, .env) | o caso do app-manager-prod-key em chave_azure |
 
 ## 2. Ferramentas de infraestrutura
 
 | Item | O que é |
 |---|---|
-| Auditoria de Kubernetes no MCP (já planejada) | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
+| ✅ Auditoria de Kubernetes no MCP | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
 | Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
 | Azure (depois; por decisão do usuário, a auditoria agora é só Kubernetes) | custos, discos órfãos, NSGs e firewalls abertos, reservas |
 
@@ -34,14 +43,14 @@ Decisões já tomadas para a auditoria de Kubernetes:
 - Escopo: **só Kubernetes**.
 - Fica **dentro do `colmeia mcp`** (mesmo executável, mesmo "Conectar"), ao lado das ferramentas de orquestração; as de auditoria rodam no próprio `colmeia mcp` (funcionam com o app fechado).
 - Somente leitura (lista fixa de `get/describe/top`), `--context` obrigatório, conteúdo de Secrets nunca lido, timeout e limite de tamanho, achados estruturados (severidade, recurso, evidência, recomendação).
-- Pendente decidir a validação: `kind` local nesta VM (exige liberar disco) **ou** HML somente leitura (`aks-app-hml-admin`).
+- Validação: decidida em 2026-10-16 pelo cluster local do Rancher Desktop (Windows). Falta rodar contra o HML somente leitura (`aks-app-hml-admin`).
 
 ## 3. Resultados que viram relatório e histórico
 
 | Item | O que é |
 |---|---|
-| Relatório salvo | cada rodada gera um relatório (Markdown ou HTML) com achados, evidências e severidade, salvo no projeto |
-| Comparação entre rodadas | "o que mudou desde a auditoria da semana passada": novos problemas, resolvidos, que pioraram |
+| ✅ Relatório salvo | cada rodada gera um relatório (Markdown ou HTML) com achados, evidências e severidade, salvo no projeto |
+| ✅ Comparação entre rodadas | "o que mudou desde a auditoria da semana passada": novos problemas, resolvidos, que pioraram |
 | Agendamento (opcional) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
 
 ## Ordem recomendada
