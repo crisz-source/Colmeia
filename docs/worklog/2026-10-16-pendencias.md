@@ -36,9 +36,12 @@ cita o worklog de onde veio, que tem o contexto.
 - [x] Impor o teto de agentes do playbook no código (`spawn_agents`). Feito em 2026-10-17 (F13): Auditar 4, Incidente 4, Comparar 3, Certificados 1. (`2026-10-17-f13-diferencial-infra.md`)
 - [x] Identificador estável por regra nos achados. Feito em 2026-10-17 (F13), com compatibilidade para os relatórios antigos; o teste real achou e corrigiu também o pod de Job de CronJob que mudava de identidade. (`2026-10-17-f13-diferencial-infra.md`)
 - [x] Aviso por Teams/e-mail e auditoria do Azure. Feitos em 2026-10-17 (F13), pela CLI e pelo MCP. (`2026-10-17-f13-diferencial-infra.md`)
-- [ ] Usuário: `az login` e uma rodada real de `colmeia-cli auditar-azure` (o login tinha vencido na F13).
+- [x] Usuário: `az login` e uma rodada real de `colmeia-cli auditar-azure`. Feito em 2026-10-17: achou um bug (tag com acento), corrigido na v0.2.1; 2 P1 e 4 P2 conferidos no Azure. (`2026-10-17-azure-real-utf8.md`)
 - [ ] Usuário: webhook do Teams (Workflows) e/ou dados do SMTP, e um teste de `--avisar` real (na F13, só com servidores falsos).
-- [ ] Custos e reservas do Azure (Cost Management); Azure e avisos também pela interface.
+- [x] Azure pela interface: botão "Auditar Azure" com agentes de `az` só leitura (F14, v0.3.0). (`2026-10-17-f14-playbook-azure.md`)
+- [ ] Testar o playbook Auditar Azure no app (roteiro de 17/10, bloco 8).
+- [ ] Login do Azure só com Reader para os agentes (hoje usam o `az login` do usuário).
+- [ ] Custos e reservas do Azure (Cost Management); avisos pela interface.
 - [ ] Windows: Job Object para encerrar filhos soltos do console. (`2026-10-15-f8-porte-windows.md`)
 - [ ] Explorador: atualizar a árvore sozinha quando arquivos mudam (watcher). (`2026-10-15-f7-explorador-de-arquivos.md`)
 - [ ] Barra lateral apertada em telas baixas: seções recolhíveis ou abas (Painéis | Arquivos). (`2026-10-15-f7-explorador-de-arquivos.md`)

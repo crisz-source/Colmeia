@@ -57,3 +57,9 @@ Pedido: publicar os instaladores com a F13 (a v0.1.0 é de antes dela).
 ## 2026-10-17: v0.2.1 (correção do Azure)
 
 Correção de `docs/worklog/2026-10-17-azure-real-utf8.md` (tag com acento quebrava IPs e NSGs). Versão 0.2.0 → 0.2.1 nos mesmos arquivos da v0.2.0. `cargo test --workspace`: 121 passaram. `target/release/colmeia-cli.exe auditar-azure` contra o Azure real: `0 P0 · 2 P1 · 4 P2`, sem leitura falhando. sha256: setup `912e14fc…22ae`, msi `655a12a8…82d4`.
+
+---
+
+## 2026-10-17: v0.3.0 (F14, playbook Auditar Azure)
+
+Versão 0.2.1 → 0.3.0 (mesmos arquivos). `cargo test --workspace`: 127 passaram. `colmeia.exe --version` → `colmeia 0.3.0`; `dist/index.html` com o botão "Auditar Azure". sha256: setup `506bf926…ffa4`, msi `729c3aca…4882`. Detalhes da fase: `docs/worklog/2026-10-17-f14-playbook-azure.md`.

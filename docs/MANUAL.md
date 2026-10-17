@@ -16,9 +16,11 @@ Claude, sem risco de alterar o que não deve:
   **aviso por Teams ou e-mail** quando aparece algo grave novo. Roda sem IA e
   sem janela (`colmeia-cli`), por isso pode ser agendada.
 - **Playbooks:** um clique abre um Claude orquestrador que distribui a
-  investigação entre agentes de leitura, cada um num terminal que você vê.
+  investigação entre agentes de leitura, cada um num terminal que você vê,
+  no cluster ou no Azure (**Auditar Azure**).
 - **Grid de terminais reais** (shell ou Claude Code). Cada painel pode ficar
-  **preso a um cluster**, com etiqueta PROD/HML/DEV e regras de permissão.
+  **preso a um cluster**, com etiqueta PROD/HML/DEV, ou, nos agentes do
+  Azure, **preso a uma assinatura** (etiqueta AZURE), com regras de permissão.
 
 O Colmeia não deixa um agente "ficar mais esperto": ele deixa o trabalho dos
 agentes **visível, limitado e registrado**.

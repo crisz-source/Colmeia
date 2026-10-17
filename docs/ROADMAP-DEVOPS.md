@@ -48,6 +48,7 @@ Para infraestrutura isso não basta.
 | ✅ Auditoria de Kubernetes no MCP | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
 | ✅ Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
 | ✅ Azure (2026-10-17; `colmeia auditar-azure` e `azure_audit`; custos e reservas ainda não) | discos órfãos, IPs sem uso, NSGs abertos, Postgres e storage expostos |
+| ✅ Playbook "Auditar Azure" (2026-10-17, F14) | botão sem cluster; até 3 agentes de `az` só leitura presos à assinatura (guarda: `list`/`show`/`rest` GET com `--subscription`; sem escrita, chaves, segredos nem `kubectl`) |
 
 Decisões já tomadas para a auditoria de Kubernetes:
 - Escopo: **só Kubernetes**.

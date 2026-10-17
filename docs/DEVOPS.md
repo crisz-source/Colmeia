@@ -126,8 +126,9 @@ retomado de uma sessão anterior não abre agentes (rode o playbook de novo).
   MCP do Colmeia (passado com `--mcp-config --strict-mcp-config`, sem
   depender do "Conectar");
 - todo agente que ele abrir é **obrigatoriamente perfil leitura e preso a um
-  contexto**: o `colmeia mcp` dele leva a marca `COLMEIA_ORQUESTRADOR`, e o
-  app recusa outro perfil ou agente sem `kube_context`;
+  contexto ou a uma assinatura do Azure**: o `colmeia mcp` dele leva a marca
+  `COLMEIA_ORQUESTRADOR`, e o app recusa outro perfil ou agente sem
+  `kube_context`/`azure_subscription`;
 - ele roda na pasta do projeto ativo (ou na pasta pessoal): é lá que ficam
   os relatórios (`colmeia-relatorios/`) e é essa pasta que o alerta de
   credenciais varre.
@@ -135,11 +136,21 @@ retomado de uma sessão anterior não abre agentes (rode o playbook de novo).
 Os agentes dos playbooks são de leitura: o resultado é diagnóstico e
 comandos **sugeridos**; aplicar a correção é com você.
 
+**Auditar Azure** (desde 2026-10-17, F14) funciona sem cluster: usa a
+assinatura padrão do `az login`, roda `azure_audit` e abre até 3 agentes
+presos a ela. Nesses painéis a guarda só aprova `az <grupo> list/show`,
+`az account show`, `az version` e `az rest` GET, sempre com `--subscription`
+da assinatura; escrita, `invoke`/`run-command`, chaves, segredos, dados do
+storage, outra assinatura, `--debug`/`--output-file` e `kubectl` são negados
+(regras em [REGRAS.md](REGRAS.md), seção 3b). Os agentes usam o seu
+`az login`: se a conta pode escrever, a guarda é a trava principal.
+
 ## No MCP (para o Claude orquestrador)
 
 | Ferramenta | O que faz |
 |---|---|
 | `spawn_agents` com `kube_context` e `profile` | Abre os agentes presos ao contexto (geral ou por agente). PROD com perfil diferente de leitura: erro. Aviso de credenciais no resultado. Sem `permission_mode`, o agente nasce em `default` (manual), nunca em `auto`. |
+| `spawn_agents` com `azure_subscription` | Abre os agentes presos à assinatura (id ou nome, conferida no `az login`), sempre perfil leitura, sem cluster. Não junto com `kube_context`. |
 | `k8s_contexts` | Contextos, ambiente e perfis permitidos. |
 | `k8s_audit` | Auditoria **somente leitura** de um contexto (detalhes abaixo). Salva o relatório e compara com a rodada anterior. |
 | `k8s_compare` | Compara dois contextos (ex.: PROD × HML). |
@@ -338,6 +349,7 @@ target\debug\colmeia.exe
 
 ## O que ainda não existe
 
-Custos e reservas do Azure (Cost Management); auditoria do Azure e avisos
-pela interface (hoje só pela linha de comando e pelo MCP); validação contra a
-PROD (falta o usuário somente leitura lá). Ver [roteiro](ROADMAP-DEVOPS.md).
+Custos e reservas do Azure (Cost Management); avisos pela interface (hoje só
+pela linha de comando); login só com Reader para os agentes do Azure (hoje
+usam o seu `az login`); validação contra a PROD (falta o usuário somente
+leitura lá). Ver [roteiro](ROADMAP-DEVOPS.md).
