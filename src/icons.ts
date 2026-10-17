@@ -22,6 +22,7 @@ export const icons = {
   search: svg(`<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>`),
   compare: svg(`<path d="M3 5h8.5M9 2.5 11.5 5 9 7.5"/><path d="M13 11H4.5M7 8.5 4.5 11 7 13.5"/>`),
   cert: svg(`<rect x="2.5" y="2.5" width="11" height="8" rx="1"/><circle cx="8" cy="12" r="1.8"/><path d="M5 5.5h6"/>`),
+  cloud: svg(`<path d="M4.6 12.5h7a2.7 2.7 0 0 0 .4-5.4 3.8 3.8 0 0 0-7.3-.9A3.2 3.2 0 0 0 4.6 12.5Z"/>`),
   log: svg(`<path d="M4 2.5h8v11H4Z"/><path d="M6 5.5h4M6 8h4M6 10.5h2.5"/>`, 14),
   info: svg(`<circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.7"/><path d="M8 5v.1"/>`),
   grid: (n: number) => {

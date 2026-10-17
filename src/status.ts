@@ -36,14 +36,17 @@ export function progress(views: PaneView[]): Progress {
   };
 }
 
-/** Etiqueta PROD/HML/DEV do painel preso a um cluster. */
+/** Etiqueta PROD/HML/DEV do painel preso a um cluster, ou AZURE (com a cor
+ * de PROD: a assinatura tem recursos de produção) do preso a uma assinatura. */
 export function paintEnv(tag: HTMLElement, holder: HTMLElement, view: PaneView): void {
   const k = view.kube;
-  tag.textContent = k ? k.env.toUpperCase() : "";
-  tag.title = k ? `${k.context} · perfil ${k.profile}` : "";
-  if (k) {
-    tag.dataset.env = k.env;
-    holder.dataset.env = k.env;
+  const az = view.azure;
+  tag.textContent = k ? k.env.toUpperCase() : az ? "AZURE" : "";
+  tag.title = k ? `${k.context} · perfil ${k.profile}` : az ? `${az.name} (${az.subscription}) · perfil leitura` : "";
+  const env = k ? k.env : az ? "prod" : null;
+  if (env) {
+    tag.dataset.env = env;
+    holder.dataset.env = env;
   } else {
     delete tag.dataset.env;
     delete holder.dataset.env;

@@ -123,6 +123,7 @@ async fn spawn_pane(
         history: vec![],
         extra_args: vec![],
         kube,
+        azure: None,
         orchestrator: false,
         agent_budget: 0,
     })
@@ -132,23 +133,32 @@ async fn spawn_pane(
 /// acesso direto ao cluster (ver `playbooks.rs`).
 #[tauri::command]
 async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, context: String, cwd: String) -> Result<PaneView, String> {
-    let program = kube::kubectl()?;
-    for c in playbook.contexts(&context) {
-        kube::require_context(&program, c)?;
-    }
-    let envs = policy::load_environments();
-    let other = match &playbook {
-        playbooks::Playbook::Comparar { outro } if outro == &context => return Err("escolha dois contextos diferentes para comparar".into()),
-        playbooks::Playbook::Comparar { outro } => Some(policy::env_of(outro, &envs)),
-        _ => None,
+    // Azure: a assinatura padrão do `az`, conferida agora (login vencido
+    // aparece aqui, antes de abrir o orquestrador). Sem cluster.
+    let (target, label, env, other) = if playbook == playbooks::Playbook::Azure {
+        let (id, name) = azure::subscription(&azure::az()?, None)?;
+        (id, name, Env::Prod, None)
+    } else {
+        let program = kube::kubectl()?;
+        for c in playbook.contexts(&context) {
+            kube::require_context(&program, c)?;
+        }
+        let envs = policy::load_environments();
+        let other = match &playbook {
+            playbooks::Playbook::Comparar { outro } if outro == &context => return Err("escolha dois contextos diferentes para comparar".into()),
+            playbooks::Playbook::Comparar { outro } => Some(policy::env_of(outro, &envs)),
+            _ => None,
+        };
+        let env = policy::env_of(&context, &envs);
+        (context.clone(), context, env, other)
     };
-    let prompt = playbooks::prompt(&playbook, &context, policy::env_of(&context, &envs), other);
+    let prompt = playbooks::prompt(&playbook, &target, env, other);
     let view = app.spawn(SpawnRequest {
         kind: Kind::Claude,
         shell: None,
         cwd: PathBuf::from(cwd),
         origin: Origin::User,
-        name: Some(format!("{} · {context}", playbook.name())),
+        name: Some(format!("{} · {label}", playbook.name())),
         task: Some(prompt.clone()),
         branch: None,
         permission_mode: None,
@@ -156,6 +166,7 @@ async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, contex
         history: vec![],
         extra_args: vec!["--".into(), prompt],
         kube: None,
+        azure: None,
         orchestrator: true,
         agent_budget: playbook.max_agents(),
     })?;
@@ -407,6 +418,8 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             history,
             extra_args: vec![],
             kube,
+            // Assinatura gravada; o painel volta sempre em leitura.
+            azure: p.azure.clone(),
             orchestrator: p.orchestrator,
             // Um orquestrador retomado já abriu os agentes dele.
             agent_budget: 0,

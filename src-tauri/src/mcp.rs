@@ -27,7 +27,8 @@ avise o usuário, não tente responder por ele. \
 Para Kubernetes: k8s_contexts lista os contextos e o ambiente de cada um (PROD/HML/DEV); k8s_audit faz uma auditoria somente leitura \
 de um contexto e salva o relatório (comparando com a rodada anterior); k8s_compare compara dois contextos; azure_audit audita a assinatura do Azure \
 logada no az (somente leitura). Para abrir agentes num \
-cluster, passe kube_context em spawn_agents: cada agente fica preso a esse contexto, e em PROD só o perfil leitura é aceito.";
+cluster, passe kube_context em spawn_agents: cada agente fica preso a esse contexto, e em PROD só o perfil leitura é aceito. \
+Para abrir agentes no Azure, passe azure_subscription: cada agente fica preso a essa assinatura, sempre no perfil leitura (az list/show/rest GET).";
 
 pub fn run() -> i32 {
     let stdin = io::stdin();
@@ -209,6 +210,7 @@ fn tools() -> Vec<Value> {
                                 "name": { "type": "string", "description": "Short label shown on the pane, e.g. 'tests-auth'." },
                                 "cwd": { "type": "string", "description": "Working directory for this agent. Defaults to the top-level cwd." },
                                 "kube_context": { "type": "string", "description": "Kubernetes context for this agent (overrides the top-level one)." },
+                                "azure_subscription": { "type": "string", "description": "Azure subscription (id or name) for this agent (overrides the top-level one). Not together with kube_context." },
                                 "profile": { "type": "string", "enum": ["leitura", "aprovacao", "livre"], "description": "Security profile for this agent's cluster access." }
                             },
                             "required": ["task"]
@@ -218,6 +220,7 @@ fn tools() -> Vec<Value> {
                     "worktree": { "type": "boolean", "description": "Give each agent its own git worktree and branch so they don't edit the same checkout. Default false." },
                     "permission_mode": { "type": "string", "enum": ["default", "acceptEdits", "plan"], "description": "Claude Code permission mode for the agents. Default: default (they ask the user). Ignored for agents with a kube_context and profile leitura/aprovacao: the profile sets the mode." },
                     "kube_context": { "type": "string", "description": "Pin every agent to this kubeconfig context: each gets its own KUBECONFIG with only this context, and Colmeia blocks switching contexts. See k8s_contexts." },
+                    "azure_subscription": { "type": "string", "description": "Pin every agent to this Azure subscription (id or name, checked against az login), always profile leitura: Colmeia only approves az list/show/version and az rest GET inside it, each with --subscription; writes, keys, secrets and switching subscription are denied, and the agent has no cluster. Not together with kube_context." },
                     "profile": { "type": "string", "enum": ["leitura", "aprovacao", "livre"], "description": "leitura: read-only commands only, everything else denied; aprovacao: changes to the cluster ask the user; livre: no command restriction. Default by environment: PROD leitura (the only one allowed), HML aprovacao, DEV livre." }
                 },
                 "required": ["agents"]

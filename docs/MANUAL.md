@@ -107,6 +107,11 @@ nunca pede chaves, senhas ou connection strings. Na cliente, o acesso
 condicional derruba o login a cada **2 horas**: quando a auditoria disser
 "login do Azure vencido", rode `az login` de novo.
 
+Os agentes do playbook **Auditar Azure** usam esse mesmo login. O Colmeia
+só deixa passar leitura (seção 6), mas, se a sua conta pode alterar recursos,
+a guarda do Colmeia é a única trava: no cluster há também a ServiceAccount de
+leitura, no Azure não. O ideal é um login só com **Reader** para esse uso.
+
 ## 4. A tela
 
 Barra lateral, de cima para baixo:
@@ -114,7 +119,7 @@ Barra lateral, de cima para baixo:
 | Seção | Para que serve |
 |---|---|
 | **Cluster** | Escolhe o contexto. Todo terminal novo nasce preso a ele. Embaixo: **Ambiente** e **Perfil**. O ícone ao lado abre a pasta do registro de auditoria. "Nenhum (sem cluster)" volta ao uso comum |
-| **Operação** | Os playbooks: Auditar cluster, Investigar incidente, Comparar ambientes, Certificados |
+| **Operação** | Os playbooks: Auditar cluster, Investigar incidente, Comparar ambientes, Certificados (pedem um cluster) e **Auditar Azure** (funciona sem cluster) |
 | **Projetos** | **+** escolhe a pasta de trabalho (os agentes rodam nela e os relatórios saem nela). Mostra a árvore de arquivos |
 | **Shell / Claude** | Abre um terminal (pwsh, PowerShell, cmd, Git Bash) ou um Claude Code |
 | **Layout** | 1 terminal, grades 2×2, 3×3, 4×4 (até 16 painéis) |
@@ -147,7 +152,8 @@ agentes numa pasta com chaves**: use uma pasta limpa, por exemplo
 ## 6. Playbooks (seção Operação)
 
 Antes de qualquer playbook: **Projetos → +** (uma pasta limpa) e **Cluster**
-(de preferência o contexto de leitura).
+(de preferência o contexto de leitura). O **Auditar Azure** não pede cluster:
+pede só o `az login` em dia.
 
 | Playbook | O que faz | Agentes (no máximo) |
 |---|---|---|
@@ -155,6 +161,17 @@ Antes de qualquer playbook: **Projetos → +** (uma pasta limpa) e **Cluster**
 | **Investigar incidente** | pede o sintoma (ex.: *"php-worker reiniciando desde 14h e fila crescendo"*) e abre um agente por hipótese: pods/eventos, rede, recursos/nós, mudanças recentes | 4 |
 | **Comparar ambientes** | pede o 2º contexto; compara os dois e abre agentes para explicar o impacto das diferenças relevantes | 3 |
 | **Certificados** | vencimento dos `Certificate` do cert-manager e Ingress com TLS fora dele | 1 |
+| **Auditar Azure** | roda o `azure_audit` na assinatura padrão do `az`, agrupa os P0/P1 e abre um agente por grupo (exposição à Internet primeiro). Cada agente confirma o achado com `az ... show/list`, descobre o que usa o recurso (VMs e sub-redes atrás do NSG, IPs que o banco já libera), quem mudou e quando (activity log) e o que pode quebrar ao corrigir. Sem P0 nem P1, não abre agentes | 3 |
+
+**Agentes do Azure** ficam presos à assinatura auditada e sempre no perfil
+leitura. O Colmeia só aprova `az <grupo> list` e `show`, `az account show`,
+`az version` e `az rest` GET, todos com `--subscription` da assinatura. Fica
+bloqueado: criar, alterar, apagar ou executar (`create`, `update`, `delete`,
+`run-command`, `invoke`), trocar a assinatura (`account set`, `login`), ler
+chaves, segredos, tokens, connection strings e appsettings, os comandos de
+dados do storage (blob, fila, tabela), `--debug` e `--output-file`. Esse
+painel não tem cluster: `kubectl` e `helm` são negados. A aba mostra a
+etiqueta **AZURE**.
 
 O teto de agentes é **imposto pelo app**: se o orquestrador pedir mais, o
 pedido é recusado antes de abrir qualquer painel. O orquestrador não tem
@@ -370,7 +387,9 @@ Get-Content "$env:APPDATA\Colmeia\auditoria\$(Get-Date -Format yyyy-MM-dd).jsonl
 ## 14. O que ainda não existe
 
 - Custos e reservas do Azure (Cost Management).
-- Auditoria do Azure e avisos pela interface (hoje: linha de comando e MCP).
+- Avisos pela interface (hoje: linha de comando). A auditoria do Azure já
+  tem botão (**Auditar Azure**, desde 17/10).
+- Login do Azure só com **Reader** para os agentes (hoje usam o seu `az login`).
 - Validação na PROD (falta o usuário somente leitura lá) e teste no Linux da
   versão atual.
 

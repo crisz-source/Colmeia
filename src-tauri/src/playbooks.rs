@@ -1,6 +1,6 @@
 //! Playbooks: um clique na barra lateral abre um Claude orquestrador com o
 //! trabalho inteiro já descrito (auditar, investigar incidente, comparar
-//! ambientes, certificados).
+//! ambientes, certificados, Azure).
 //!
 //! Segurança do orquestrador de playbook (imposta pelo app, não pelo prompt):
 //! - não toca o cluster direto: Bash, PowerShell, edição e web negados nas
@@ -8,8 +8,9 @@
 //! - só tem o MCP do Colmeia (`--mcp-config` + `--strict-mcp-config`), cuja
 //!   parte de Kubernetes é somente leitura;
 //! - o MCP dele leva a marca `COLMEIA_ORQUESTRADOR` e um id, e todo agente
-//!   que ele abrir é obrigatoriamente perfil leitura, preso a um contexto e
-//!   contado contra o teto do playbook (`agents::spawn`, `Playbook::max_agents`).
+//!   que ele abrir é obrigatoriamente perfil leitura, preso a um contexto
+//!   (ou, no playbook do Azure, à assinatura) e contado contra o teto do
+//!   playbook (`agents::spawn`, `Playbook::max_agents`).
 
 use serde::Deserialize;
 
@@ -29,6 +30,8 @@ pub enum Playbook {
     Incidente { sintoma: String },
     Comparar { outro: String },
     Certificados,
+    /// Assinatura do Azure (a padrão do `az`); não usa cluster.
+    Azure,
 }
 
 impl Playbook {
@@ -39,6 +42,7 @@ impl Playbook {
             Playbook::Incidente { .. } => "incidente",
             Playbook::Comparar { .. } => "comparação",
             Playbook::Certificados => "certificados",
+            Playbook::Azure => "auditoria Azure",
         }
     }
 
@@ -47,15 +51,17 @@ impl Playbook {
     pub fn max_agents(&self) -> usize {
         match self {
             Playbook::Auditar | Playbook::Incidente { .. } => MAX_AGENTS,
-            Playbook::Comparar { .. } => 3,
+            Playbook::Comparar { .. } | Playbook::Azure => 3,
             Playbook::Certificados => 1,
         }
     }
 
-    /// Contextos que o playbook lê (o principal e, na comparação, o outro).
+    /// Contextos que o playbook lê (o principal e, na comparação, o outro;
+    /// nenhum no do Azure).
     pub fn contexts<'a>(&'a self, main: &'a str) -> Vec<&'a str> {
         match self {
             Playbook::Comparar { outro } => vec![main, outro.as_str()],
+            Playbook::Azure => vec![],
             _ => vec![main],
         }
     }
@@ -72,6 +78,21 @@ Cada causa vai marcada como confirmada (com a evidência de um comando) ou hipó
 Recomende o comando de correção sem executá-lo. Se o recurso for gerenciado por GitOps (labels ou anotações do Argo CD ou do Flux), \
 recomende a mudança no repositório Git: alterar direto no cluster é desfeito na próxima sincronização.";
 
+/// Regras do playbook do Azure (o equivalente de `RULES`, com o `az` no
+/// lugar do kubectl).
+const AZURE_RULES: &str = "Regras: tudo é somente leitura; você não tem acesso direto ao Azure, só às ferramentas do Colmeia. \
+Se azure_audit der erro ou voltar com a lista \"erros\" preenchida (login vencido, Forbidden), a leitura está incompleta: \
+pare, não abra agentes, mostre os erros e diga ao usuário para rodar az login; falta de achados numa leitura incompleta não significa ambiente seguro. \
+Todo agente que você abrir com spawn_agents precisa de azure_subscription e profile \"leitura\" (o Colmeia recusa outra coisa); \
+eles usam o az só com list, show e az rest GET, sempre com --subscription. \
+Depois de spawn_agents, chame wait_for_agents até settled=true e leia cada um com read_agent_result. \
+Se um agente ficar em needs_you, avise o usuário e não responda por ele. \
+Cada causa vai marcada como confirmada (com a evidência de um comando) ou hipótese. \
+Recomende o comando de correção sem executá-lo. Se o recurso tiver tags ou sinais de Terraform, Bicep ou outro IaC, \
+recomende a mudança no código de infraestrutura: alterar direto no portal é desfeito no próximo apply.";
+
+/// `context`: o contexto do cluster ou, no playbook do Azure, o id da
+/// assinatura (`env` não se aplica e é ignorado).
 pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) -> String {
     let c = context;
     let n = pb.max_agents();
@@ -122,6 +143,19 @@ pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) ->
              O conteúdo de Secrets não pode ser lido.\n\
              3. Responda: certificados que vencem em 60 dias (data e hosts), os não prontos, e os hosts cuja validade precisa ser conferida à mão.\n\n{RULES}"
         ),
+        Playbook::Azure => format!(
+            "Você é o orquestrador de uma auditoria somente leitura da assinatura do Azure '{c}'.\n\
+             1. Rode azure_audit com subscription \"{c}\" (ele salva o relatório e compara com a rodada anterior).\n\
+             2. Se não houver P0 nem P1, não abra agentes: vá direto ao passo 4.\n\
+             3. Agrupe os achados P0 e P1 que têm a mesma causa provável (ex.: várias regras abertas no mesmo NSG são um problema só) \
+             e abra até {n} agentes com spawn_agents (azure_subscription \"{c}\", profile \"leitura\"), um por grupo, exposição à Internet primeiro. \
+             A tarefa de cada agente: confirmar o achado com az ... show/list --subscription {c}; descobrir o que usa o recurso \
+             (ex.: quais VMs, NICs ou sub-redes estão atrás do NSG; quais IPs de cliente o banco já libera); quem e quando mudou \
+             (az monitor activity-log list --subscription {c} --resource-id <id> --offset 90d); e recomendar a correção sem executar, \
+             terminando com: problema | causa | confirmada ou hipótese | evidência | impacto da correção | correção recomendada.\n\
+             4. Responda com um resumo priorizado (P0, P1, P2): problema, causa provável (confirmada ou hipótese), evidência, \
+             o que pode quebrar ao corrigir, correção recomendada, o que mudou desde a rodada anterior e o caminho do relatório.\n\n{AZURE_RULES}"
+        ),
     }
 }
 
@@ -149,6 +183,22 @@ mod tests {
     }
 
     #[test]
+    fn azure_audita_a_assinatura_e_so_abre_agentes_de_leitura_dela() {
+        let id = "8a3e5c1f-0b2d-4e6a-9c7b-1d2e3f4a5b6c";
+        let pb: Playbook = serde_json::from_value(serde_json::json!({ "kind": "azure" })).unwrap();
+        assert_eq!(pb, Playbook::Azure);
+        assert!(pb.contexts("x").is_empty(), "não lê cluster");
+        let p = prompt(&pb, id, Env::Prod, None);
+        assert!(p.contains(&format!("azure_audit com subscription \"{id}\"")), "{p}");
+        assert!(p.contains(&format!("azure_subscription \"{id}\", profile \"leitura\"")), "{p}");
+        assert!(p.contains("até 3 agentes") && p.contains(AZURE_RULES), "{p}");
+        assert!(!p.contains("k8s_audit") && !p.contains("kube_context"), "{p}");
+        for trecho in ["\"erros\" preenchida", "não abra agentes", "az login", "confirmada", "hipótese", "sem executá-lo", "Terraform"] {
+            assert!(AZURE_RULES.contains(trecho), "falta nas regras do Azure: {trecho}");
+        }
+    }
+
+    #[test]
     fn regras_de_parada_limite_gitops_e_auditoria_agrupada() {
         // O teto escrito por extenso nas regras precisa bater com a constante.
         assert!(RULES.contains(&format!("mais de {MAX_AGENTS} agentes")));
@@ -171,6 +221,7 @@ mod tests {
             (Playbook::Incidente { sintoma: "lento".into() }, 4),
             (Playbook::Comparar { outro: "hml".into() }, 3),
             (Playbook::Certificados, 1),
+            (Playbook::Azure, 3),
         ] {
             assert_eq!(pb.max_agents(), n, "{}", pb.name());
             assert!(pb.max_agents() <= MAX_AGENTS, "RULES diz no máximo {MAX_AGENTS}");

@@ -202,15 +202,22 @@ function renderKube(): void {
 }
 
 // --- Operação (playbooks) ------------------------------------------------
-type PlaybookReq = { kind: "auditar" } | { kind: "incidente"; sintoma: string } | { kind: "comparar"; outro: string } | { kind: "certificados" };
+type PlaybookReq =
+  | { kind: "auditar" }
+  | { kind: "incidente"; sintoma: string }
+  | { kind: "comparar"; outro: string }
+  | { kind: "certificados" }
+  | { kind: "azure" };
 
 async function runPlaybook(pb: PlaybookReq): Promise<void> {
-  if (!state.kube) {
+  // O do Azure usa a assinatura padrão do az, não um cluster.
+  if (!state.kube && pb.kind !== "azure") {
     say("Escolha um cluster na seção Cluster.");
     return;
   }
   try {
-    const view = await invoke<PaneView>("run_playbook", { playbook: pb, context: state.kube.context, cwd: projects.active ?? state.home });
+    const context = pb.kind === "azure" ? "" : state.kube!.context;
+    const view = await invoke<PaneView>("run_playbook", { playbook: pb, context, cwd: projects.active ?? state.home });
     await workspace.add(view);
     say(`Playbook aberto: ${view.name ?? view.title}. Os agentes que ele abrir são só de leitura.`);
   } catch (e) {
@@ -220,14 +227,14 @@ async function runPlaybook(pb: PlaybookReq): Promise<void> {
 
 function renderOps(): void {
   const ctx = state.kube?.context;
-  document.querySelectorAll<HTMLButtonElement>("#playbooks [data-pb]").forEach((b) => (b.disabled = !ctx));
+  document.querySelectorAll<HTMLButtonElement>("#playbooks [data-pb]").forEach((b) => (b.disabled = !ctx && !("semCluster" in b.dataset)));
   const others = state.contexts.filter((c) => c.name !== ctx);
   $<HTMLSelectElement>("#pb-outro").replaceChildren(...others.map((c) => new Option(`${c.name} · ${c.env.toUpperCase()}`, c.name)));
   $("#ops-hint").textContent = ctx
     ? `Abre um Claude que coordena agentes só de leitura em ${ctx}; ele mesmo não toca no cluster.`
     : state.contexts.length
-      ? "Escolha um cluster acima para usar os playbooks."
-      : "Nenhum contexto do kubectl encontrado.";
+      ? "Escolha um cluster acima para usar os playbooks. Auditar Azure usa a assinatura do az login."
+      : "Nenhum contexto do kubectl encontrado. Auditar Azure usa a assinatura do az login.";
   if (!ctx) {
     $("#pb-incidente").hidden = true;
     $("#pb-comparar").hidden = true;
@@ -244,7 +251,7 @@ function wireOps(): void {
       $("#pb-comparar").hidden = kind !== "comparar";
       if (kind === "incidente") $<HTMLInputElement>("#pb-incidente input").focus();
       else if (kind === "comparar" && !$<HTMLSelectElement>("#pb-outro").options.length) say("Só há um contexto no kubeconfig: nada a comparar.");
-      else if (kind === "auditar" || kind === "certificados") void runPlaybook({ kind });
+      else if (kind === "auditar" || kind === "certificados" || kind === "azure") void runPlaybook({ kind });
     }),
   );
   $<HTMLFormElement>("#pb-incidente").addEventListener("submit", (e) => {

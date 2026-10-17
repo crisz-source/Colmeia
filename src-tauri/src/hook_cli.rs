@@ -87,7 +87,8 @@ fn audit_entry(pane: u64, guard: Option<&Guard>, event: &Value, decision: Option
         "evento": event["hook_event_name"],
         "painel": pane,
         "agente": env::var("COLMEIA_AGENT_NAME").ok(),
-        "contexto": guard.map(|g| g.context.clone()),
+        "contexto": guard.and_then(|g| g.context.clone()),
+        "assinatura": guard.and_then(|g| g.subscription.clone()),
         "ambiente": env::var("COLMEIA_ENV").ok(),
         "perfil": guard.map(|g| g.profile.as_str()),
         "ferramenta": tool,
@@ -155,6 +156,7 @@ pub const ORCHESTRATOR_TOOLS: &[&str] = &[
     "mcp__colmeia__k8s_contexts",
     "mcp__colmeia__k8s_audit",
     "mcp__colmeia__k8s_compare",
+    "mcp__colmeia__azure_audit",
     "mcp__colmeia__spawn_agents",
     "mcp__colmeia__list_agents",
     "mcp__colmeia__wait_for_agents",
@@ -261,7 +263,7 @@ mod tests {
 
     #[test]
     fn entrada_de_auditoria_registra_decisao_e_mascara_segredo() {
-        let g = Guard { profile: Profile::Leitura, context: "aks-hml".into() };
+        let g = Guard { profile: Profile::Leitura, context: Some("aks-hml".into()), subscription: None };
         let ev = json!({
             "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "t1",
             "tool_input": { "command": "kubectl create secret generic a --from-literal=senha=123" }

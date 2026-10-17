@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::{App, Kind, Origin, PaneView, SpawnRequest};
-use crate::policy::{self, KubeBinding, Profile};
+use crate::policy::{self, AzureBinding, KubeBinding, Profile};
 
 const DEFAULT_WAIT: u64 = 50;
 const MAX_WAIT: u64 = 60;
@@ -23,6 +23,7 @@ struct AgentSpec {
     name: Option<String>,
     cwd: Option<String>,
     kube_context: Option<String>,
+    azure_subscription: Option<String>,
     profile: Option<String>,
 }
 
@@ -35,6 +36,8 @@ struct SpawnArgs {
     permission_mode: Option<String>,
     /// Contexto do kubeconfig para todos os agentes (cada um pode trocar).
     kube_context: Option<String>,
+    /// Assinatura do Azure (id ou nome) para todos os agentes.
+    azure_subscription: Option<String>,
     profile: Option<String>,
 }
 
@@ -95,10 +98,11 @@ fn agent_mode(requested: Option<&str>) -> Result<String, String> {
 }
 
 /// Agente aberto por um orquestrador de playbook: sempre perfil leitura e
-/// sempre preso a um contexto. Imposto aqui, não no prompt dele.
-fn orchestrator_profile(requested: Option<Profile>, has_context: bool) -> Result<Profile, String> {
-    if !has_context {
-        return Err("o orquestrador de playbook só abre agentes presos a um contexto: informe kube_context".into());
+/// sempre preso a um contexto ou a uma assinatura do Azure. Imposto aqui,
+/// não no prompt dele.
+fn orchestrator_profile(requested: Option<Profile>, has_target: bool) -> Result<Profile, String> {
+    if !has_target {
+        return Err("o orquestrador de playbook só abre agentes presos a um contexto ou a uma assinatura: informe kube_context ou azure_subscription".into());
     }
     match requested {
         None | Some(Profile::Leitura) => Ok(Profile::Leitura),
@@ -121,6 +125,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
     let envs = policy::load_environments();
     let default_profile = parse_profile(args.profile.as_deref())?;
     let mut known_contexts: Option<Vec<String>> = None;
+    let mut az_program: Option<PathBuf> = None;
 
     // Resolve tudo antes de abrir qualquer painel: um erro no 4º agente não
     // pode deixar 3 abertos pela metade.
@@ -135,11 +140,29 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
         }
         let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("agente-{}", i + 1));
         let ctx = a.kube_context.as_deref().or(args.kube_context.as_deref());
+        let sub = a.azure_subscription.as_deref().or(args.azure_subscription.as_deref());
+        if ctx.is_some() && sub.is_some() {
+            return Err(format!("agente {}: informe kube_context ou azure_subscription, não os dois", i + 1));
+        }
         let requested = parse_profile(a.profile.as_deref())?.or(default_profile);
         let requested = if from_orchestrator {
-            Some(orchestrator_profile(requested, ctx.is_some()).map_err(|e| format!("agente {}: {e}", i + 1))?)
+            Some(orchestrator_profile(requested, ctx.is_some() || sub.is_some()).map_err(|e| format!("agente {}: {e}", i + 1))?)
         } else {
             requested
+        };
+        let azure = match sub {
+            Some(sub) => {
+                if requested.is_some_and(|p| p != Profile::Leitura) {
+                    return Err(format!("agente {}: agentes do Azure só existem no perfil leitura", i + 1));
+                }
+                if az_program.is_none() {
+                    az_program = Some(crate::azure::az()?);
+                }
+                let (id, name) = crate::azure::subscription(az_program.as_deref().unwrap_or(Path::new("az")), Some(sub))
+                    .map_err(|e| format!("agente {}: {e}", i + 1))?;
+                Some(AzureBinding { subscription: id, name })
+            }
+            None => None,
         };
         let kube = match ctx {
             Some(ctx) => {
@@ -151,12 +174,12 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
                 }
                 Some(policy::resolve(ctx, requested, &envs).map_err(|e| format!("agente {}: {e}", i + 1))?)
             }
-            None if a.profile.is_some() || args.profile.is_some() => {
-                return Err(format!("agente {}: profile só vale com kube_context", i + 1));
+            None if azure.is_none() && (a.profile.is_some() || args.profile.is_some()) => {
+                return Err(format!("agente {}: profile só vale com kube_context ou azure_subscription", i + 1));
             }
             None => None,
         };
-        plan.push((name, cwd, a.task.clone(), kube));
+        plan.push((name, cwd, a.task.clone(), kube, azure));
     }
     // Só depois de validar tudo: um pedido recusado não gasta o teto.
     if let Some(id) = orchestrator {
@@ -164,13 +187,13 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
     }
     let mut worktrees = vec![None; plan.len()];
     if args.worktree {
-        for (i, (name, cwd, _, _)) in plan.iter().enumerate() {
+        for (i, (name, cwd, ..)) in plan.iter().enumerate() {
             worktrees[i] = Some(create_worktree(cwd, name)?);
         }
     }
 
     let mut out = Vec::new();
-    for ((name, cwd, task, kube), wt) in plan.into_iter().zip(worktrees) {
+    for ((name, cwd, task, kube, azure), wt) in plan.into_iter().zip(worktrees) {
         let (cwd, branch) = match wt {
             Some((path, branch)) => (path, Some(branch)),
             None => (cwd, None),
@@ -190,6 +213,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
             history: vec![],
             extra_args: extra,
             kube: kube.clone(),
+            azure: azure.clone(),
             orchestrator: false,
             agent_budget: 0,
         })?;
@@ -197,6 +221,9 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
         let mut item = json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch });
         if let Some(KubeBinding { context, env, profile }) = &kube {
             item["kube"] = json!({ "context": context, "env": env.label(), "profile": profile.as_str(), "permission_mode": view.meta.permission_mode });
+        }
+        if let Some(AzureBinding { subscription, name }) = &azure {
+            item["azure"] = json!({ "subscription": subscription, "name": name, "profile": "leitura", "permission_mode": view.meta.permission_mode });
         }
         if !view.meta.credentials.is_empty() {
             item["warning"] = json!(format!(
@@ -322,7 +349,7 @@ mod tests {
         assert_eq!(orchestrator_profile(Some(Profile::Leitura), true).unwrap(), Profile::Leitura);
         assert!(orchestrator_profile(Some(Profile::Livre), true).unwrap_err().contains("perfil leitura"));
         assert!(orchestrator_profile(Some(Profile::Aprovacao), true).unwrap_err().contains("perfil leitura"));
-        assert!(orchestrator_profile(None, false).unwrap_err().contains("kube_context"));
+        assert!(orchestrator_profile(None, false).unwrap_err().contains("kube_context ou azure_subscription"));
     }
 
     #[test]

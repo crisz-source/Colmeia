@@ -110,6 +110,18 @@ pub fn pinned_kubeconfig(context: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// KUBECONFIG sem nenhum cluster, para o painel do Azure: um kubectl que
+/// escape da guarda não acha o `~/.kube/config` do usuário. Mesmo nome e
+/// limpeza dos KUBECONFIGs de painel.
+pub fn empty_kubeconfig() -> Result<PathBuf, String> {
+    let dir = crate::paths::runtime_dir().map_err(|e| e.to_string())?.join("kube");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("painel-{}-{}.yaml", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+    let empty = b"apiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\ncurrent-context: \"\"\n";
+    crate::write_private(&file, empty).map_err(|e| format!("não foi possível gravar o KUBECONFIG do painel: {e}"))?;
+    Ok(file)
+}
+
 /// Apaga KUBECONFIGs de painéis: os de execuções anteriores (`Stale`, ao
 /// abrir: app que caiu) ou os desta (`Mine`, ao sair: fechar o app encerra
 /// os painéis sem passar por `App::close`, e o token ficaria em disco).

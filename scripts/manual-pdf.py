@@ -4,10 +4,12 @@
 # Uso: python scripts/manual-pdf.py docs/MANUAL.md docs/MANUAL.pdf <pasta temporária>
 # Bloco de código dentro de item de lista sai em linha no PDF (limitação do
 # Python-Markdown): no MANUAL.md, deixe os blocos fora das listas.
-import os, re, subprocess, sys, shutil, tempfile
+import os, re, subprocess, sys, shutil, tempfile, time
 import markdown
 
-src, out, tmp = sys.argv[1:4]
+# Caminhos absolutos: o Edge resolve um --print-to-pdf relativo a partir da
+# pasta dele, não desta, e o PDF não era gravado (o "ok" mostrava o antigo).
+src, out, tmp = (os.path.abspath(p) for p in sys.argv[1:4])
 md = open(src, encoding="utf-8").read()
 # Links relativos para outros .md não funcionam no PDF: viram só o texto.
 md = re.sub(r"\[([^\]]+)\]\((?!https?://)[^)]+\.md\)", r"\1", md)
@@ -31,7 +33,20 @@ page = os.path.join(tmp, "manual.html")
 open(page, "w", encoding="utf-8").write(html)
 edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 profile = tempfile.mkdtemp(dir=tmp, prefix="edge-")
+if os.path.exists(out):
+    os.remove(out)
 subprocess.run([edge, "--headless", "--disable-gpu", f"--user-data-dir={profile}", "--no-pdf-header-footer",
                 f"--print-to-pdf={out}", "file:///" + page.replace("\\", "/")], check=True, timeout=120)
+# No Windows o msedge.exe sai antes do processo headless terminar o PDF:
+# espera o arquivo existir e o tamanho parar de mudar.
+last = -1
+for _ in range(120):
+    size = os.path.getsize(out) if os.path.exists(out) else -1
+    if size > 0 and size == last:
+        break
+    last = size
+    time.sleep(0.5)
+else:
+    sys.exit(f"o Edge não gravou {out} em 60 s")
 shutil.rmtree(profile, ignore_errors=True)
 print("ok", out, os.path.getsize(out))

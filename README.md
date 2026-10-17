@@ -9,7 +9,7 @@ algo, e cada comando fica registrado.
 - **Seguro por padrão:** PROD só aceita leitura (contexto desconhecido conta
   como PROD); KUBECONFIG próprio por painel; guarda que lê o comando inteiro;
   registro de auditoria; RBAC somente leitura pronto para aplicar.
-- **Playbooks:** auditoria, incidente, comparação PROD × HML, certificados.
+- **Playbooks:** auditoria, incidente, comparação PROD × HML, certificados, Azure.
 - **Auditoria agendável:** `colmeia-cli auditar --contexto <ctx>` (Kubernetes)
   e `colmeia-cli auditar-azure` (Azure) saem com código pela gravidade
   (0/1/2), comparam com a rodada anterior, geram o relatório em Markdown e
@@ -76,8 +76,10 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
   permissão de leitura deixa só aquela verificação parcial.
 - **Aviso por Teams ou e-mail** da auditoria agendada, só quando aparece
   P0/P1 novo ou que piorou.
-- **Playbooks** (Auditar, Incidente, Comparar, Certificados) com orquestrador
-  sem acesso direto ao cluster e teto de agentes imposto pelo app.
+- **Playbooks** (Auditar, Incidente, Comparar, Certificados, **Auditar Azure**)
+  com orquestrador sem acesso direto ao cluster nem ao Azure e teto de agentes
+  imposto pelo app. Os agentes do Azure só leem (`az list/show`, `rest` GET),
+  presos à assinatura, sem chaves nem segredos.
 - **Registro de auditoria** de cada comando dos agentes e **alerta de
   credenciais** na pasta. Detalhes e limites: [docs/DEVOPS.md](docs/DEVOPS.md).
 

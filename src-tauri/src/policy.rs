@@ -88,6 +88,17 @@ pub struct KubeBinding {
     pub profile: Profile,
 }
 
+/// Um painel ligado a uma assinatura do Azure: sempre perfil leitura, sem
+/// cluster (KUBECONFIG vazio). Usa o login do `az` do usuário, então a
+/// guarda e as regras do Claude Code são as únicas travas (não há o
+/// equivalente ao RBAC de leitura do cluster).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AzureBinding {
+    /// Id (GUID) da assinatura.
+    pub subscription: String,
+    pub name: String,
+}
+
 /// Ambiente pelo nome do contexto. **Desconhecido conta como PROD**: errar
 /// para o lado seguro custa só um perfil mais restrito.
 pub fn classify_name(context: &str) -> Env {
@@ -211,6 +222,29 @@ const SAFE_FILTERS: &[&str] = &[
     "select-object", "sort-object", "format-table", "format-list", "out-string", "convertfrom-json",
 ];
 
+/// Azure CLI: só `az <grupo...> list|show` lê (além de `account list|show`,
+/// `version`, ajuda e `az rest` GET, tratados em `parse_az`). Verbos como
+/// `list-keys`, `show-connection-string` e `get-access-token` ficam de fora
+/// de propósito: o verbo é comparado inteiro.
+const AZ_READ_VERBS: &[&str] = &["list", "show"];
+/// Palavras do comando que levam a chaves, segredos ou credenciais
+/// (`storage account keys list`, `keyvault secret show`, `webapp config
+/// appsettings list`, `acr credential show`).
+const AZ_SECRET_WORDS: &[&str] = &["key", "keys", "secret", "secrets", "appsettings", "sas", "token", "tokens"];
+const AZ_SECRET_PARTS: &[&str] = &["secret", "credential", "password", "connection-string", "-key", "-keys", "token"];
+/// Opções que gravam arquivo, mostram a autenticação ou trocam o recurso
+/// do token.
+const AZ_FORBIDDEN_FLAGS: &[&str] = &["--output-file", "--debug", "--resource", "--skip-authorization-header", "--body", "-b"];
+/// Opções sem valor (o resto leva o valor na palavra seguinte).
+const AZ_BOOL_FLAGS: &[&str] = &["--only-show-errors", "--verbose", "--debug", "--help", "-h", "--all", "--yes", "-y", "--no-wait"];
+/// Regras `deny` do Claude Code para o Azure (reforço; quem decide é a
+/// guarda, que lê o comando inteiro).
+const AZ_WRITE: &[&str] = &[
+    "az login", "az logout", "az account set", "az account clear", "az account get-access-token", "az config set",
+    "az extension add", "az extension remove", "az rest --method post", "az rest --method put", "az rest --method patch",
+    "az rest --method delete", "az group delete", "az resource delete",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// A guarda verificou que é só leitura no contexto certo.
@@ -221,19 +255,34 @@ pub enum Decision {
 }
 
 /// Política do painel, lida do ambiente do processo (`COLMEIA_PROFILE`,
-/// `COLMEIA_KUBE_CONTEXT`). O agente não muda o ambiente do Claude que roda
-/// os hooks: um `export` no Bash só vale naquele subshell.
+/// `COLMEIA_KUBE_CONTEXT`, `COLMEIA_AZ_SUBSCRIPTION`). O agente não muda o
+/// ambiente do Claude que roda os hooks: um `export` no Bash só vale
+/// naquele subshell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guard {
     pub profile: Profile,
-    pub context: String,
+    /// Contexto do cluster; `None` num painel do Azure (kubectl negado).
+    pub context: Option<String>,
+    /// Assinatura do Azure (id); `None` num painel de cluster (o `az` segue
+    /// as regras do Claude Code, como antes).
+    pub subscription: Option<String>,
 }
 
 impl Guard {
     pub fn from_env() -> Option<Guard> {
         let profile = Profile::parse(&std::env::var("COLMEIA_PROFILE").ok()?)?;
-        let context = std::env::var("COLMEIA_KUBE_CONTEXT").ok().filter(|c| !c.is_empty())?;
-        Some(Guard { profile, context })
+        let var = |k: &str| std::env::var(k).ok().filter(|c| !c.is_empty());
+        let (context, subscription) = (var("COLMEIA_KUBE_CONTEXT"), var("COLMEIA_AZ_SUBSCRIPTION"));
+        (context.is_some() || subscription.is_some()).then_some(Guard { profile, context, subscription })
+    }
+
+    /// Onde o painel está preso, com a preposição: "no contexto 'x'".
+    fn target(&self) -> String {
+        match (&self.context, &self.subscription) {
+            (Some(c), _) => format!("no contexto '{c}'"),
+            (None, Some(s)) => format!("na assinatura '{s}'"),
+            (None, None) => "neste painel".into(),
+        }
     }
 
     /// Decide sobre uma chamada de ferramenta. `None`: a guarda não opina e
@@ -259,10 +308,11 @@ impl Guard {
         }
         let mut writes = Vec::new();
         let mut secrets = false;
+        let mut az_secrets = false;
         for seg in code_segments(cmd) {
             let w = self::words(&seg);
             for (i, word) in w.iter().enumerate() {
-                let Some(tool) = program(word) else { continue };
+                let Some(tool) = self.program(word) else { continue };
                 let call = parse_call(tool, &w[i + 1..]);
                 if let Some(r) = self.target_violation(tool, &call) {
                     return Some(Decision::Deny(r));
@@ -270,19 +320,29 @@ impl Guard {
                 if !call.read_only {
                     writes.push(call.describe(tool));
                 }
-                secrets |= call.reads_secret;
+                if tool == Tool::Az {
+                    az_secrets |= call.reads_secret;
+                } else {
+                    secrets |= call.reads_secret;
+                }
             }
         }
+        let target = self.target();
         if !writes.is_empty() {
             let what = writes.join(", ");
             return match self.profile {
                 Profile::Leitura => Some(Decision::Deny(format!(
-                    "perfil leitura no contexto '{}': '{what}' altera o cluster ou não é um comando de leitura conhecido; o Colmeia bloqueou",
-                    self.context
+                    "perfil leitura {target}: '{what}' altera algo ou não é um comando de leitura conhecido; o Colmeia bloqueou"
                 ))),
-                Profile::Aprovacao => Some(Decision::Ask(format!("'{what}' altera o cluster '{}': precisa da aprovação do usuário", self.context))),
+                Profile::Aprovacao => Some(Decision::Ask(format!("'{what}' altera o cluster {target}: precisa da aprovação do usuário"))),
                 Profile::Livre => None,
             };
+        }
+        if az_secrets {
+            // Painel do Azure é sempre leitura (`AzureBinding`).
+            return Some(Decision::Deny(
+                "chaves, segredos, tokens e credenciais do Azure não são lidos neste painel (list/show dos recursos mostram a configuração sem eles)".into(),
+            ));
         }
         if secrets {
             return match self.profile {
@@ -291,30 +351,120 @@ impl Guard {
                 Profile::Livre => None,
             };
         }
-        if self.profile != Profile::Livre && only_reads(cmd) {
-            return Some(Decision::Allow(format!("leitura no contexto fixo '{}', verificada pelo Colmeia", self.context)));
+        if self.profile != Profile::Livre && self.only_reads(cmd) {
+            return Some(Decision::Allow(format!("leitura {target}, fixo neste painel, verificada pelo Colmeia")));
         }
         None
     }
 
+    /// Programa que a guarda lê neste painel. O `az` só num painel do
+    /// Azure: num painel de cluster ele continua com as regras do Claude
+    /// Code, como antes.
+    fn program(&self, word: &str) -> Option<Tool> {
+        program(word).filter(|t| *t != Tool::Az || self.subscription.is_some())
+    }
+
     fn target_violation(&self, tool: Tool, call: &Call) -> Option<String> {
+        if tool == Tool::Az {
+            return self.az_violation(call);
+        }
+        let Some(context) = self.context.as_deref() else {
+            return Some(format!("este painel não está ligado a um cluster (está {}): kubectl e helm não são usados aqui", self.target()));
+        };
         if let Some(f) = call.flags.iter().find(|(f, _)| TARGET_FLAGS.contains(&f.as_str())) {
-            return Some(format!("'{}' troca o cluster ou a identidade; este painel está fixo no contexto '{}'", f.0, self.context));
+            return Some(format!("'{}' troca o cluster ou a identidade; este painel está fixo no contexto '{context}'", f.0));
         }
         for (f, v) in &call.flags {
-            if (f == "--context" || f == "--kube-context") && v.as_deref() != Some(self.context.as_str()) {
+            if (f == "--context" || f == "--kube-context") && v.as_deref() != Some(context) {
                 return Some(format!(
-                    "este painel está fixo no contexto '{}'; {f} {} foi bloqueado (não é preciso passar --context)",
-                    self.context,
+                    "este painel está fixo no contexto '{context}'; {f} {} foi bloqueado (não é preciso passar --context)",
                     v.as_deref().unwrap_or("(vazio)")
                 ));
             }
         }
         if tool == Tool::Kubectl && call.verb.as_deref() == Some("config") && call.sub.as_deref().is_some_and(|s| CONFIG_WRITE.contains(&s)) {
-            return Some(format!("'kubectl config {}' bloqueado: o contexto deste painel é fixo ('{}')", call.sub.as_deref().unwrap_or_default(), self.context));
+            return Some(format!("'kubectl config {}' bloqueado: o contexto deste painel é fixo ('{context}')", call.sub.as_deref().unwrap_or_default()));
         }
         None
     }
+
+    /// Assinatura fixa e opções proibidas do `az`. Todo comando de recurso
+    /// leva `--subscription` igual à do painel: sem ela, o `az` usaria a
+    /// assinatura padrão do usuário, que pode mudar no meio do trabalho.
+    fn az_violation(&self, call: &Call) -> Option<String> {
+        let sub = self.subscription.as_deref()?;
+        if let Some((f, _)) = call.flags.iter().find(|(f, _)| AZ_FORBIDDEN_FLAGS.contains(&f.as_str())) {
+            return Some(format!("'az ... {f}' bloqueado: grava arquivo, mostra a autenticação ou envia dados"));
+        }
+        let path = call.verb.as_deref().unwrap_or_default();
+        let given = call.flags.iter().find(|(f, _)| f == "--subscription").map(|(_, v)| v.as_deref().unwrap_or_default());
+        if let Some(v) = given {
+            if !v.eq_ignore_ascii_case(sub) {
+                return Some(format!("este painel está fixo na assinatura '{sub}'; --subscription {v} foi bloqueado"));
+            }
+        }
+        if path == "rest" {
+            let url = call.flags.iter().find(|(f, _)| matches!(f.as_str(), "--url" | "--uri" | "-u")).and_then(|(_, v)| v.as_deref());
+            return match url {
+                Some(u) if arm_url_in(u, sub) => None,
+                Some(u) => Some(format!("az rest só lê URLs do Resource Manager dentro da assinatura '{sub}' (/subscriptions/{sub}/...); '{u}' foi bloqueado")),
+                None => Some("az rest sem --url".into()),
+            };
+        }
+        // Só cobra a assinatura de quem seria aprovado: escrita e segredo
+        // recebem a mensagem deles (o agente não tenta de novo com a opção).
+        let needs_sub = call.read_only
+            && !call.reads_secret
+            && !path.is_empty()
+            && !matches!(path, "version" | "account list" | "account show")
+            && !call.flags.iter().any(|(f, _)| f == "--help" || f == "-h");
+        if needs_sub && given.is_none() {
+            return Some(format!("inclua --subscription {sub} no comando: este painel está fixo nessa assinatura"));
+        }
+        None
+    }
+
+    /// O comando inteiro só lê com as ferramentas que este painel usa,
+    /// talvez filtrado por `grep`, `jq`... Sem substituição,
+    /// redirecionamento nem script: nesses casos a guarda não aprova e
+    /// decidem as regras do Claude Code.
+    ///
+    /// Os separadores (`;`, `|`, `&`, nova linha) só contam fora de aspas: em
+    /// `Select-String -Pattern "a|b"` o `|` é texto. Uma linha que é só texto
+    /// (`"=====YAML"` no PowerShell) ou `echo` de texto também é inofensiva:
+    /// agentes usam isso para separar a saída de vários comandos.
+    fn only_reads(&self, cmd: &str) -> bool {
+        if cmd.contains(['$', '`', '>', '<']) || cmd.len() > 4000 {
+            return false;
+        }
+        let Some(segments) = split_unquoted(cmd) else { return false };
+        let mut saw_tool = false;
+        for seg in &segments {
+            if is_text_literal(seg) {
+                continue;
+            }
+            let w = words(seg);
+            let Some(first) = w.first() else { continue };
+            if let Some(tool) = self.program(first) {
+                if !parse_call(tool, &w[1..]).read_only {
+                    return false;
+                }
+                saw_tool = true;
+            } else if !SAFE_FILTERS.contains(&first.to_ascii_lowercase().as_str()) {
+                return false;
+            }
+        }
+        saw_tool
+    }
+}
+
+/// URL do `az rest` (relativa ou em management.azure.com) dentro da
+/// assinatura: `/subscriptions/<id>` seguido de `/`, `?` ou fim.
+fn arm_url_in(url: &str, sub: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let path = lower.strip_prefix("https://management.azure.com").unwrap_or(&lower);
+    let prefix = format!("/subscriptions/{}", sub.to_ascii_lowercase());
+    !path.contains("..") && path.strip_prefix(&prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']))
 }
 
 fn kube_dir_reason() -> String {
@@ -345,13 +495,16 @@ fn sets_kubeconfig(words: &[String]) -> Option<String> {
 enum Tool {
     Kubectl,
     Helm,
+    Az,
 }
 
 fn program(word: &str) -> Option<Tool> {
     let base = word.rsplit(['/', '\\']).next().unwrap_or(word).to_ascii_lowercase();
-    match base.strip_suffix(".exe").unwrap_or(&base) {
+    let base = base.strip_suffix(".exe").or_else(|| base.strip_suffix(".cmd")).unwrap_or(&base);
+    match base {
         "kubectl" => Some(Tool::Kubectl),
         "helm" => Some(Tool::Helm),
+        "az" => Some(Tool::Az),
         _ => None,
     }
 }
@@ -367,7 +520,11 @@ struct Call {
 
 impl Call {
     fn describe(&self, tool: Tool) -> String {
-        let name = if tool == Tool::Kubectl { "kubectl" } else { "helm" };
+        let name = match tool {
+            Tool::Kubectl => "kubectl",
+            Tool::Helm => "helm",
+            Tool::Az => "az",
+        };
         match (&self.verb, &self.sub) {
             (Some(v), Some(s)) => format!("{name} {v} {s}"),
             (Some(v), None) => format!("{name} {v}"),
@@ -379,6 +536,9 @@ impl Call {
 /// Lê um kubectl/helm a partir das palavras seguintes. As opções valem até o
 /// fim do texto (ou o próximo kubectl/helm): `kubectl get pods --context x`.
 fn parse_call(tool: Tool, rest: &[String]) -> Call {
+    if tool == Tool::Az {
+        return parse_az(rest);
+    }
     let mut call = Call::default();
     let mut positional = Vec::new();
     let mut i = 0;
@@ -407,7 +567,7 @@ fn parse_call(tool: Tool, rest: &[String]) -> Call {
     call.verb = positional.first().cloned();
     let (read, read_sub) = match tool {
         Tool::Kubectl => (KUBECTL_READ, KUBECTL_READ_SUB),
-        Tool::Helm => (HELM_READ, HELM_READ_SUB),
+        _ => (HELM_READ, HELM_READ_SUB),
     };
     call.read_only = match call.verb.as_deref() {
         None => true, // só opções: --help, --version
@@ -438,6 +598,64 @@ fn parse_call(tool: Tool, rest: &[String]) -> Call {
     call
 }
 
+/// Lê um `az`: o caminho (`network nsg rule list`) são as palavras antes da
+/// primeira opção; o caminho inteiro vai em `verb`. Só lê:
+/// - `<grupo...> list|show`, sem palavra de segredo no caminho;
+/// - `version`, `--version`, ajuda (`--help`/`-h`);
+/// - `rest` com `--method get` (ou sem `--method`, que é GET); a URL é
+///   conferida em `Guard::az_violation`.
+///
+/// `storage` só no plano de gerenciamento (`storage account ...`): os
+/// comandos de blob, fila e tabela buscam a chave da conta sozinhos.
+/// `keyvault` só o próprio cofre (`keyvault list|show`), não o que há nele.
+fn parse_az(rest: &[String]) -> Call {
+    let mut call = Call::default();
+    let mut path = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let w = &rest[i];
+        if program(w).is_some() {
+            break;
+        }
+        if w.starts_with('-') && w.len() > 1 {
+            let (name, value) = match w.split_once('=') {
+                Some((n, v)) => (n.to_string(), Some(v.to_string())),
+                None if AZ_BOOL_FLAGS.contains(&w.as_str()) => (w.clone(), None),
+                None => {
+                    let next = rest.get(i + 1).filter(|n| !n.starts_with('-') && program(n).is_none()).cloned();
+                    if next.is_some() {
+                        i += 1;
+                    }
+                    (w.clone(), next)
+                }
+            };
+            call.flags.push((name, value));
+        } else if call.flags.is_empty() && w != "=" {
+            path.push(w.to_ascii_lowercase());
+        }
+        i += 1;
+    }
+    let p: Vec<&str> = path.iter().map(String::as_str).collect();
+    let flag = |n: &[&str]| call.flags.iter().find(|(f, _)| n.contains(&f.as_str()));
+    let help = flag(&["--help", "-h"]).is_some();
+    let secret = p.iter().any(|w| AZ_SECRET_WORDS.contains(w) || AZ_SECRET_PARTS.iter().any(|s| w.contains(s)));
+    let data_plane = match p.first() {
+        Some(&"storage") => p.get(1) != Some(&"account"),
+        Some(&"keyvault") => p.len() != 2,
+        _ => false,
+    };
+    call.read_only = match p.as_slice() {
+        [] => true, // só opções: --version, --help
+        _ if help => true,
+        ["version"] => true,
+        ["rest"] => flag(&["--method", "-m"]).is_none_or(|(_, v)| v.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("get"))),
+        [.., verb] => AZ_READ_VERBS.contains(verb) && !data_plane,
+    };
+    call.reads_secret = secret && !help;
+    call.verb = (!p.is_empty()).then(|| p.join(" "));
+    call
+}
+
 /// Palavras do comando, sem aspas nem operadores: `sh -c 'kubectl delete x'`
 /// vira `sh -c kubectl delete x`, e o kubectl de dentro é visto.
 fn words(cmd: &str) -> Vec<String> {
@@ -445,38 +663,6 @@ fn words(cmd: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect()
-}
-
-/// O comando inteiro é só kubectl/helm de leitura, talvez filtrado por
-/// `grep`, `jq`... Sem substituição, redirecionamento nem script: nesses
-/// casos a guarda não aprova e decidem as regras do Claude Code.
-///
-/// Os separadores (`;`, `|`, `&`, nova linha) só contam fora de aspas: em
-/// `Select-String -Pattern "a|b"` o `|` é texto. Uma linha que é só texto
-/// (`"=====YAML"` no PowerShell) ou `echo` de texto também é inofensiva:
-/// agentes usam isso para separar a saída de vários comandos.
-fn only_reads(cmd: &str) -> bool {
-    if cmd.contains(['$', '`', '>', '<']) || cmd.len() > 4000 {
-        return false;
-    }
-    let Some(segments) = split_unquoted(cmd) else { return false };
-    let mut saw_kube = false;
-    for seg in &segments {
-        if is_text_literal(seg) {
-            continue;
-        }
-        let w = words(seg);
-        let Some(first) = w.first() else { continue };
-        if let Some(tool) = program(first) {
-            if !parse_call(tool, &w[1..]).read_only {
-                return false;
-            }
-            saw_kube = true;
-        } else if !SAFE_FILTERS.contains(&first.to_ascii_lowercase().as_str()) {
-            return false;
-        }
-    }
-    saw_kube
 }
 
 /// Programas que executam texto como código (ou outro programa). Com um
@@ -579,10 +765,12 @@ pub fn settings_permissions(profile: Profile) -> Value {
     match profile {
         // dontAsk nega o que não está liberado; o deny cobre regras "allow"
         // amplas que o usuário tenha nos settings dele (deny vence allow).
+        // Os comandos de leitura do `az` não entram no allow: quem aprova é
+        // a guarda, que confere a assinatura; o deny do `az` é reforço.
         Profile::Leitura => json!({
             "permissions": {
                 "allow": allow,
-                "deny": rules(&write_commands()),
+                "deny": rules(&write_commands().into_iter().chain(AZ_WRITE.iter().map(|c| c.to_string())).collect::<Vec<_>>()),
                 "disableBypassPermissionsMode": "disable",
                 "disableAutoMode": "disable"
             }
@@ -624,12 +812,151 @@ pub fn system_prompt(b: &KubeBinding) -> String {
     )
 }
 
+/// Prompt de sistema do agente preso a uma assinatura do Azure.
+pub fn azure_system_prompt(b: &AzureBinding) -> String {
+    format!(
+        "Você está trabalhando na assinatura do Azure '{name}' (id {id}), somente leitura, com o login do az do usuário. \
+         O Colmeia aprova só: az <grupo...> list e show com --subscription {id} em todo comando (ex.: az network nsg show --subscription {id} -g RG -n NOME), \
+         az account show, az version e az rest --method get com --url /subscriptions/{id}/... . \
+         Tudo que cria, altera, apaga, executa (invoke, run-command), troca a assinatura (account set, login) ou lê chaves, segredos, tokens, \
+         connection strings e appsettings é bloqueado; az storage só no plano de gerenciamento (az storage account ...) e az keyvault só list/show do cofre. \
+         Também são bloqueados --debug, --output-file e --body. Este painel não tem cluster Kubernetes: kubectl e helm são negados. \
+         Escreva cada comando az por extenso: pode encadeá-los com ; e filtrar com --query, | jq, | grep ou Select-String, mas laços, variáveis ($x) e redirecionamento (>) são negados. \
+         Nesta sessão não é possível criar nem editar arquivos: entregue tudo na resposta final.",
+        name = b.name,
+        id = b.subscription
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn guard(p: Profile) -> Guard {
-        Guard { profile: p, context: "aks-hml".into() }
+        Guard { profile: p, context: Some("aks-hml".into()), subscription: None }
+    }
+
+    const SUB: &str = "8a3e5c1f-0b2d-4e6a-9c7b-1d2e3f4a5b6c";
+
+    fn azure() -> Guard {
+        Guard { profile: Profile::Leitura, context: None, subscription: Some(SUB.into()) }
+    }
+
+    fn allowed(d: Option<Decision>) -> bool {
+        matches!(d, Some(Decision::Allow(_)))
+    }
+
+    #[test]
+    fn azure_aprova_list_show_e_rest_get_na_assinatura_fixa() {
+        let g = azure();
+        for cmd in [
+            format!("az network nsg list --subscription {SUB} -o json"),
+            format!("az network nsg rule list --subscription {SUB} -g RG --nsg-name app-nsg --query \"[?access=='Allow'].{{n:name,p:destinationPortRange}}\" -o table"),
+            format!("az postgres flexible-server firewall-rule list --subscription {SUB} -g RG --server-name db"),
+            format!("az postgres flexible-server show --subscription={SUB} -g RG -n db --query network"),
+            format!("az monitor activity-log list --subscription {SUB} --resource-group RG --offset 30d"),
+            format!("az storage account show --subscription {SUB} -g RG -n conta"),
+            format!("az keyvault show --subscription {SUB} -n cofre"),
+            format!("az rest --method get --url /subscriptions/{SUB}/providers/Microsoft.Network/publicIPAddresses?api-version=2023-09-01"),
+            format!("az rest --url https://management.azure.com/subscriptions/{SUB}/resourceGroups?api-version=2021-04-01 | jq '.value[].name'"),
+            format!("az vm list --subscription {SUB} -d; \"=====NICS\"; az network nic list --subscription {SUB} | Select-String -Pattern 'name|ip'"),
+            format!("C:\\az\\az.cmd group list --subscription {}", SUB.to_uppercase()),
+            "az account show".to_string(),
+            "az version".to_string(),
+            "az network nsg rule create --help".to_string(),
+        ] {
+            assert!(allowed(bash(&g, &cmd)), "{cmd}: {:?}", bash(&g, &cmd));
+        }
+    }
+
+    #[test]
+    fn azure_nega_escrita_troca_de_assinatura_e_opcoes_perigosas() {
+        let g = azure();
+        for cmd in [
+            format!("az network nsg rule delete --subscription {SUB} -g RG --nsg-name n -n r"),
+            format!("az network nsg rule update --subscription {SUB} -g RG --nsg-name n -n r --access Deny"),
+            format!("az postgres flexible-server firewall-rule create --subscription {SUB} -g RG -n db --rule-name x"),
+            format!("az vm run-command invoke --subscription {SUB} -g RG -n vm --command-id RunShellScript --scripts id"),
+            format!("az aks command invoke --subscription {SUB} -g RG -n aks --command 'kubectl get pods'"),
+            format!("az aks get-credentials --subscription {SUB} -g RG -n aks"),
+            format!("az rest --method post --url /subscriptions/{SUB}/providers/x"),
+            format!("az rest -m DELETE --url /subscriptions/{SUB}/resourceGroups/rg?api-version=2021-04-01"),
+            format!("az rest --url /subscriptions/{SUB}/x --body '{{}}'"),
+            "az rest --url /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups?api-version=2021-04-01".to_string(),
+            format!("az rest --url https://vault.azure.net/secrets/x?sub={SUB}"),
+            format!("az rest --url /subscriptions/{SUB}/../00000000-0000-0000-0000-000000000000"),
+            "az group list --subscription 00000000-0000-0000-0000-000000000000".to_string(),
+            "az group list".to_string(),
+            format!("az group list --subscription {SUB} --debug"),
+            format!("az group list --subscription {SUB} --output-file x.json"),
+            "az account set --subscription outra".to_string(),
+            "az account get-access-token".to_string(),
+            "az login".to_string(),
+            format!("sh -c 'az group delete --subscription {SUB} -n rg --yes'"),
+            format!("az group list --subscription {SUB} | xargs az group delete --subscription {SUB} -n"),
+            format!("az group list --subscription {SUB}; kubectl get pods"),
+        ] {
+            assert!(denied(bash(&g, &cmd)), "{cmd}: {:?}", bash(&g, &cmd));
+        }
+        // Variável ou redirecionamento: a guarda não aprova (dontAsk nega).
+        assert_eq!(bash(&g, &format!("az group list --subscription {SUB} > grupos.json")), None);
+        assert_eq!(bash(&g, &format!("az group list --subscription {SUB} --query $q")), None);
+        // Variável no lugar da assinatura: não bate com a fixa, negado.
+        assert!(denied(bash(&g, "az group list --subscription $s")));
+    }
+
+    #[test]
+    fn azure_nao_le_chaves_segredos_nem_dados_do_storage() {
+        let g = azure();
+        for cmd in [
+            "az storage account keys list",
+            "az storage account show-connection-string",
+            "az storage blob list --account-name conta -c dados",
+            "az storage container list --account-name conta",
+            "az keyvault secret show --vault-name cofre -n senha",
+            "az keyvault secret list --vault-name cofre",
+            "az keyvault key list --vault-name cofre",
+            "az webapp config appsettings list -g RG -n app",
+            "az webapp config connection-string list -g RG -n app",
+            "az functionapp keys list -g RG -n f",
+            "az acr credential show -n reg",
+            "az cosmosdb keys list -g RG -n c",
+            "az monitor app-insights api-key show -g RG --app a",
+            "az containerapp secret list -g RG -n c",
+            "az redis list-keys -g RG -n r",
+            "az ad sp credential list --id x",
+        ] {
+            let cmd = format!("{cmd} --subscription {SUB}");
+            assert!(denied(bash(&g, &cmd)), "{cmd}: {:?}", bash(&g, &cmd));
+        }
+        // A ajuda de um comando de segredo não mostra segredo.
+        assert!(allowed(bash(&g, "az keyvault secret show --help")));
+    }
+
+    #[test]
+    fn painel_de_cluster_continua_ignorando_o_az_e_o_do_azure_nao_tem_kubectl() {
+        // Num painel de cluster o `az` segue as regras do Claude Code, como antes.
+        for p in Profile::ALL {
+            assert_eq!(bash(&guard(p), "az group list"), None, "{p:?}");
+        }
+        assert!(allowed(bash(&guard(Profile::Leitura), "kubectl get pods")));
+        // No painel do Azure não há cluster.
+        let g = azure();
+        for cmd in ["kubectl get pods", "helm list -A", "kubectl.exe get ns"] {
+            let d = bash(&g, cmd);
+            assert!(matches!(&d, Some(Decision::Deny(r)) if r.contains("não está ligado a um cluster")), "{cmd}: {d:?}");
+        }
+        assert!(denied(g.check("Read", &json!({ "file_path": "C:\\Users\\u\\.kube\\config" }))));
+    }
+
+    #[test]
+    fn regras_de_leitura_reforcam_o_bloqueio_do_az() {
+        let deny = settings_permissions(Profile::Leitura)["permissions"]["deny"].as_array().unwrap().clone();
+        for r in ["Bash(az login)", "PowerShell(az account set *)", "Bash(az rest --method post *)", "Bash(az account get-access-token *)"] {
+            assert!(deny.contains(&json!(r)), "{r}");
+        }
+        let p = azure_system_prompt(&AzureBinding { subscription: SUB.into(), name: "Cliente".into() });
+        assert!(p.contains(&format!("--subscription {SUB}")) && p.contains("kubectl e helm são negados"), "{p}");
     }
 
     fn bash(g: &Guard, cmd: &str) -> Option<Decision> {

@@ -31,6 +31,8 @@ export interface PaneView {
   status: Status;
   /** Cluster ao qual o painel está preso. */
   kube: KubeBinding | null;
+  /** Assinatura do Azure à qual o painel está preso (sempre leitura). */
+  azure?: { subscription: string; name: string } | null;
   /** Arquivos com cara de credencial na pasta do painel. */
   credentials: string[];
 }

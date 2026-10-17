@@ -33,6 +33,9 @@ pub struct SavedPane {
     /// Cluster do painel; sessões antigas não têm o campo.
     #[serde(default)]
     pub kube: Option<crate::policy::KubeBinding>,
+    /// Assinatura do Azure do painel; sessões antigas não têm o campo.
+    #[serde(default)]
+    pub azure: Option<crate::policy::AzureBinding>,
     #[serde(default)]
     pub orchestrator: bool,
     /// Arquivo com a tela do shell (só no salvamento ao fechar).
@@ -274,6 +277,7 @@ mod tests {
             claude_session: None,
             permission_mode: None,
             kube: None,
+            azure: None,
             orchestrator: false,
             history_file: None,
         };

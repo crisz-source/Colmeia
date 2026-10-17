@@ -13,7 +13,7 @@ use colmeia_core::{resolve_program, PaneManager, SpawnSpec, Status};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::policy::{self, KubeBinding};
+use crate::policy::{self, AzureBinding, KubeBinding, Profile};
 use crate::{credscan, kube, paths, session};
 
 pub const MAX_PANES: usize = 16;
@@ -50,6 +50,9 @@ pub struct PaneMeta {
     pub permission_mode: Option<String>,
     /// Cluster ao qual o painel está preso (contexto, ambiente, perfil).
     pub kube: Option<KubeBinding>,
+    /// Assinatura do Azure à qual o painel está preso (sempre leitura).
+    #[serde(default)]
+    pub azure: Option<AzureBinding>,
     /// Arquivos com cara de credencial na pasta (só Claude).
     pub credentials: Vec<String>,
     /// Orquestrador de playbook (sem acesso direto ao cluster).
@@ -83,6 +86,8 @@ pub struct SpawnRequest {
     pub extra_args: Vec<String>,
     /// Prende o painel a um contexto do kubeconfig (já resolvido).
     pub kube: Option<KubeBinding>,
+    /// Prende o painel a uma assinatura do Azure (já resolvida); exclui `kube`.
+    pub azure: Option<AzureBinding>,
     /// Orquestrador de playbook: settings sem shell/edição/web, modo
     /// `dontAsk`, só o MCP do Colmeia (ver `playbooks.rs`).
     pub orchestrator: bool,
@@ -175,7 +180,11 @@ impl App {
         if self.free_slots() == 0 {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
-        let profile = req.kube.as_ref().map(|k| k.profile);
+        if req.kube.is_some() && req.azure.is_some() {
+            return Err("um painel fica preso a um cluster ou a uma assinatura do Azure, não aos dois".into());
+        }
+        // Painel do Azure é sempre leitura (`AzureBinding`).
+        let profile = req.kube.as_ref().map(|k| k.profile).or(req.azure.as_ref().map(|_| Profile::Leitura));
         // Painel preso a um cluster nunca fica sem modo explícito: o padrão
         // das sessões interativas do Claude Code é `auto`.
         let permission_mode = match (req.orchestrator, profile) {
@@ -201,6 +210,9 @@ impl App {
                 }
                 if let Some(k) = &req.kube {
                     a.extend(["--append-system-prompt".to_string(), policy::system_prompt(k)]);
+                }
+                if let Some(az) = &req.azure {
+                    a.extend(["--append-system-prompt".to_string(), policy::azure_system_prompt(az)]);
                 }
                 (claude_program()?, a)
             }
@@ -238,7 +250,19 @@ impl App {
                 ]);
                 Some(file)
             }
-            None => None,
+            None => match &req.azure {
+                Some(az) => {
+                    let file = kube::empty_kubeconfig()?;
+                    env.extend([
+                        ("KUBECONFIG".to_string(), file.display().to_string()),
+                        ("COLMEIA_AZ_SUBSCRIPTION".to_string(), az.subscription.clone()),
+                        ("COLMEIA_PROFILE".to_string(), Profile::Leitura.as_str().to_string()),
+                        ("COLMEIA_ENV".to_string(), "AZURE".to_string()),
+                    ]);
+                    Some(file)
+                }
+                None => None,
+            },
         };
         let credentials = if req.kind == Kind::Claude { self.credentials_in(&req.cwd) } else { vec![] };
         let spec = SpawnSpec {
@@ -280,6 +304,7 @@ impl App {
             claude_session: req.resume,
             permission_mode,
             kube: req.kube,
+            azure: req.azure,
             credentials,
             orchestrator: req.orchestrator,
             kubeconfig,
@@ -384,6 +409,7 @@ impl App {
                 claude_session: v.meta.claude_session,
                 permission_mode: v.meta.permission_mode,
                 kube: v.meta.kube,
+                azure: v.meta.azure,
                 orchestrator: v.meta.orchestrator,
                 history_file: None,
             })
@@ -443,7 +469,7 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
 ];
 
 /// Variáveis da política de cluster de um painel (lidas pelo `colmeia hook`).
-const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR", "COLMEIA_ORQUESTRADOR_ID"];
+const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_AZ_SUBSCRIPTION", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR", "COLMEIA_ORQUESTRADOR_ID"];
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).
