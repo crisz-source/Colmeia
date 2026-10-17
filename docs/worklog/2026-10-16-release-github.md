@@ -51,3 +51,9 @@ Pedido: publicar os instaladores com a F13 (a v0.1.0 é de antes dela).
 | 2 | sha256 do GitHub = local | ✅ setup `a8dede51…2214`, msi `36380072…56a1` |
 
 **Não coberto:** instalar a partir do download (roteiro, bloco 1, instala a partir do arquivo local, que é o mesmo).
+
+---
+
+## 2026-10-17: v0.2.1 (correção do Azure)
+
+Correção de `docs/worklog/2026-10-17-azure-real-utf8.md` (tag com acento quebrava IPs e NSGs). Versão 0.2.0 → 0.2.1 nos mesmos arquivos da v0.2.0. `cargo test --workspace`: 121 passaram. `target/release/colmeia-cli.exe auditar-azure` contra o Azure real: `0 P0 · 2 P1 · 4 P2`, sem leitura falhando. sha256: setup `912e14fc…22ae`, msi `655a12a8…82d4`.
