@@ -1,31 +1,50 @@
 # Manual do Colmeia
 
-Guia de uso, do zero até a auditoria agendada. Detalhes técnicos de cada
-parte: [REGRAS.md](REGRAS.md) (todas as regras e onde estão no código),
-[DEVOPS.md](DEVOPS.md) (segurança, auditoria, MCP),
+Guia de uso, do zero até a auditoria agendada com aviso no Teams. Versão de
+2026-10-17. Detalhes técnicos: [REGRAS.md](REGRAS.md) (todas as regras e onde
+estão no código), [DEVOPS.md](DEVOPS.md) (segurança, auditoria, MCP),
 [WINDOWS.md](WINDOWS.md) (compilar e testar no Windows),
 [ARQUITETURA.md](ARQUITETURA.md) (como funciona por dentro).
 
 ## 1. O que é
 
-Um app desktop que abre um grid de terminais reais (shell ou Claude Code) e
-deixa você operar clusters Kubernetes com agentes Claude:
+Um app desktop para auditar e operar **Kubernetes e Azure** com agentes
+Claude, sem risco de alterar o que não deve:
 
-- cada painel pode ficar **preso a um cluster** (KUBECONFIG próprio, etiqueta
-  PROD/HML/DEV, regras de permissão);
-- **playbooks** abrem um Claude orquestrador que distribui o trabalho entre
-  agentes de leitura;
-- a **auditoria** roda sem IA e sem janela (`colmeia-cli`), gera relatório em
-  Markdown e PDF e pode ser agendada.
+- **Auditoria somente leitura** de clusters Kubernetes e de assinaturas do
+  Azure, com relatório em Markdown e PDF, comparação com a rodada anterior e
+  **aviso por Teams ou e-mail** quando aparece algo grave novo. Roda sem IA e
+  sem janela (`colmeia-cli`), por isso pode ser agendada.
+- **Playbooks:** um clique abre um Claude orquestrador que distribui a
+  investigação entre agentes de leitura, cada um num terminal que você vê.
+- **Grid de terminais reais** (shell ou Claude Code). Cada painel pode ficar
+  **preso a um cluster**, com etiqueta PROD/HML/DEV e regras de permissão.
+
+O Colmeia não deixa um agente "ficar mais esperto": ele deixa o trabalho dos
+agentes **visível, limitado e registrado**.
 
 ## 2. Instalar (Windows)
 
-1. Pré-requisitos: Claude Code instalado e logado (`claude --version`),
-   `kubectl` no PATH, Edge (já vem no Windows; usado para gerar o PDF).
-2. Rode `Colmeia_0.1.0_x64-setup.exe` (em `target\release\bundle\nsis\`). O
-   SmartScreen avisa "Editor desconhecido": **Mais informações → Executar
-   assim mesmo**. Feche o Colmeia antes de instalar uma versão nova.
-3. Fica instalado em `%LOCALAPPDATA%\Colmeia\`: `colmeia.exe` (app) e
+Pré-requisitos:
+
+| Programa | Para quê | Obrigatório? |
+|---|---|---|
+| Claude Code, logado (`claude --version`) | painéis do Claude e playbooks | sim, para agentes |
+| `kubectl` no PATH | tudo de Kubernetes | sim, para Kubernetes |
+| Azure CLI (`az`), logado | auditoria do Azure | só para Azure |
+| Edge (já vem no Windows) | gerar o PDF dos relatórios | recomendado |
+| `curl` (já vem no Windows 10+) | aviso por Teams/e-mail | só para avisos |
+
+Instalação:
+
+1. Baixe o `Colmeia_<versão>_x64-setup.exe` em
+   [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório
+   é privado: precisa de acesso), ou gere com `npm run tauri build` (fica em
+   `target\release\bundle\nsis\`).
+2. **Feche o Colmeia** antes de instalar uma versão nova.
+3. Rode o instalador. O SmartScreen avisa "Editor desconhecido" (o
+   instalador não é assinado): **Mais informações → Executar assim mesmo**.
+4. Fica em `%LOCALAPPDATA%\Colmeia\`: `colmeia.exe` (o app) e
    `colmeia-cli.exe` (linha de comando).
 
 Conferir a instalação (deve imprimir a ajuda e `0`):
@@ -34,20 +53,25 @@ Conferir a instalação (deve imprimir a ajuda e `0`):
 & "$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe" --help; $LASTEXITCODE
 ```
 
+Se o atalho continuar com o ícone antigo depois de atualizar, é o cache de
+ícones do Windows: rode `ie4uinit.exe -show`.
+
 Linux: `npm install && npm run tauri build` gera o `.deb`; lá o próprio
 `colmeia` faz o papel do `colmeia-cli`.
 
-## 3. Preparar o acesso ao cluster (uma vez por cluster)
+## 3. Preparar o acesso
 
-Use um **usuário somente leitura**. É a única proteção que o cluster garante
-sozinho: mesmo que um agente tente escrever, o API Server recusa.
+### 3.1 Cluster Kubernetes (uma vez por cluster)
+
+Use um **usuário somente leitura**. É a única proteção que o próprio cluster
+garante: mesmo que um agente tente escrever, o API Server recusa.
 
 ```powershell
-# 1. Com um usuário administrador, cria a ServiceAccount de leitura:
-kubectl --context aks-app-hml-admin apply -f docs/k8s/colmeia-leitura.yaml
+# 1. Com um usuário administrador, cria (ou atualiza) a ServiceAccount de leitura:
+kubectl --context aks-app-hml apply -f docs/k8s/colmeia-leitura.yaml
 
 # 2. Token de 8 h e um contexto de leitura no seu kubeconfig:
-$TOKEN = kubectl --context aks-app-hml-admin -n colmeia create token colmeia-leitura --duration=8h
+$TOKEN = kubectl --context aks-app-hml -n colmeia create token colmeia-leitura --duration=8h
 kubectl config set-credentials colmeia-leitura-hml --token="$TOKEN"
 kubectl config set-context aks-app-hml-leitura --cluster=aks-app-hml --user=colmeia-leitura-hml
 
@@ -56,13 +80,32 @@ kubectl --context aks-app-hml-leitura auth can-i delete pods -A
 kubectl --context aks-app-hml-leitura auth can-i get secrets -A
 ```
 
+O YAML dá o papel `view` do Kubernetes (lê quase tudo, **nunca Secrets**) e
+mais a leitura de nós, métricas, Argo CD, Flux, **Traefik, ServiceMonitor,
+KEDA, PVs e RBAC**. Se o cluster estiver com a versão antiga do YAML, a
+auditoria funciona, mas as verificações `trafego`, `monitoracao`, `escala`,
+`armazenamento` e `rbac` saem como **parciais** (seção 11). Reaplicar o YAML
+resolve; isso é uma escrita no cluster, feita uma vez por um administrador.
+
 O token vence em 8 h. Quando a auditoria der erro de autenticação, repita o
-passo 2 (só o `create token` e o `set-credentials`).
+passo 2.
 
 **Ambiente pelo nome do contexto:** `prod`/`prd` → PROD; `hml`, `homolog`,
-`stg`, `qa` → HML; `dev`, `local`, `kind`, `rancher-desktop` → DEV. Nome
-que não se encaixa conta como **PROD**. Dá para reclassificar na interface
+`stg`, `qa` → HML; `dev`, `local`, `kind`, `rancher-desktop` → DEV. Nome que
+não se encaixa conta como **PROD**. Dá para reclassificar na interface
 (Cluster → Ambiente).
+
+### 3.2 Azure
+
+```powershell
+az login
+az account show --query "{assinatura:name, id:id}" -o table
+```
+
+Basta o papel **Reader** na assinatura. O Colmeia só faz leituras (GET) e
+nunca pede chaves, senhas ou connection strings. Na cliente, o acesso
+condicional derruba o login a cada **2 horas**: quando a auditoria disser
+"login do Azure vencido", rode `az login` de novo.
 
 ## 4. A tela
 
@@ -70,7 +113,7 @@ Barra lateral, de cima para baixo:
 
 | Seção | Para que serve |
 |---|---|
-| **Cluster** | Escolhe o contexto. Todo terminal novo nasce preso a ele. Embaixo: **Ambiente** e **Perfil**. Ícone ao lado: abre a pasta do registro de auditoria. "Nenhum (sem cluster)" volta ao uso comum |
+| **Cluster** | Escolhe o contexto. Todo terminal novo nasce preso a ele. Embaixo: **Ambiente** e **Perfil**. O ícone ao lado abre a pasta do registro de auditoria. "Nenhum (sem cluster)" volta ao uso comum |
 | **Operação** | Os playbooks: Auditar cluster, Investigar incidente, Comparar ambientes, Certificados |
 | **Projetos** | **+** escolhe a pasta de trabalho (os agentes rodam nela e os relatórios saem nela). Mostra a árvore de arquivos |
 | **Shell / Claude** | Abre um terminal (pwsh, PowerShell, cmd, Git Bash) ou um Claude Code |
@@ -80,68 +123,57 @@ Barra lateral, de cima para baixo:
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 
 No grid: arraste a aba para dividir ou empilhar; ⧉ destaca o painel numa
-janela própria, sem reiniciar o processo. Ao fechar e abrir de novo, a
-**Sessão anterior** oferece **Restaurar** (mesmo layout, Claude retoma a
-conversa, painéis continuam presos ao mesmo cluster) ou **Começar do zero**.
+janela própria, sem reiniciar o processo. Ao abrir de novo, a **Sessão
+anterior** oferece **Restaurar** (mesmo layout, o Claude retoma a conversa,
+os painéis continuam presos ao mesmo cluster) ou **Começar do zero**.
 
 ## 5. Perfis de segurança
 
 | Perfil | O que o agente pode fazer | Onde |
 |---|---|---|
-| **leitura** | Só ler (`kubectl get/describe/logs/top`, `helm list/status/get`, ler arquivos). Qualquer outra coisa, inclusive `kubectl exec` e edição de arquivos, é negada sem perguntar | **Obrigatório em PROD**; padrão nos playbooks |
+| **leitura** | Só ler (`kubectl get/describe/logs/top`, `helm list/status/get`, ler arquivos). Qualquer outra coisa, inclusive `kubectl exec` e edição de arquivos, é negada sem perguntar | **Obrigatório em PROD**; sempre nos playbooks |
 | **aprovação** | Lê à vontade; o que altera **pede você** (o painel fica "precisa de você") | Padrão em HML |
 | **livre** | Sem restrição de comando, mas continua preso ao cluster | Padrão em DEV |
 
 Em qualquer perfil fica bloqueado: trocar de cluster (`--context` de outro,
 `--kubeconfig`, `--server`, `--token`, `--as`, `config use-context`), mudar
-`KUBECONFIG` e ler `~/.kube`.
+`KUBECONFIG`, ler `~/.kube` e ler o conteúdo de Secrets.
 
 Se a pasta do projeto tiver arquivos com cara de credencial (`*.pem`,
 `*.key`, `.env`, `kubeconfig`...), aparece um aviso amarelo. **Não rode
 agentes numa pasta com chaves**: use uma pasta limpa, por exemplo
 `C:\Users\<você>\colmeia-auditorias`.
 
-## 6. Usos do dia a dia
+## 6. Playbooks (seção Operação)
 
-### 6.1 Auditar um cluster (com agentes)
-1. **Projetos → +** → uma pasta limpa.
-2. **Cluster** → `aks-app-hml-leitura`.
-3. **Operação → Auditar cluster.**
+Antes de qualquer playbook: **Projetos → +** (uma pasta limpa) e **Cluster**
+(de preferência o contexto de leitura).
 
-O orquestrador roda a auditoria, agrupa os achados P0/P1 que têm a mesma
-causa e abre até 4 agentes de leitura (um por grupo; primeiro o que derruba o
-serviço, depois segurança) para achar a causa. Termina com um resumo
-priorizado, cada causa marcada como **confirmada** ou **hipótese**. Sem P0 nem
-P1, não abre agentes. Você acompanha os agentes no grid. O relatório fica em
-`<pasta>\colmeia-relatorios\k8s-<contexto>.md` e `.pdf`.
+| Playbook | O que faz | Agentes (no máximo) |
+|---|---|---|
+| **Auditar cluster** | roda a auditoria, agrupa os P0/P1 que têm a mesma causa e abre um agente por grupo para achar a causa (primeiro o que derruba o serviço, depois segurança). Sem P0 nem P1, não abre agentes | 4 |
+| **Investigar incidente** | pede o sintoma (ex.: *"php-worker reiniciando desde 14h e fila crescendo"*) e abre um agente por hipótese: pods/eventos, rede, recursos/nós, mudanças recentes | 4 |
+| **Comparar ambientes** | pede o 2º contexto; compara os dois e abre agentes para explicar o impacto das diferenças relevantes | 3 |
+| **Certificados** | vencimento dos `Certificate` do cert-manager e Ingress com TLS fora dele | 1 |
 
-Regras de todos os playbooks: se a leitura falhar (token vencido,
-`Forbidden`), o orquestrador para e pede para renovar o acesso, em vez de
-dizer que o cluster está bem; nunca passa de 4 agentes; só recomenda o
-comando de correção; e, em recurso gerenciado pelo Argo CD ou Flux, recomenda
-a mudança no Git (alterar direto no cluster é desfeito na sincronização).
+O teto de agentes é **imposto pelo app**: se o orquestrador pedir mais, o
+pedido é recusado antes de abrir qualquer painel. O orquestrador não tem
+acesso direto ao cluster (sem shell, sem edição), e todo agente que ele abre
+é de **leitura**. O resultado é um resumo priorizado, com cada causa marcada
+como **confirmada** (com evidência) ou **hipótese**, e os comandos de
+correção **sugeridos**: nada é aplicado. Em recurso gerenciado pelo Argo CD
+ou Flux, a recomendação é mudar no Git (mudança direta no cluster é desfeita
+na sincronização).
 
-### 6.2 Investigar um incidente
-**Operação → Investigar incidente** → descreva o sintoma ("O que está
-acontecendo?", ex.: *"php-worker reiniciando desde 14h e fila crescendo"*).
-São abertos até 4 agentes, uma hipótese cada (pods/eventos, rede,
-recursos/nós, mudanças recentes). O resultado traz a causa provável, as
-evidências, as hipóteses descartadas e os comandos **sugeridos** (nada é
-aplicado).
+Se a leitura falhar (token vencido, `Forbidden` geral), o orquestrador para e
+pede para renovar o acesso, em vez de dizer que o cluster está bem.
 
-### 6.3 Comparar PROD × HML
-**Operação → Comparar ambientes** → escolha o 2º contexto. Sai uma tabela
-diferença / risco / recomendação e o arquivo
-`comparacao-<a>-x-<b>.md`/`.pdf`. Para comparar com a PROD, a PROD também
-precisa de um contexto de leitura (seção 3).
+## 7. Pedir ao Claude com suas palavras (MCP)
 
-### 6.4 Certificados
-**Operação → Certificados**: vencimento dos `Certificate` do cert-manager
-(< 14 dias P0, < 30 P1, < 60 P2) e Ingress com TLS fora do cert-manager.
-
-### 6.5 Pedir ao Claude com suas palavras (MCP)
 1. Rodapé → **Conectar ao Claude Code** (uma vez).
-2. Numa sessão **nova** do Claude (dentro ou fora do Colmeia), peça, por exemplo:
+2. Numa sessão **nova** do Claude (dentro ou fora do Colmeia), peça.
+
+Exemplos:
 
 ```
 Usando o Colmeia, rode k8s_audit no contexto aks-app-hml-leitura. Depois abra
@@ -149,68 +181,168 @@ um agente por achado P0/P1 (kube_context aks-app-hml-leitura, profile leitura)
 para investigar a causa, e junte tudo num resumo priorizado.
 ```
 
-Ferramentas disponíveis: `spawn_agents`, `wait_for_agents`,
-`read_agent_result`, `send_to_agent`, `list_agents`, `close_agent`,
-`k8s_contexts`, `k8s_audit`, `k8s_compare`.
+```
+Usando o Colmeia, rode azure_audit e me diga quais discos e IPs parados
+estão custando dinheiro e quais NSGs estão abertos para a Internet.
+```
 
-### 6.6 Terminal comum
-Escolha o cluster (ou "Nenhum") e clique em **Shell**. Um shell preso ao HML
-tem o próprio KUBECONFIG: `kubectl get pods -A` já cai no HML, e um
-`use-context` não afeta os outros painéis.
+Ferramentas: `spawn_agents`, `wait_for_agents`, `read_agent_result`,
+`send_to_agent`, `list_agents`, `close_agent`, `k8s_contexts`, `k8s_audit`,
+`k8s_compare`, `azure_audit`. As de auditoria funcionam com o app fechado.
 
-## 7. Auditoria pela linha de comando
+**Terminal comum:** escolha o cluster (ou "Nenhum") e clique em **Shell**. Um
+shell preso ao HML tem o próprio KUBECONFIG: `kubectl get pods -A` já cai no
+HML, e um `use-context` não afeta os outros painéis.
 
-Sem janela e sem IA, em ~5 s:
+## 8. Auditoria pela linha de comando
+
+Sem janela e sem IA, em poucos segundos:
 
 ```powershell
 $cli = "$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe"
-& $cli auditar --contexto aks-app-hml-leitura --pasta C:\Users\<você>\colmeia-auditorias
+$pasta = "C:\Users\<você>\colmeia-auditorias"
+
+& $cli auditar --contexto aks-app-hml-leitura --pasta $pasta
 & $cli auditar --contexto aks-app-hml-leitura --verificacoes pods,eventos --sem-salvar
+& $cli auditar-azure --pasta $pasta
+& $cli auditar-azure --assinatura Cliente --verificacoes nsg,postgres
 & $cli comparar aks-app-prod-leitura aks-app-hml-leitura --namespaces default,rabbitmq
 ```
 
 | Opção | Efeito |
 |---|---|
 | `--pasta <dir>` | onde criar `colmeia-relatorios\` (padrão: pasta atual) |
-| `--verificacoes a,b` | só algumas: `pods`, `recursos`, `seguranca`, `rede`, `disponibilidade`, `certificados`, `eventos`, `armazenamento`, `escala`, `jobs` |
-| `--incluir-sistema` | inclui `kube-*`/`cattle-*` nas verificações de boas práticas |
+| `--verificacoes a,b` | só algumas (tabelas abaixo) |
+| `--incluir-sistema` | Kubernetes: inclui `kube-*`/`cattle-*` nas verificações de boas práticas |
+| `--assinatura <id ou nome>` | Azure: outra assinatura (padrão: a do `az account show`) |
 | `--sem-salvar` | só imprime, não grava relatório |
+| `--avisar teams,email` | avisa o resultado (seção 9) |
+| `--avisar-quando <problemas ou sempre>` | quando avisar (padrão: `problemas`) |
 
-**Código de saída:** `0` sem P0/P1 · `1` há P1 · `2` há P0 · `3` erro,
-inclusive leitura que falhou (token vencido, `Forbidden`). Nesse caso o
-resumo e o relatório dizem **AUDITORIA INCOMPLETA** e a rodada não entra
-no histórico.
-Comparar: `0` iguais · `1` há diferenças · `3` erro.
+**Verificações de Kubernetes:**
 
-### Agendar (toda segunda às 7h)
+| Verificação | O que olha |
+|---|---|
+| `pods` | CrashLoopBackOff, ImagePull, OOMKilled, Pending > 5 min, muitos reinícios; nós fora ou sob pressão |
+| `recursos` | sem requests/limits; uso real × request; nó sem folga para agendar |
+| `seguranca` | credencial em texto puro (o valor nunca aparece), privilegiado, acesso ao host, root, imagem `:latest` |
+| `rede` | Service sem pods ou com pods não prontos; Ingress para Service inexistente; namespaces sem NetworkPolicy |
+| `trafego` | IngressRoute do Traefik apontando para Service inexistente ou sem pod pronto |
+| `monitoracao` | ServiceMonitor/PodMonitor que não casa com nada (a métrica e o alerta param) ou com porta errada |
+| `disponibilidade` | nenhuma réplica, réplica única, sem PDB, réplicas num nó só, nó em cordon |
+| `certificados` | cert-manager: vencido ou vencendo, não pronto |
+| `eventos` | Warnings da última hora (FailedScheduling, FailedMount, Evicted...) |
+| `armazenamento` | PVC perdido ou pendente; PV liberado (disco ainda cobrado), com falha ou parado |
+| `escala` | HPA no máximo ou sem métrica; KEDA com alvo inexistente, não pronto, pausado ou disputando com outro HPA |
+| `jobs` | CronJob com última execução falha, suspenso; Job avulso falho |
+| `rbac` | cluster-admin dado a quem não é do sistema; papel curinga em uso; permissão na ServiceAccount `default` |
+
+**Verificações do Azure:**
+
+| Verificação | O que olha |
+|---|---|
+| `discos` | disco não anexado a nenhuma VM (custo todo mês) |
+| `ips` | IP público sem uso |
+| `nsg` | regra de entrada aberta para a Internet em porta de administração ou banco (22, 3389, 5432, 3306, 1433, 6379, 5672, 9200...) ou em todas as portas |
+| `postgres` | aberto para a Internet inteira, "Allow Azure services", backup < 7 dias, sem alta disponibilidade, fora do estado pronto |
+| `storage` | HTTP sem TLS, contêiner público permitido, TLS antigo, aceita qualquer rede |
+
+**Código de saída:** `0` sem P0/P1 · `1` há P1 · `2` há P0 · `3` erro:
+leitura que falhou (token vencido, login do Azure vencido), configuração de
+aviso faltando ou aviso que não saiu. Leitura que falhou deixa o resumo e o
+relatório marcados como **AUDITORIA INCOMPLETA**, e a rodada não entra no
+histórico. Comparar: `0` iguais · `1` há diferenças · `3` erro.
+
+## 9. Aviso por Teams ou e-mail
+
+Por padrão o Colmeia só avisa quando há **P0/P1 novo ou que piorou desde a
+rodada anterior**, ou quando a auditoria ficou **incompleta** (na primeira
+rodada, qualquer P0/P1). A auditoria semanal não manda o mesmo problema toda
+semana. `--avisar-quando sempre` avisa toda rodada (bom para testar).
+
+A mensagem traz o resumo, os P0/P1 novos (até 10) e o caminho do relatório.
+As evidências ficam só no relatório.
+
+**Teams:**
+
+1. No canal do Teams: **⋯ → Workflows**, modelo **"Postar em um canal quando
+   uma solicitação de webhook for recebida"** (em inglês: *Post to a channel
+   when a webhook request is received*).
+2. Dê um nome, escolha a equipe e o canal e copie a **URL** gerada.
+3. Guarde a URL numa variável de ambiente do seu usuário (a URL já é a
+   senha: não a coloque em script nem em e-mail).
+
+```powershell
+setx COLMEIA_TEAMS_WEBHOOK "https://...a URL copiada..."
+```
+
+**E-mail (SMTP):**
+
+```powershell
+setx COLMEIA_SMTP_URL "smtp://smtp.office365.com:587"
+setx COLMEIA_SMTP_USUARIO "conta@empresa.com.br"
+setx COLMEIA_SMTP_SENHA "a senha ou senha de app"
+setx COLMEIA_EMAIL_DE "conta@empresa.com.br"
+setx COLMEIA_EMAIL_PARA "conta@empresa.com.br, conta@empresa.com.br"
+```
+
+O `setx` vale para terminais abertos **depois** dele. Testar:
+
+```powershell
+& $cli auditar --contexto aks-app-hml-leitura --pasta $pasta --avisar teams,email --avisar-quando sempre
+```
+
+Deve imprimir `Aviso enviado por Teams` e `Aviso enviado por e-mail`. Se
+faltar variável, o comando para **antes** de auditar e diz qual falta. Se o
+envio falhar, sai `AVISO POR ... FALHOU` com o motivo e código `3`. O
+Colmeia entrega a URL e a senha ao `curl` pela entrada padrão, nunca pela
+linha de comando.
+
+## 10. Agendar (toda segunda às 7h)
+
 ```powershell
 schtasks /Create /TN "Colmeia auditoria HML" /SC WEEKLY /D MON /ST 07:00 `
-  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-app-hml-leitura --pasta C:\auditorias"
+  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-app-hml-leitura --pasta C:\colmeia-auditorias --avisar teams"
 ```
-Atenção: com o token de 8 h da seção 3, a tarefa agendada sai com código 3
-(auditoria incompleta) se o token tiver vencido. Para agendar, é preciso um token de duração maior
-ou renová-lo antes da execução.
 
-## 8. Ler o relatório
+Cuidados:
 
-- **Um arquivo por cluster**, sempre o atual: `k8s-<contexto>.md` e `.pdf`.
-  O JSON de cada rodada fica em `historico\` e serve só para a comparação.
+- **Token do cluster:** o de 8 h (seção 3.1) estará vencido na segunda de
+  manhã, e a tarefa sairá com código 3 e aviso de "auditoria INCOMPLETA".
+  Para agendar, use um token de duração maior (combine com quem administra o
+  cluster) ou renove antes.
+- **Azure:** com o login de 2 h da cliente, a auditoria do Azure não roda
+  sozinha. Para agendar, é preciso uma identidade que não dependa de você
+  logar (por exemplo, uma *service principal* com papel Reader), a combinar
+  com quem administra o Azure.
+- As variáveis do aviso precisam existir para o usuário que roda a tarefa.
+
+## 11. Ler o relatório
+
+- **Um arquivo por alvo, sempre o atual:** `k8s-<contexto>.md`/`.pdf` e
+  `azure-<assinatura>.md`/`.pdf`, em `<pasta>\colmeia-relatorios\`. O JSON
+  de cada rodada fica em `historico\` e serve só para a comparação.
 - **Severidade:** P0 = fora do ar ou prestes a cair; P1 = risco real, tratar
-  logo; P2 = boa prática.
+  logo; P2 = boa prática ou custo.
 - **"Desde a rodada anterior"** (a partir da 2ª auditoria): novos,
-  resolvidos, pioraram, melhoraram.
+  resolvidos, pioraram, melhoraram. Cada problema tem um nome fixo (`regra`),
+  então reescrever o texto de uma verificação não faz o problema reaparecer
+  como "novo".
+- **Verificações parciais:** quando o usuário de leitura não pode ler um tipo
+  (ex.: IngressRoute), o topo do relatório diz quais verificações ficaram
+  parciais e por quê. Elas ficam fora da comparação; o resto vale normalmente.
+- **"Não se aplica":** o cluster não tem a ferramenta (ex.: sem KEDA).
 - **Origem GitOps:** se o recurso vem do Argo CD, o achado diz o app, o
-  repositório, o caminho e se o `selfHeal` está ligado. Nesse caso a correção
-  vai para o Git; mudar à mão no cluster é desfeito.
+  repositório, o caminho e se o `selfHeal` está ligado. A correção vai para o
+  Git.
 - **Credenciais:** o relatório diz onde há senha em texto puro, nunca o valor.
-  Secrets nunca são lidos.
 
-## 9. Registro de auditoria
+## 12. Registro de auditoria
 
 Cada comando de cada agente vai para
-`%APPDATA%\Colmeia\auditoria\AAAA-MM-DD.jsonl`, com painel, contexto,
-perfil, comando e decisão da guarda (`aprovado`, `perguntar`, `negado`).
-Para ver o que foi negado hoje:
+`%APPDATA%\Colmeia\auditoria\AAAA-MM-DD.jsonl`, com painel, contexto, perfil,
+comando e decisão da guarda (`aprovado`, `perguntar`, `negado`). Senhas na
+linha de comando são mascaradas. Para ver o que foi negado hoje:
 
 ```powershell
 Get-Content "$env:APPDATA\Colmeia\auditoria\$(Get-Date -Format yyyy-MM-dd).jsonl" |
@@ -218,19 +350,29 @@ Get-Content "$env:APPDATA\Colmeia\auditoria\$(Get-Date -Format yyyy-MM-dd).jsonl
   Select-Object hora, contexto, entrada
 ```
 
-## 10. Problemas comuns
+## 13. Problemas comuns
 
 | Sintoma | O que fazer |
 |---|---|
-| Auditoria com erro de autenticação / `Unauthorized` | Token vencido: renovar (seção 3, passo 2) |
+| Auditoria com `Unauthorized` / "AUDITORIA INCOMPLETA" | Token do cluster vencido: renovar (seção 3.1, passo 2) |
+| "login do Azure vencido ou ausente" | `az login` |
+| "Verificações parciais: trafego, rbac..." | O cluster tem o YAML antigo: um administrador reaplica `docs/k8s/colmeia-leitura.yaml` |
+| "aviso por Teams pedido, mas COLMEIA_TEAMS_WEBHOOK não está definida" | `setx` (seção 9) e abrir um terminal novo |
+| `AVISO POR E-MAIL FALHOU: ... (67) Login denied` | usuário/senha do SMTP errados, ou a conta não permite SMTP autenticado |
+| Orquestrador diz que o playbook "permite no máximo N agentes" | Esperado: ele tentou passar do teto; os agentes já abertos seguem |
 | Agente "precisa de você" | Clique em **Ir**: ele espera permissão, uma pergunta ou "Do you trust this folder?" (só você responde) |
 | Status do Claude não muda | Hooks não chegam: ver "Pontos incertos" em [WINDOWS.md](WINDOWS.md) |
-| `colmeia-cli` não existe na pasta de instalação | Instalador antigo: reinstalar com o atual |
+| `colmeia-cli` não existe na pasta de instalação | Instalador antigo: reinstalar |
 | Saiu `.md` mas não `.pdf` | Edge/Chromium não encontrado; indicar em `COLMEIA_PDF_BROWSER` |
-| Agente de leitura não consegue ver X (`Forbidden`) | O `colmeia-leitura` não lê aquele tipo (ex.: IngressRoute, ServiceMonitor). Ampliar o YAML exige aprovação |
 | `kubectl exec` negado | Esperado no perfil leitura. Use aprovação, em HML, se for necessário |
+| Atalho com ícone antigo | `ie4uinit.exe -show` |
 
-## 11. O que ainda não existe
+## 14. O que ainda não existe
 
-Aviso por Teams/e-mail da auditoria agendada, Azure (custos, NSG) e teste no
-Linux da versão atual. Ver [ROADMAP-DEVOPS.md](ROADMAP-DEVOPS.md).
+- Custos e reservas do Azure (Cost Management).
+- Auditoria do Azure e avisos pela interface (hoje: linha de comando e MCP).
+- Validação na PROD (falta o usuário somente leitura lá) e teste no Linux da
+  versão atual.
+
+Ver [ROADMAP-DEVOPS.md](ROADMAP-DEVOPS.md) e
+[testar_oque_foi_feito_em_17-10-2026.md](testar_oque_foi_feito_em_17-10-2026.md).

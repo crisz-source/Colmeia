@@ -1,6 +1,6 @@
 # Colmeia
 
-**Agentes Claude para operar Kubernetes com segurança.** Escolha o cluster,
+**Agentes Claude para auditar e operar Kubernetes e Azure com segurança.** Escolha o cluster,
 clique em "Auditar cluster" ou "Investigar incidente", e o Colmeia abre um
 grid de agentes que investigam em paralelo, cada um preso àquele cluster e,
 em PROD, só em leitura. Você assiste a tudo ao vivo, aprova o que altera
@@ -10,9 +10,14 @@ algo, e cada comando fica registrado.
   como PROD); KUBECONFIG próprio por painel; guarda que lê o comando inteiro;
   registro de auditoria; RBAC somente leitura pronto para aplicar.
 - **Playbooks:** auditoria, incidente, comparação PROD × HML, certificados.
-- **Auditoria agendável:** `colmeia-cli auditar --contexto <ctx>` sai com código
-  pela gravidade (0/1/2), compara com a rodada anterior e gera o relatório
-  em Markdown e **PDF**.
+- **Auditoria agendável:** `colmeia-cli auditar --contexto <ctx>` (Kubernetes)
+  e `colmeia-cli auditar-azure` (Azure) saem com código pela gravidade
+  (0/1/2), comparam com a rodada anterior, geram o relatório em Markdown e
+  **PDF** e avisam por **Teams ou e-mail** quando aparece algo grave novo.
+
+> **Instalar no Windows:** baixe o `Colmeia_<versão>_x64-setup.exe` em
+> [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório é
+> privado: precisa de acesso). Passo a passo no [manual](docs/MANUAL.md).
 
 Por baixo, é um grid de terminais reais (PTY) para shells e Claude Code, que
 também serve para qualquer trabalho com vários agentes. App desktop em Tauri 2
@@ -64,8 +69,15 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
 - **Perfis:** leitura (o que altera é negado), aprovação (pede você),
   livre. **PROD só aceita leitura**; contexto de nome desconhecido conta
   como PROD.
-- **Auditoria somente leitura** (`k8s_audit`, `k8s_compare` no MCP), com
-  relatório em `colmeia-relatorios/` comparado à rodada anterior.
+- **Auditoria somente leitura** de Kubernetes (`k8s_audit`, `k8s_compare`)
+  e do **Azure** (`azure_audit`), pelo MCP ou por `colmeia-cli auditar` /
+  `auditar-azure`. Relatório em Markdown e PDF em `colmeia-relatorios/`,
+  comparado à rodada anterior por uma regra fixa por problema; recurso sem
+  permissão de leitura deixa só aquela verificação parcial.
+- **Aviso por Teams ou e-mail** da auditoria agendada, só quando aparece
+  P0/P1 novo ou que piorou.
+- **Playbooks** (Auditar, Incidente, Comparar, Certificados) com orquestrador
+  sem acesso direto ao cluster e teto de agentes imposto pelo app.
 - **Registro de auditoria** de cada comando dos agentes e **alerta de
   credenciais** na pasta. Detalhes e limites: [docs/DEVOPS.md](docs/DEVOPS.md).
 
@@ -94,7 +106,7 @@ Node.js 20+ e o [Claude Code](https://docs.claude.com/en/docs/claude-code) para 
 ```bash
 npm install
 npm run tauri dev          # desenvolvimento
-npm run tauri build        # gera o .deb em target/release/bundle/deb/
+npm run tauri build        # Linux: .deb em target/release/bundle/deb/; Windows: .exe e .msi em target\release\bundle\
 ```
 
 ## Testes

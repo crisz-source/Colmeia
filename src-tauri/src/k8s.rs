@@ -33,6 +33,12 @@ pub enum Severity {
 pub struct Finding {
     pub severidade: Severity,
     pub verificacao: String,
+    /// Identidade estável do problema (`pods.oomkilled`,
+    /// `disponibilidade.replicas`): mudar o texto do título não pode fazer
+    /// o mesmo achado sair como "resolvido + novo" na rodada seguinte.
+    /// Vazio nos relatórios gravados antes de existir.
+    #[serde(default)]
+    pub regra: String,
     pub titulo: String,
     /// `Kind ns/nome` (ou `Node nome`).
     pub recurso: String,
@@ -45,32 +51,71 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// Identidade entre rodadas: mesma verificação, mesmo problema, mesmo recurso.
+    /// Identidade entre rodadas: mesma regra, mesmo recurso.
     pub fn key(&self) -> String {
+        if self.regra.is_empty() {
+            self.legacy_key()
+        } else {
+            format!("{}|{}", self.regra, self.recurso)
+        }
+    }
+
+    /// Identidade de antes da `regra` (verificação, título, recurso): usada
+    /// para comparar com uma rodada gravada sem ela.
+    pub fn legacy_key(&self) -> String {
         format!("{}|{}|{}", self.verificacao, self.titulo, self.recurso)
     }
 }
 
 pub const CHECKS: &[&str] = &[
-    "pods", "recursos", "seguranca", "rede", "disponibilidade", "certificados", "eventos", "armazenamento", "escala", "jobs",
+    "pods", "recursos", "seguranca", "rede", "trafego", "monitoracao", "disponibilidade", "certificados", "eventos", "armazenamento", "escala", "jobs",
+    "rbac",
 ];
+
+/// IngressRoute do Traefik: `traefik.io` (v3) e `traefik.containo.us` (v2).
+const TRAEFIK_ROUTES: [&str; 2] = ["ingressroutes.traefik.io", "ingressroutes.traefik.containo.us"];
+const SERVICE_MONITORS: &str = "servicemonitors.monitoring.coreos.com";
+const POD_MONITORS: &str = "podmonitors.monitoring.coreos.com";
+const SCALED_OBJECTS: &str = "scaledobjects.keda.sh";
 
 /// Recursos lidos por verificação. Nunca `secrets`.
 fn resources_for(check: &str) -> &'static [&'static str] {
     match check {
-        "pods" => &["pods", "nodes"],
+        // jobs: o dono de um pod de Job é o CronJob (`pod_owner_label`).
+        "pods" => &["pods", "nodes", "jobs"],
         "recursos" => &["deployments", "statefulsets", "daemonsets", "pods", "nodes", "top"],
         "seguranca" => &["deployments", "statefulsets", "daemonsets", "pods", "cronjobs"],
         "rede" => &["services", "endpointslices", "ingresses", "networkpolicies", "namespaces", "pods"],
+        "trafego" => &["ingressroutes.traefik.io", "ingressroutes.traefik.containo.us", "services", "endpointslices", "pods"],
+        "monitoracao" => &["servicemonitors.monitoring.coreos.com", "podmonitors.monitoring.coreos.com", "services", "pods"],
         "disponibilidade" => &["deployments", "statefulsets", "daemonsets", "pods", "poddisruptionbudgets", "nodes"],
         "certificados" => &["certificates.cert-manager.io"],
         "eventos" => &["events", "pods", "jobs"],
-        "armazenamento" => &["persistentvolumeclaims"],
-        "escala" => &["horizontalpodautoscalers"],
+        "armazenamento" => &["persistentvolumeclaims", "persistentvolumes"],
+        "escala" => &["horizontalpodautoscalers", "scaledobjects.keda.sh", "deployments", "statefulsets"],
         "jobs" => &["jobs", "cronjobs"],
+        "rbac" => &["roles", "clusterroles", "rolebindings", "clusterrolebindings"],
         _ => &[],
     }
 }
+
+/// Recursos que o papel `view` do Kubernetes não lê (RBAC e PVs) ou que
+/// vêm de CRDs que nem todo cluster tem. Se faltar permissão, só as
+/// verificações que dependem deles ficam parciais; a rodada continua
+/// válida. A permissão está em `docs/k8s/colmeia-leitura.yaml`.
+const OPTIONAL: &[&str] = &[
+    "ingressroutes.traefik.io",
+    "ingressroutes.traefik.containo.us",
+    SERVICE_MONITORS,
+    POD_MONITORS,
+    SCALED_OBJECTS,
+    "certificates.cert-manager.io",
+    "roles",
+    "clusterroles",
+    "rolebindings",
+    "clusterrolebindings",
+    "persistentvolumes",
+];
 
 /// O que foi lido do cluster: `items` de cada `get -A -o json`, e o `top`.
 #[derive(Debug, Default)]
@@ -78,6 +123,10 @@ pub struct Snapshot {
     pub items: HashMap<String, Vec<Value>>,
     /// (namespace, pod) → (CPU em milicores, memória em bytes).
     pub usage: Option<HashMap<(String, String), (f64, f64)>>,
+    /// Recursos opcionais que existem mas não puderam ser lidos (motivo).
+    pub unread: BTreeMap<String, String>,
+    /// CRDs opcionais que o cluster não tem.
+    pub absent: BTreeSet<String>,
 }
 
 impl Snapshot {
@@ -86,8 +135,37 @@ impl Snapshot {
     }
 }
 
+/// O que foi auditado: muda o título, o nome do arquivo e o rodapé do
+/// relatório. Relatórios gravados antes do Azure não têm o campo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Alvo {
+    #[default]
+    Kubernetes,
+    Azure,
+}
+
+impl Alvo {
+    /// Início do nome do arquivo do relatório.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Alvo::Kubernetes => "k8s",
+            Alvo::Azure => "azure",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Alvo::Kubernetes => "Kubernetes",
+            Alvo::Azure => "Azure",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default)]
+    pub alvo: Alvo,
+    /// Contexto do kubeconfig, ou a assinatura do Azure.
     pub contexto: String,
     pub ambiente: String,
     pub gerado_em: String,
@@ -98,6 +176,10 @@ pub struct Report {
     pub observacoes: Vec<String>,
     /// Leituras que falharam (ex.: Forbidden).
     pub erros: Vec<String>,
+    /// Verificações que não puderam ler tudo (recurso opcional sem
+    /// permissão): ficam fora da comparação entre rodadas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parciais: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparacao: Option<crate::report::RoundDiff>,
 }
@@ -153,17 +235,53 @@ pub fn collect(program: &Path, context: &str, checks: &[String]) -> (Snapshot, V
                 Err(e) => errors.push(format!("{r}: resposta inválida do kubectl: {e}")),
             },
             (ARGO_APPS, Err(e)) => {
-                if !e.contains("the server doesn't have a resource type") {
+                if !is_absent(&e) {
                     notes.push(format!("Applications do Argo CD não lidas ({e}): a origem GitOps dos achados não é indicada"));
                 }
             }
-            ("certificates.cert-manager.io", Err(e)) if e.contains("the server doesn't have a resource type") => notes.push(
-                "cert-manager não encontrado: validade de certificados não verificada (o conteúdo de Secrets nunca é lido pelo Colmeia)".into(),
-            ),
+            (r, Err(e)) if OPTIONAL.contains(&r) => {
+                if is_absent(&e) {
+                    snap.absent.insert(r.to_string());
+                } else {
+                    snap.unread.insert(r.to_string(), e);
+                }
+            }
             (_, Err(e)) => errors.push(e),
         }
     }
     (snap, errors, notes)
+}
+
+/// O kubectl diz isto quando o CRD não está instalado no cluster.
+fn is_absent(err: &str) -> bool {
+    err.contains("the server doesn't have a resource type")
+}
+
+/// Ferramenta que cada verificação opcional pressupõe, para a nota "não se
+/// aplica" quando o cluster não a tem.
+fn absent_notes(checks: &[String], snap: &Snapshot) -> Vec<String> {
+    let all_absent = |rs: &[&str]| rs.iter().all(|r| snap.absent.contains(*r));
+    let mut out = Vec::new();
+    for c in checks {
+        let note = match c.as_str() {
+            "certificados" if all_absent(&["certificates.cert-manager.io"]) => {
+                "cert-manager não encontrado: validade de certificados não verificada (o conteúdo de Secrets nunca é lido pelo Colmeia)"
+            }
+            "trafego" if all_absent(&TRAEFIK_ROUTES) => "Traefik (IngressRoute) não encontrado: a verificação trafego não se aplica",
+            "monitoracao" if all_absent(&[SERVICE_MONITORS, POD_MONITORS]) => {
+                "Prometheus Operator (ServiceMonitor/PodMonitor) não encontrado: a verificação monitoracao não se aplica"
+            }
+            "escala" if all_absent(&[SCALED_OBJECTS]) => "KEDA não encontrado: só os HPAs foram verificados",
+            _ => continue,
+        };
+        out.push(note.to_string());
+    }
+    out
+}
+
+/// Verificações pedidas que dependem de um recurso opcional não lido.
+fn partial_checks(checks: &[String], snap: &Snapshot) -> Vec<String> {
+    checks.iter().filter(|c| resources_for(c).iter().any(|r| snap.unread.contains_key(*r))).cloned().collect()
 }
 
 /// Roda a auditoria completa num contexto.
@@ -191,6 +309,9 @@ pub fn build_report(context: &str, env: &str, checks: &[String], snap: &Snapshot
             "armazenamento" => achados.extend(check_storage(snap, opts)),
             "escala" => achados.extend(check_scaling(snap, opts)),
             "jobs" => achados.extend(check_jobs(snap, opts)),
+            "trafego" => achados.extend(check_traffic(snap, opts)),
+            "monitoracao" => achados.extend(check_monitoring(snap, opts)),
+            "rbac" => achados.extend(check_rbac(snap, opts)),
             _ => {}
         }
     }
@@ -199,11 +320,23 @@ pub fn build_report(context: &str, env: &str, checks: &[String], snap: &Snapshot
     if !opts.include_system {
         observacoes.push("namespaces de sistema (kube-*, cattle-*) ficam fora das verificações de boas práticas; problemas de pods e nós entram sempre".into());
     }
+    observacoes.extend(absent_notes(checks, snap));
+    let parciais = partial_checks(checks, snap);
+    for (r, e) in &snap.unread {
+        let afetadas: Vec<&str> = parciais.iter().filter(|c| resources_for(c).contains(&r.as_str())).map(String::as_str).collect();
+        if !afetadas.is_empty() {
+            observacoes.push(format!(
+                "{r} não lido ({e}): a verificação {} ficou parcial e fora da comparação entre rodadas; a permissão de leitura está em docs/k8s/colmeia-leitura.yaml",
+                afetadas.join(", ")
+            ));
+        }
+    }
     let mut resumo = BTreeMap::from([("P0".to_string(), 0), ("P1".to_string(), 0), ("P2".to_string(), 0)]);
     for f in &achados {
         *resumo.entry(format!("{:?}", f.severidade)).or_default() += 1;
     }
     Report {
+        alvo: Alvo::Kubernetes,
         contexto: context.to_string(),
         ambiente: env.to_string(),
         gerado_em: crate::auditlog::iso(opts.now),
@@ -212,6 +345,7 @@ pub fn build_report(context: &str, env: &str, checks: &[String], snap: &Snapshot
         achados,
         observacoes,
         erros,
+        parciais,
         comparacao: None,
     }
 }
@@ -239,8 +373,19 @@ fn res(kind: &str, v: &Value) -> String {
     }
 }
 
-fn finding(sev: Severity, check: &str, titulo: &str, recurso: String, evidencia: String, recomendacao: &str) -> Finding {
-    Finding { severidade: sev, verificacao: check.into(), titulo: titulo.into(), recurso, evidencia, recomendacao: recomendacao.into(), origem: None }
+/// `regra` é `<verificação>.<problema>`; a verificação sai do prefixo.
+pub(crate) fn finding(sev: Severity, regra: &str, titulo: &str, recurso: String, evidencia: String, recomendacao: &str) -> Finding {
+    let check = regra.split('.').next().unwrap_or(regra);
+    Finding {
+        severidade: sev,
+        verificacao: check.into(),
+        regra: regra.into(),
+        titulo: titulo.into(),
+        recurso,
+        evidencia,
+        recomendacao: recomendacao.into(),
+        origem: None,
+    }
 }
 
 /// CPU em milicores ("250m", "0.5", "2", "1500000n").
@@ -375,7 +520,7 @@ fn service_without_endpoints(snap: &Snapshot, svc: &Value, ns: &str) -> Finding 
     if matching > 0 {
         return finding(
             Severity::P1,
-            "rede",
+            "rede.service-pods-nao-prontos",
             "Service com pods não prontos",
             res("Service", svc),
             format!("{matching} pod(s) casam com o seletor ({sel_text}), nenhum pronto"),
@@ -405,7 +550,7 @@ fn service_without_endpoints(snap: &Snapshot, svc: &Value, ns: &str) -> Finding 
             "o rótulo dos pods mudou de prefixo (ex.: atualização do operador): corrigir o seletor do Service; quem conecta por este nome está sem resposta",
         )
     };
-    finding(Severity::P1, "rede", "Service sem pods (seletor não casa)", res("Service", svc), evidencia, recomendacao)
+    finding(Severity::P1, "rede.service-sem-pods", "Service sem pods (seletor não casa)", res("Service", svc), evidencia, recomendacao)
 }
 
 /// Indica, em cada achado cujo recurso é gerenciado pelo Argo CD, o app, o
@@ -564,12 +709,14 @@ fn literal_secret_in_script(script: &str) -> Option<&'static str> {
 }
 
 /// Recurso estável de um pod para os achados: o workload dono
-/// (`Deployment ns/web`), ou o próprio pod se não tiver dono. O nome do pod
-/// muda a cada rollout ou reinício; com ele, a comparação entre rodadas
-/// mostraria "resolvido + novo" para o mesmo problema.
-fn pod_owner_label(pod: &Value) -> String {
+/// (`Deployment ns/web`; o CronJob, se o dono for um Job dele), ou o
+/// próprio pod se não tiver dono. O nome do pod muda a cada rollout ou
+/// reinício, e o do Job de um CronJob a cada execução; com eles, a
+/// comparação entre rodadas mostraria "resolvido + novo" para o mesmo problema.
+fn pod_owner_label(pod: &Value, jobs: &[Value]) -> String {
     match owner(pod) {
         (kind, _) if kind == "Pod" => res("Pod", pod),
+        (kind, id) if kind == "Job" => job_label(&id, jobs),
         (kind, id) => format!("{kind} {id}"),
     }
 }
@@ -597,11 +744,10 @@ fn merge(findings: Vec<Finding>) -> Vec<Finding> {
 }
 
 pub fn check_pods(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "pods";
     let mut out = Vec::new();
     for pod in snap.list("pods") {
         let phase = s(pod, &["status", "phase"]);
-        let r = pod_owner_label(pod);
+        let r = pod_owner_label(pod, snap.list("jobs"));
         let pod_name = s(pod, &["metadata", "name"]);
         let mut waiting = BTreeSet::new();
         let mut oom = Vec::new();
@@ -619,7 +765,7 @@ pub fn check_pods(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         for reason in &waiting {
             out.push(finding(
                 Severity::P1,
-                C,
+                &format!("pods.{}", reason.to_ascii_lowercase()),
                 reason,
                 r.clone(),
                 format!("{pod_name}: {restarts} reinício(s)"),
@@ -633,14 +779,14 @@ pub fn check_pods(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if !oom.is_empty() {
             out.push(finding(
                 Severity::P1,
-                C,
+                "pods.oomkilled",
                 "OOMKilled",
                 r.clone(),
                 format!("{pod_name}: último término por falta de memória em {}", oom.join(", ")),
                 "aumentar o limit de memória ou investigar consumo (vazamento, cache sem limite)",
             ));
         } else if waiting.is_empty() && restarts > 10 {
-            out.push(finding(Severity::P2, C, "Muitos reinícios", r.clone(), format!("{pod_name}: {restarts} reinícios"), "ver kubectl logs --previous e eventos do pod"));
+            out.push(finding(Severity::P2, "pods.muitos-reinicios", "Muitos reinícios", r.clone(), format!("{pod_name}: {restarts} reinícios"), "ver kubectl logs --previous e eventos do pod"));
         }
         let age = crate::auditlog::parse_iso(s(pod, &["metadata", "creationTimestamp"])).map(|t| opts.now.saturating_sub(t)).unwrap_or(0);
         match phase {
@@ -652,10 +798,10 @@ pub fn check_pods(snap: &Snapshot, opts: Options) -> Vec<Finding> {
                     .find(|c| c["type"] == "PodScheduled" && c["status"] == "False")
                     .map(|c| s(c, &["message"]).to_string())
                     .unwrap_or_else(|| "sem condição de agendamento".into());
-                out.push(finding(Severity::P1, C, "Pending", r.clone(), format!("{pod_name}: Pending há {} min: {why}", age / 60), "falta de recurso no nó, taint/affinity ou PVC sem volume: ver describe do pod"));
+                out.push(finding(Severity::P1, "pods.pending", "Pending", r.clone(), format!("{pod_name}: Pending há {} min: {why}", age / 60), "falta de recurso no nó, taint/affinity ou PVC sem volume: ver describe do pod"));
             }
-            "Failed" => out.push(finding(Severity::P2, C, "Failed", r.clone(), format!("{pod_name}: {}", s(pod, &["status", "reason"])), "remover pods falhos antigos ou investigar o Job dono")),
-            "Unknown" => out.push(finding(Severity::P1, C, "Unknown", r.clone(), format!("{pod_name}: estado desconhecido (nó sem contato?)"), "conferir o nó do pod")),
+            "Failed" => out.push(finding(Severity::P2, "pods.failed", "Failed", r.clone(), format!("{pod_name}: {}", s(pod, &["status", "reason"])), "remover pods falhos antigos ou investigar o Job dono")),
+            "Unknown" => out.push(finding(Severity::P1, "pods.unknown", "Unknown", r.clone(), format!("{pod_name}: estado desconhecido (nó sem contato?)"), "conferir o nó do pod")),
             _ => {}
         }
     }
@@ -671,10 +817,10 @@ fn check_nodes(snap: &Snapshot) -> Vec<Finding> {
         for c in node["status"]["conditions"].as_array().into_iter().flatten() {
             let (t, st) = (s(c, &["type"]), s(c, &["status"]));
             if t == "Ready" && st != "True" {
-                out.push(finding(Severity::P0, "pods", "Nó não pronto", r.clone(), format!("Ready={st}: {}", s(c, &["message"])), "ver kubelet e recursos do nó; pods dele serão despejados"));
+                out.push(finding(Severity::P0, "pods.no-nao-pronto", "Nó não pronto", r.clone(), format!("Ready={st}: {}", s(c, &["message"])), "ver kubelet e recursos do nó; pods dele serão despejados"));
             }
             if matches!(t, "MemoryPressure" | "DiskPressure" | "PIDPressure") && st == "True" {
-                out.push(finding(Severity::P1, "pods", t, r.clone(), s(c, &["message"]).to_string(), "liberar recurso no nó ou redistribuir pods"));
+                out.push(finding(Severity::P1, &format!("pods.no-{}", t.to_ascii_lowercase()), t, r.clone(), s(c, &["message"]).to_string(), "liberar recurso no nó ou redistribuir pods"));
             }
         }
     }
@@ -682,7 +828,6 @@ fn check_nodes(snap: &Snapshot) -> Vec<Finding> {
 }
 
 pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "recursos";
     let mut out = Vec::new();
     for w in workloads(snap).into_iter().filter(|w| opts.include_system || !is_system_ns(&w.ns)) {
         let mut missing = Vec::new();
@@ -707,7 +852,7 @@ pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if !missing.is_empty() {
             out.push(finding(
                 Severity::P2,
-                C,
+                "recursos.sem-requests-limits",
                 "Sem requests/limits",
                 w.id(),
                 missing.join("; "),
@@ -738,7 +883,7 @@ pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if rm > 0.0 && um > rm {
             out.push(finding(
                 Severity::P1,
-                C,
+                "recursos.memoria-acima-do-request",
                 "Memória acima do request",
                 id.clone(),
                 format!("uso {} > request {}", mib(um), mib(rm)),
@@ -747,7 +892,7 @@ pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         } else if rm >= 256.0 * 1048576.0 && um > 0.0 && rm > 4.0 * um {
             out.push(finding(
                 Severity::P2,
-                C,
+                "recursos.memoria-superdimensionada",
                 "Request de memória superdimensionado",
                 id.clone(),
                 format!("request {} para uso de {}", mib(rm), mib(um)),
@@ -757,7 +902,7 @@ pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if rc >= 500.0 && uc < rc * 0.1 {
             out.push(finding(
                 Severity::P2,
-                C,
+                "recursos.cpu-superdimensionada",
                 "Request de CPU superdimensionado",
                 id,
                 format!("request {rc:.0}m para uso de {uc:.0}m"),
@@ -769,7 +914,6 @@ pub fn check_resources(snap: &Snapshot, opts: Options) -> Vec<Finding> {
 }
 
 pub fn check_security(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "seguranca";
     let mut targets: Vec<(String, &Value)> = workloads(snap)
         .into_iter()
         .filter(|w| opts.include_system || !is_system_ns(&w.ns))
@@ -790,7 +934,7 @@ pub fn check_security(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if !creds.is_empty() {
             out.push(finding(
                 Severity::P1,
-                C,
+                "seguranca.credencial-texto-puro",
                 "Credencial em texto puro",
                 id.clone(),
                 format!("{} (os valores não são mostrados)", creds.join("; ")),
@@ -837,15 +981,15 @@ pub fn check_security(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             }
         }
         if !privileged.is_empty() {
-            out.push(finding(Severity::P1, C, "Contêiner privilegiado", id.clone(), privileged.join("; "), "remover privileged/capabilities; quem invade o contêiner controla o nó"));
+            out.push(finding(Severity::P1, "seguranca.privilegiado", "Contêiner privilegiado", id.clone(), privileged.join("; "), "remover privileged/capabilities; quem invade o contêiner controla o nó"));
         }
         if !host.is_empty() {
-            out.push(finding(Severity::P1, C, "Acesso ao host", id.clone(), host.join(", "), "evitar hostNetwork/hostPID/hostIPC fora de componentes de sistema"));
+            out.push(finding(Severity::P1, "seguranca.acesso-ao-host", "Acesso ao host", id.clone(), host.join(", "), "evitar hostNetwork/hostPID/hostIPC fora de componentes de sistema"));
         }
         if !weak.is_empty() {
             out.push(finding(
                 Severity::P2,
-                C,
+                "seguranca.contexto-incompleto",
                 "Contexto de segurança incompleto",
                 id.clone(),
                 weak.join("; "),
@@ -853,15 +997,14 @@ pub fn check_security(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             ));
         }
         if !floating.is_empty() {
-            out.push(finding(Severity::P2, C, "Imagem sem versão fixa", id, floating.join("; "), "usar tag de versão (ou digest): ':latest' muda sem aviso e quebra o rollback"));
+            out.push(finding(Severity::P2, "seguranca.imagem-sem-versao", "Imagem sem versão fixa", id, floating.join("; "), "usar tag de versão (ou digest): ':latest' muda sem aviso e quebra o rollback"));
         }
     }
     out
 }
 
-pub fn check_network(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "rede";
-    let mut out = Vec::new();
+/// (namespace, Service) → endpoints prontos, pelas EndpointSlices.
+fn ready_endpoints(snap: &Snapshot) -> HashMap<(String, String), usize> {
     let mut ready: HashMap<(String, String), usize> = HashMap::new();
     for es in snap.list("endpointslices") {
         let ns = s(es, &["metadata", "namespace"]).to_string();
@@ -869,6 +1012,12 @@ pub fn check_network(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         let n = es["endpoints"].as_array().into_iter().flatten().filter(|e| e["conditions"]["ready"] != false).count();
         *ready.entry((ns, svc)).or_default() += n;
     }
+    ready
+}
+
+pub fn check_network(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let ready = ready_endpoints(snap);
     let mut services = BTreeSet::new();
     for svc in snap.list("services") {
         let (ns, name) = ns_name(svc);
@@ -896,7 +1045,7 @@ pub fn check_network(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         }
         let missing: Vec<_> = backends.into_iter().filter(|b| !services.contains(&(ns.clone(), b.clone()))).collect();
         if !missing.is_empty() {
-            out.push(finding(Severity::P1, C, "Ingress aponta para Service inexistente", res("Ingress", ing), format!("backends sem Service: {}", missing.join(", ")), "corrigir o nome do backend ou criar o Service"));
+            out.push(finding(Severity::P1, "rede.ingress-service-inexistente", "Ingress aponta para Service inexistente", res("Ingress", ing), format!("backends sem Service: {}", missing.join(", ")), "corrigir o nome do backend ou criar o Service"));
         }
     }
     let with_policy: BTreeSet<&str> = snap.list("networkpolicies").iter().map(|p| s(p, &["metadata", "namespace"])).collect();
@@ -909,7 +1058,7 @@ pub fn check_network(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     if !without.is_empty() {
         out.push(finding(
             Severity::P2,
-            C,
+            "rede.namespaces-sem-networkpolicy",
             "Namespaces sem NetworkPolicy",
             "Cluster".into(),
             without.join(", "),
@@ -937,7 +1086,6 @@ fn selector_matches(sel: &Value, labels: &Value) -> bool {
 }
 
 pub fn check_availability(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "disponibilidade";
     let mut out = Vec::new();
     // Nós de cada workload (pods prontos).
     let mut nodes_of: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -956,7 +1104,7 @@ pub fn check_availability(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             "DaemonSet" => {
                 let bad = st["numberUnavailable"].as_i64().unwrap_or(0);
                 if bad > 0 {
-                    out.push(finding(Severity::P1, C, "Réplicas indisponíveis", w.id(), format!("{bad} pod(s) indisponível(is) de {}", st["desiredNumberScheduled"]), "ver pods do DaemonSet nos nós afetados"));
+                    out.push(finding(Severity::P1, "disponibilidade.replicas", "Réplicas indisponíveis", w.id(), format!("{bad} pod(s) indisponível(is) de {}", st["desiredNumberScheduled"]), "ver pods do DaemonSet nos nós afetados"));
                 }
                 continue;
             }
@@ -965,15 +1113,15 @@ pub fn check_availability(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         let want = w.replicas().unwrap_or(1);
         let have = if w.kind == "Deployment" { st["availableReplicas"].as_i64() } else { st["readyReplicas"].as_i64() }.unwrap_or(0);
         if want > 0 && have == 0 {
-            out.push(finding(Severity::P0, C, "Nenhuma réplica disponível", w.id(), format!("0 de {want} disponível"), "o serviço está fora: ver pods e eventos do workload"));
+            out.push(finding(Severity::P0, "disponibilidade.replicas", "Nenhuma réplica disponível", w.id(), format!("0 de {want} disponível"), "o serviço está fora: ver pods e eventos do workload"));
         } else if have < want {
-            out.push(finding(Severity::P1, C, "Réplicas indisponíveis", w.id(), format!("{have} de {want} disponível(is)"), "ver pods com problema do workload"));
+            out.push(finding(Severity::P1, "disponibilidade.replicas", "Réplicas indisponíveis", w.id(), format!("{have} de {want} disponível(is)"), "ver pods com problema do workload"));
         }
         if system && !opts.include_system {
             continue;
         }
         if want == 1 {
-            out.push(finding(Severity::P2, C, "Réplica única", w.id(), "replicas: 1".into(), "com uma réplica, um restart ou a manutenção do nó derruba o serviço; usar 2+ onde importa"));
+            out.push(finding(Severity::P2, "disponibilidade.replica-unica", "Réplica única", w.id(), "replicas: 1".into(), "com uma réplica, um restart ou a manutenção do nó derruba o serviço; usar 2+ onde importa"));
         }
         if want >= 2 {
             let covered = snap
@@ -981,13 +1129,13 @@ pub fn check_availability(snap: &Snapshot, opts: Options) -> Vec<Finding> {
                 .iter()
                 .any(|p| s(p, &["metadata", "namespace"]) == w.ns && selector_matches(&p["spec"]["selector"], w.labels()));
             if !covered {
-                out.push(finding(Severity::P2, C, "Sem PodDisruptionBudget", w.id(), format!("{want} réplicas sem PDB"), "um PDB (minAvailable/maxUnavailable) impede que um upgrade de nós derrube todas as réplicas juntas"));
+                out.push(finding(Severity::P2, "disponibilidade.sem-pdb", "Sem PodDisruptionBudget", w.id(), format!("{want} réplicas sem PDB"), "um PDB (minAvailable/maxUnavailable) impede que um upgrade de nós derrube todas as réplicas juntas"));
             }
             let nodes = nodes_of.get(&w.id()).cloned().unwrap_or_default();
             if node_count > 1 && nodes.len() == 1 && have >= 2 {
                 out.push(finding(
                     Severity::P1,
-                    C,
+                    "disponibilidade.replicas-num-no",
                     "Réplicas concentradas num nó",
                     w.id(),
                     format!("{have} réplicas prontas, todas no nó {}", nodes.iter().next().cloned().unwrap_or_default()),
@@ -998,23 +1146,22 @@ pub fn check_availability(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     }
     for node in snap.list("nodes") {
         if node["spec"]["unschedulable"] == true {
-            out.push(finding(Severity::P2, C, "Nó isolado (cordon)", res("Node", node), "spec.unschedulable: true".into(), "devolver ao agendamento (uncordon) se a manutenção acabou"));
+            out.push(finding(Severity::P2, "disponibilidade.no-cordon", "Nó isolado (cordon)", res("Node", node), "spec.unschedulable: true".into(), "devolver ao agendamento (uncordon) se a manutenção acabou"));
         }
     }
     if node_count == 1 {
-        out.push(finding(Severity::P2, C, "Cluster com um único nó", "Cluster".into(), "1 nó".into(), "qualquer falha do nó derruba tudo; aceitável só em desenvolvimento"));
+        out.push(finding(Severity::P2, "disponibilidade.cluster-um-no", "Cluster com um único nó", "Cluster".into(), "1 nó".into(), "qualquer falha do nó derruba tudo; aceitável só em desenvolvimento"));
     }
     out
 }
 
 pub fn check_certificates(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "certificados";
     let mut out = Vec::new();
     for cert in snap.list("certificates.cert-manager.io") {
         let r = res("Certificate", cert);
         let ready = cert["status"]["conditions"].as_array().into_iter().flatten().find(|c| c["type"] == "Ready");
         if ready.is_some_and(|c| c["status"] != "True") {
-            out.push(finding(Severity::P1, C, "Certificado não pronto", r.clone(), s(ready.unwrap(), &["message"]).to_string(), "ver CertificateRequest/Order do cert-manager (desafio ACME, issuer)"));
+            out.push(finding(Severity::P1, "certificados.nao-pronto", "Certificado não pronto", r.clone(), s(ready.unwrap(), &["message"]).to_string(), "ver CertificateRequest/Order do cert-manager (desafio ACME, issuer)"));
         }
         let Some(after) = crate::auditlog::parse_iso(s(cert, &["status", "notAfter"])) else { continue };
         let days = (after as i64 - opts.now as i64) / 86_400;
@@ -1028,7 +1175,7 @@ pub fn check_certificates(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             let hosts: Vec<&str> = cert["spec"]["dnsNames"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect();
             out.push(finding(
                 sev,
-                C,
+                "certificados.validade",
                 if days < 0 { "Certificado vencido" } else { "Certificado perto de vencer" },
                 r,
                 format!("notAfter {} ({days} dias); {}", s(cert, &["status", "notAfter"]), hosts.join(", ")),
@@ -1073,7 +1220,7 @@ pub fn check_node_slack(snap: &Snapshot) -> Vec<Finding> {
         };
         out.push(finding(
             sev,
-            "recursos",
+            "recursos.no-sem-folga",
             "Nó sem folga para agendar",
             format!("Node {name}"),
             format!("requests reservam {:.0}% da CPU e {:.0}% da memória alocável", pc * 100.0, pm * 100.0),
@@ -1090,10 +1237,7 @@ fn event_object(ev: &Value, pods: &HashMap<(String, String), &Value>, jobs: &[Va
     let (kind, ns, name) = (s(o, &["kind"]), s(o, &["namespace"]), s(o, &["name"]));
     if kind == "Pod" {
         if let Some(p) = pods.get(&(ns.to_string(), name.to_string())) {
-            return match owner(p) {
-                (k, id) if k == "Job" => job_label(&id, jobs),
-                _ => pod_owner_label(p),
-            };
+            return pod_owner_label(p, jobs);
         }
     }
     if kind == "Job" {
@@ -1153,7 +1297,6 @@ fn job_label(ns_name: &str, jobs: &[Value]) -> String {
 
 /// Eventos Warning da última hora, agrupados por objeto e motivo.
 pub fn check_events(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "eventos";
     const WINDOW: u64 = 3600;
     let pods: HashMap<(String, String), &Value> = snap.list("pods").iter().map(|p| (ns_name(p), p)).collect();
     // (objeto, motivo) → (ocorrências, última mensagem, último instante)
@@ -1190,7 +1333,7 @@ pub fn check_events(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             let msg: String = msg.chars().take(200).collect();
             finding(
                 if serious { Severity::P1 } else { Severity::P2 },
-                C,
+                &format!("eventos.{}", reason.to_ascii_lowercase()),
                 &format!("Evento {reason}"),
                 obj,
                 format!("{count}× na última hora: {msg}"),
@@ -1201,16 +1344,15 @@ pub fn check_events(snap: &Snapshot, opts: Options) -> Vec<Finding> {
 }
 
 pub fn check_storage(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "armazenamento";
     let mut out = Vec::new();
     for pvc in snap.list("persistentvolumeclaims") {
         let r = res("PersistentVolumeClaim", pvc);
         let age = crate::auditlog::parse_iso(s(pvc, &["metadata", "creationTimestamp"])).map(|t| opts.now.saturating_sub(t)).unwrap_or(0);
         match s(pvc, &["status", "phase"]) {
-            "Lost" => out.push(finding(Severity::P0, C, "Volume perdido", r, "PVC em Lost: o PersistentVolume dele sumiu".into(), "o dado pode ter sido perdido: verificar o disco no provedor antes de qualquer outra ação")),
+            "Lost" => out.push(finding(Severity::P0, "armazenamento.volume-perdido", "Volume perdido", r, "PVC em Lost: o PersistentVolume dele sumiu".into(), "o dado pode ter sido perdido: verificar o disco no provedor antes de qualquer outra ação")),
             "Pending" if age > 300 => out.push(finding(
                 Severity::P1,
-                C,
+                "armazenamento.volume-pendente",
                 "Volume pendente",
                 r,
                 format!("Pending há {} min, StorageClass '{}'", age / 60, s(pvc, &["spec", "storageClassName"])),
@@ -1219,11 +1361,45 @@ pub fn check_storage(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             _ => {}
         }
     }
+    // PVs (cluster): disco que ficou para trás quando o PVC foi apagado
+    // continua existindo e sendo cobrado no provedor.
+    for pv in snap.list("persistentvolumes") {
+        let r = res("PersistentVolume", pv);
+        let size = s(pv, &["spec", "capacity", "storage"]);
+        let claim = format!("{}/{}", s(pv, &["spec", "claimRef", "namespace"]), s(pv, &["spec", "claimRef", "name"]));
+        let age = crate::auditlog::parse_iso(s(pv, &["metadata", "creationTimestamp"])).map(|t| opts.now.saturating_sub(t)).unwrap_or(0);
+        match s(pv, &["status", "phase"]) {
+            "Released" => out.push(finding(
+                Severity::P2,
+                "armazenamento.pv-liberado",
+                "Volume liberado sem uso",
+                r,
+                format!("Released ({size}, reclaimPolicy {}); era do PVC {claim}", s(pv, &["spec", "persistentVolumeReclaimPolicy"])),
+                "o PVC foi apagado e o disco continua no provedor (custo): fazer backup se precisar do dado e apagar o PV e o disco",
+            )),
+            "Failed" => out.push(finding(
+                Severity::P1,
+                "armazenamento.pv-falhou",
+                "Volume com falha",
+                r,
+                format!("Failed ({size}): {}", s(pv, &["status", "message"])),
+                "ver o motivo no describe do PV; a recuperação automática do disco falhou",
+            )),
+            "Available" if age > 7 * 86_400 => out.push(finding(
+                Severity::P2,
+                "armazenamento.pv-sem-uso",
+                "Volume disponível sem uso",
+                r,
+                format!("Available há {} dias ({size}), nenhum PVC o usa", age / 86_400),
+                "volume criado à mão e nunca usado (custo): apagar se não for reservado para algo",
+            )),
+            _ => {}
+        }
+    }
     out
 }
 
 pub fn check_scaling(snap: &Snapshot, _opts: Options) -> Vec<Finding> {
-    const C: &str = "escala";
     let mut out = Vec::new();
     for hpa in snap.list("horizontalpodautoscalers") {
         let r = res("HorizontalPodAutoscaler", hpa);
@@ -1232,7 +1408,7 @@ pub fn check_scaling(snap: &Snapshot, _opts: Options) -> Vec<Finding> {
         if max > 0 && cur >= max {
             out.push(finding(
                 Severity::P1,
-                C,
+                "escala.hpa-no-maximo",
                 "HPA no máximo",
                 r.clone(),
                 format!("{cur} de no máximo {max} réplicas"),
@@ -1243,7 +1419,7 @@ pub fn check_scaling(snap: &Snapshot, _opts: Options) -> Vec<Finding> {
             if matches!(s(c, &["type"]), "ScalingActive" | "AbleToScale") && c["status"] == "False" {
                 out.push(finding(
                     Severity::P1,
-                    C,
+                    "escala.hpa-nao-escala",
                     "HPA não consegue escalar",
                     r.clone(),
                     format!("{}: {}", s(c, &["reason"]), s(c, &["message"])),
@@ -1252,11 +1428,264 @@ pub fn check_scaling(snap: &Snapshot, _opts: Options) -> Vec<Finding> {
             }
         }
     }
+    out.extend(check_keda(snap));
+    out
+}
+
+/// ScaledObjects do KEDA: alvo inexistente, não pronto, pausado, ou um HPA
+/// próprio disputando o mesmo workload (o KEDA cria o dele, `keda-hpa-*`).
+fn check_keda(snap: &Snapshot) -> Vec<Finding> {
+    let workloads: BTreeSet<String> = workloads(snap).iter().map(|w| w.id()).collect();
+    let target_of = |ns: &str, kind: &str, name: &str| format!("{} {ns}/{name}", if kind.is_empty() { "Deployment" } else { kind });
+    let mut out = Vec::new();
+    for so in snap.list(SCALED_OBJECTS) {
+        let (ns, _) = ns_name(so);
+        let r = res("ScaledObject", so);
+        let t = &so["spec"]["scaleTargetRef"];
+        let target = target_of(&ns, s(t, &["kind"]), s(t, &["name"]));
+        let known_kind = matches!(s(t, &["kind"]), "" | "Deployment" | "StatefulSet");
+        if known_kind && !workloads.contains(&target) {
+            out.push(finding(
+                Severity::P1,
+                "escala.keda-alvo-inexistente",
+                "ScaledObject aponta para workload inexistente",
+                r.clone(),
+                format!("scaleTargetRef: {target}"),
+                "corrigir o nome do alvo ou apagar o ScaledObject: nada está sendo escalado",
+            ));
+        }
+        if let Some(c) = so["status"]["conditions"].as_array().into_iter().flatten().find(|c| c["type"] == "Ready" && c["status"] == "False") {
+            out.push(finding(
+                Severity::P1,
+                "escala.keda-nao-pronto",
+                "ScaledObject não pronto",
+                r.clone(),
+                format!("{}: {}", s(c, &["reason"]), s(c, &["message"])),
+                "ver os logs do keda-operator: normalmente o scaler não alcança a fonte (fila, métrica) ou falta credencial do TriggerAuthentication",
+            ));
+        }
+        let ann = &so["metadata"]["annotations"];
+        if ann["autoscaling.keda.sh/paused"] == "true" || ann["autoscaling.keda.sh/paused-replicas"].is_string() {
+            out.push(finding(
+                Severity::P2,
+                "escala.keda-pausado",
+                "ScaledObject pausado",
+                r.clone(),
+                "anotação autoscaling.keda.sh/paused(-replicas)".into(),
+                "confirmar se a pausa ainda é intencional: com ela, a carga não ajusta as réplicas",
+            ));
+        }
+        let rivals: Vec<String> = snap
+            .list("horizontalpodautoscalers")
+            .iter()
+            .filter(|h| s(h, &["metadata", "namespace"]) == ns)
+            .filter(|h| !h["metadata"]["ownerReferences"].as_array().into_iter().flatten().any(|o| o["kind"] == "ScaledObject"))
+            .filter(|h| target_of(&ns, s(h, &["spec", "scaleTargetRef", "kind"]), s(h, &["spec", "scaleTargetRef", "name"])) == target)
+            .map(|h| s(h, &["metadata", "name"]).to_string())
+            .collect();
+        if !rivals.is_empty() {
+            out.push(finding(
+                Severity::P1,
+                "escala.keda-conflito-hpa",
+                "KEDA e HPA no mesmo workload",
+                r,
+                format!("{target} também é alvo do HPA {}", rivals.join(", ")),
+                "dois controladores mudando as réplicas brigam entre si: manter só o ScaledObject (ele já cria o HPA dele)",
+            ));
+        }
+    }
+    out
+}
+
+/// IngressRoutes do Traefik (v2 e v3) apontando para Service inexistente ou
+/// sem pod pronto: o Ingress padrão já é coberto em `rede`.
+pub fn check_traffic(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let services: BTreeSet<(String, String)> = snap.list("services").iter().map(ns_name).collect();
+    let ready = ready_endpoints(snap);
+    let mut out = Vec::new();
+    for route in TRAEFIK_ROUTES.iter().flat_map(|r| snap.list(r)) {
+        let (ns, _) = ns_name(route);
+        if !opts.include_system && is_system_ns(&ns) {
+            continue;
+        }
+        let (mut missing, mut empty) = (BTreeSet::new(), BTreeSet::new());
+        for svc in route["spec"]["routes"].as_array().into_iter().flatten().flat_map(|r| r["services"].as_array().into_iter().flatten()) {
+            // TraefikService (balanceamento) não é um Service do Kubernetes.
+            if !matches!(s(svc, &["kind"]), "" | "Service") {
+                continue;
+            }
+            let target_ns = Some(s(svc, &["namespace"])).filter(|n| !n.is_empty()).unwrap_or(&ns).to_string();
+            let key = (target_ns.clone(), s(svc, &["name"]).to_string());
+            let shown = if target_ns == ns { key.1.clone() } else { format!("{}/{}", key.0, key.1) };
+            if !services.contains(&key) {
+                missing.insert(shown);
+            } else if ready.get(&key).copied().unwrap_or(0) == 0 {
+                empty.insert(shown);
+            }
+        }
+        let hosts = route["spec"]["routes"].as_array().into_iter().flatten().filter_map(|r| r["match"].as_str()).collect::<Vec<_>>().join("; ");
+        if !missing.is_empty() {
+            out.push(finding(
+                Severity::P1,
+                "trafego.ingressroute-service-inexistente",
+                "IngressRoute aponta para Service inexistente",
+                res("IngressRoute", route),
+                format!("Services ausentes: {} ({hosts})", missing.into_iter().collect::<Vec<_>>().join(", ")),
+                "o Traefik responde erro para essas rotas: corrigir o nome do Service na IngressRoute ou criar o Service",
+            ));
+        }
+        if !empty.is_empty() {
+            out.push(finding(
+                Severity::P1,
+                "trafego.ingressroute-service-sem-pods",
+                "IngressRoute aponta para Service sem pod pronto",
+                res("IngressRoute", route),
+                format!("sem endpoint pronto: {} ({hosts})", empty.into_iter().collect::<Vec<_>>().join(", ")),
+                "a rota está fora do ar: ver os pods do Service (seletor, readiness) e o achado de rede do mesmo Service",
+            ));
+        }
+    }
+    out
+}
+
+/// Namespaces onde um ServiceMonitor/PodMonitor procura alvos.
+fn monitor_namespaces(m: &Value) -> Option<Vec<String>> {
+    let sel = &m["spec"]["namespaceSelector"];
+    if sel["any"] == true {
+        return None; // todos
+    }
+    let names: Vec<String> = sel["matchNames"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+    Some(if names.is_empty() { vec![ns_name(m).0] } else { names })
+}
+
+/// ServiceMonitor/PodMonitor que não casa com nada: a métrica que se espera
+/// ver no Prometheus não está sendo coletada (e o alerta dela não dispara).
+pub fn check_monitoring(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (resource, kind, targets) in [(SERVICE_MONITORS, "ServiceMonitor", "services"), (POD_MONITORS, "PodMonitor", "pods")] {
+        for m in snap.list(resource) {
+            let (ns, _) = ns_name(m);
+            if !opts.include_system && is_system_ns(&ns) {
+                continue;
+            }
+            let scope = monitor_namespaces(m);
+            let matched: Vec<&Value> = snap
+                .list(targets)
+                .iter()
+                .filter(|t| scope.as_ref().is_none_or(|nss| nss.iter().any(|n| n == s(t, &["metadata", "namespace"]))))
+                .filter(|t| selector_matches(&m["spec"]["selector"], &t["metadata"]["labels"]))
+                .collect();
+            let sel = m["spec"]["selector"]["matchLabels"].to_string();
+            if matched.is_empty() {
+                out.push(finding(
+                    Severity::P2,
+                    if kind == "ServiceMonitor" { "monitoracao.servicemonitor-sem-alvo" } else { "monitoracao.podmonitor-sem-alvo" },
+                    &format!("{kind} sem alvo"),
+                    res(kind, m),
+                    format!("nenhum {} casa com o seletor {sel}", if kind == "ServiceMonitor" { "Service" } else { "pod" }),
+                    "as métricas desse alvo não são coletadas e os alertas delas não disparam: corrigir o seletor para os rótulos atuais",
+                ));
+                continue;
+            }
+            if kind != "ServiceMonitor" {
+                continue;
+            }
+            // Porta por nome: o Prometheus ignora o endpoint cuja porta não existe no Service.
+            let ports: BTreeSet<&str> = matched.iter().flat_map(|svc| svc["spec"]["ports"].as_array().into_iter().flatten().filter_map(|p| p["name"].as_str())).collect();
+            let wrong: Vec<&str> = m["spec"]["endpoints"].as_array().into_iter().flatten().filter_map(|e| e["port"].as_str()).filter(|p| !ports.contains(p)).collect();
+            if !wrong.is_empty() {
+                out.push(finding(
+                    Severity::P2,
+                    "monitoracao.servicemonitor-porta-inexistente",
+                    "ServiceMonitor com porta inexistente",
+                    res(kind, m),
+                    format!("porta(s) {} não existem nos Services casados (portas: {})", wrong.join(", "), ports.into_iter().collect::<Vec<_>>().join(", ")),
+                    "o endpoint é ignorado pelo Prometheus: usar o nome de uma porta do Service",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Sujeito de binding que pertence ao próprio Kubernetes ou a componente
+/// de sistema (não é decisão de quem opera as aplicações).
+fn system_subject(sub: &Value) -> bool {
+    let name = s(sub, &["name"]);
+    name.starts_with("system:") || is_system_ns(s(sub, &["namespace"]))
+}
+
+/// Papéis que vêm com o Kubernetes ou com o provedor.
+fn builtin_role(name: &str) -> bool {
+    name.starts_with("system:") || matches!(name, "cluster-admin" | "admin" | "edit" | "view") || name.starts_with("aks-") || name.starts_with("eks:")
+}
+
+/// RBAC: quem é cluster-admin, papéis curinga em uso e permissões dadas à
+/// ServiceAccount `default` (que todo pod sem SA própria usa).
+pub fn check_rbac(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let subject = |sub: &Value| {
+        let ns = s(sub, &["namespace"]);
+        if ns.is_empty() { format!("{} {}", s(sub, &["kind"]), s(sub, &["name"])) } else { format!("{} {ns}/{}", s(sub, &["kind"]), s(sub, &["name"])) }
+    };
+    // Papéis curinga (todos os verbos em todos os recursos), por nome.
+    let wildcard = |role: &Value| {
+        role["rules"].as_array().into_iter().flatten().any(|r| {
+            let has = |k: &str| r[k].as_array().into_iter().flatten().any(|v| v == "*");
+            has("verbs") && has("resources")
+        })
+    };
+    let wild_cluster: BTreeSet<&str> = snap.list("clusterroles").iter().filter(|r| !builtin_role(s(r, &["metadata", "name"])) && wildcard(r)).map(|r| s(r, &["metadata", "name"])).collect();
+    let wild_ns: BTreeSet<(String, String)> = snap.list("roles").iter().filter(|r| wildcard(r)).map(ns_name).collect();
+    let bindings = snap.list("clusterrolebindings").iter().map(|b| ("ClusterRoleBinding", b)).chain(snap.list("rolebindings").iter().map(|b| ("RoleBinding", b)));
+    for (kind, b) in bindings {
+        let (ns, _) = ns_name(b);
+        if !opts.include_system && (is_system_ns(&ns) || s(b, &["metadata", "name"]).starts_with("system:")) {
+            continue;
+        }
+        let role = s(b, &["roleRef", "name"]);
+        let role_kind = s(b, &["roleRef", "kind"]);
+        let subs: Vec<&Value> = b["subjects"].as_array().into_iter().flatten().filter(|x| opts.include_system || !system_subject(x)).collect();
+        if subs.is_empty() {
+            continue;
+        }
+        let names = subs.iter().map(|x| subject(x)).collect::<Vec<_>>().join(", ");
+        let r = res(kind, b);
+        if role_kind == "ClusterRole" && role == "cluster-admin" {
+            out.push(finding(
+                Severity::P1,
+                "rbac.cluster-admin",
+                if kind == "ClusterRoleBinding" { "cluster-admin no cluster inteiro" } else { "cluster-admin num namespace" },
+                r.clone(),
+                format!("{names} recebe(m) cluster-admin"),
+                "dar só os verbos e recursos necessários: cluster-admin pode ler todos os Secrets e apagar qualquer coisa",
+            ));
+        } else if (role_kind == "ClusterRole" && wild_cluster.contains(role)) || (role_kind == "Role" && wild_ns.contains(&(ns.clone(), role.to_string()))) {
+            out.push(finding(
+                Severity::P1,
+                "rbac.papel-curinga",
+                "Papel curinga em uso",
+                r.clone(),
+                format!("{role_kind} {role} (verbs * em resources *) para {names}"),
+                "equivale a admin no escopo do binding: listar os verbos e recursos de que a aplicação precisa",
+            ));
+        }
+        let defaults: Vec<String> = subs.iter().filter(|x| x["kind"] == "ServiceAccount" && x["name"] == "default").map(|x| subject(x)).collect();
+        if !defaults.is_empty() {
+            out.push(finding(
+                Severity::P2,
+                "rbac.service-account-default",
+                "Permissão dada à ServiceAccount default",
+                r,
+                format!("{role_kind} {role} para {}", defaults.join(", ")),
+                "todo pod do namespace sem serviceAccountName herda essa permissão: criar uma ServiceAccount própria para quem precisa",
+            ));
+        }
+    }
     out
 }
 
 pub fn check_jobs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
-    const C: &str = "jobs";
     let failed = |job: &Value| job["status"]["conditions"].as_array().into_iter().flatten().any(|c| c["type"] == "Failed" && c["status"] == "True");
     let created = |v: &Value| crate::auditlog::parse_iso(s(v, &["metadata", "creationTimestamp"])).unwrap_or(0);
     let mut out = Vec::new();
@@ -1267,7 +1696,7 @@ pub fn check_jobs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         }
         let r = res("CronJob", cj);
         if cj["spec"]["suspend"] == true {
-            out.push(finding(Severity::P2, C, "CronJob suspenso", r.clone(), "spec.suspend: true".into(), "confirmar se a suspensão ainda é intencional"));
+            out.push(finding(Severity::P2, "jobs.cronjob-suspenso", "CronJob suspenso", r.clone(), "spec.suspend: true".into(), "confirmar se a suspensão ainda é intencional"));
         }
         let last = snap
             .list("jobs")
@@ -1277,7 +1706,7 @@ pub fn check_jobs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
         if let Some(j) = last.filter(|j| failed(j)) {
             out.push(finding(
                 Severity::P1,
-                C,
+                "jobs.ultima-execucao-falhou",
                 "Última execução falhou",
                 r,
                 format!("Job {} falhou", s(j, &["metadata", "name"])),
@@ -1288,7 +1717,7 @@ pub fn check_jobs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     for j in snap.list("jobs") {
         let owned = j["metadata"]["ownerReferences"].as_array().is_some_and(|o| !o.is_empty());
         if !owned && failed(j) && (opts.include_system || !is_system_ns(&ns_name(j).0)) {
-            out.push(finding(Severity::P2, C, "Job falhou", res("Job", j), j["status"]["conditions"][0]["message"].as_str().unwrap_or_default().to_string(), "ver logs do Job; apagar Jobs falhos antigos"));
+            out.push(finding(Severity::P2, "jobs.job-falhou", "Job falhou", res("Job", j), j["status"]["conditions"][0]["message"].as_str().unwrap_or_default().to_string(), "ver logs do Job; apagar Jobs falhos antigos"));
         }
     }
     out
@@ -1825,9 +2254,9 @@ mod tests {
             ])),
         ]);
         let mut f = vec![
-            finding(Severity::P1, "rede", "t", "Service opensearch/opensearch-client".into(), "e".into(), "r"),
-            finding(Severity::P1, "rede", "t", "Service opensearch/manual".into(), "e".into(), "r"),
-            finding(Severity::P1, "rede", "t", "Service rabbitmq/rabbitmq-app-hml".into(), "e".into(), "r"),
+            finding(Severity::P1, "rede.t", "t", "Service opensearch/opensearch-client".into(), "e".into(), "r"),
+            finding(Severity::P1, "rede.t", "t", "Service opensearch/manual".into(), "e".into(), "r"),
+            finding(Severity::P1, "rede.t", "t", "Service rabbitmq/rabbitmq-app-hml".into(), "e".into(), "r"),
         ];
         annotate_gitops(&mut f, &s);
         let o = f[0].origem.as_deref().unwrap();
@@ -1937,5 +2366,216 @@ curl -s -k -u \"$OPENSEARCH_AUTH\" \"$OPENSEARCH_URL/_cat/indices\""] }] } } } }
         assert!(t.contains(&(Severity::P2, "CronJob suspenso", "CronJob app/limpeza")), "{t:?}");
         assert!(t.contains(&(Severity::P2, "Job falhou", "Job app/manual")), "{t:?}");
         assert!(!t.iter().any(|x| x.2 == "CronJob app/recuperou"), "{t:?}");
+    }
+    // --- Regra estável, recursos opcionais e verificações novas (2026-10-17) ---
+
+    fn svc(ns: &str, name: &str, app: &str, port: &str) -> Value {
+        json!({ "metadata": { "namespace": ns, "name": name, "labels": { "app": app } }, "spec": { "selector": { "app": app }, "ports": [{ "name": port, "port": 80 }] } })
+    }
+
+    fn slice(ns: &str, svc: &str, ready: bool) -> Value {
+        json!({ "metadata": { "namespace": ns, "labels": { "kubernetes.io/service-name": svc } }, "endpoints": [{ "conditions": { "ready": ready } }] })
+    }
+
+    #[test]
+    fn todo_achado_tem_regra_com_o_prefixo_da_verificacao() {
+        let s = snap(&[
+            ("deployments", json!([deploy("app", "web", 2, 0, json!({ "name": "app", "image": "x:latest" }))])),
+            ("pods", json!([pod("app", "web-abc123-x1y2z", Some("web-abc123"), "n1", json!({ "phase": "Running", "containerStatuses": [{ "name": "app", "restartCount": 30, "state": { "waiting": { "reason": "CrashLoopBackOff" } } }] }))])),
+            ("nodes", json!([{ "metadata": { "name": "n1" }, "status": { "conditions": [{ "type": "MemoryPressure", "status": "True" }] } }])),
+        ]);
+        let checks: Vec<String> = CHECKS.iter().map(|c| c.to_string()).collect();
+        let r = build_report("ctx", "DEV", &checks, &s, opts(), vec![], vec![]);
+        assert!(r.achados.len() >= 5, "{:?}", titles(&r.achados));
+        for f in &r.achados {
+            assert!(f.regra.starts_with(&format!("{}.", f.verificacao)), "regra {} × verificação {}", f.regra, f.verificacao);
+            assert!(!f.regra.contains(' '), "regra sem espaço: {}", f.regra);
+        }
+        let regras: Vec<&str> = r.achados.iter().map(|f| f.regra.as_str()).collect();
+        assert!(regras.contains(&"pods.crashloopbackoff") && regras.contains(&"pods.no-memorypressure"), "{regras:?}");
+        // 0 de 2 (P0) e depois 1 de 2 (P1) são a mesma regra: a comparação diz "melhorou".
+        let p0 = check_availability(&s, opts()).into_iter().find(|f| f.severidade == Severity::P0).unwrap();
+        let s1 = snap(&[("deployments", json!([deploy("app", "web", 2, 1, good_container())]))]);
+        let p1 = check_availability(&s1, opts()).into_iter().find(|f| f.recurso == "Deployment app/web" && f.severidade == Severity::P1).unwrap();
+        assert_eq!((p0.key(), p0.regra.as_str()), (p1.key(), "disponibilidade.replicas"));
+    }
+
+    #[test]
+    fn recurso_opcional_sem_permissao_deixa_so_a_verificacao_parcial() {
+        let mut s = snap(&[("pods", json!([])), ("nodes", json!([]))]);
+        s.unread.insert("rolebindings".into(), "kubectl get rolebindings: Error from server (Forbidden)".into());
+        s.absent.insert("ingressroutes.traefik.io".into());
+        s.absent.insert("ingressroutes.traefik.containo.us".into());
+        s.absent.insert(SCALED_OBJECTS.into());
+        let checks: Vec<String> = ["pods", "rbac", "trafego", "escala"].iter().map(|c| c.to_string()).collect();
+        let r = build_report("ctx", "HML", &checks, &s, opts(), vec![], vec![]);
+        assert!(r.erros.is_empty(), "opcional não vira erro: {:?}", r.erros);
+        assert_eq!(r.parciais, ["rbac"]);
+        let obs = r.observacoes.join("\n");
+        assert!(obs.contains("rolebindings não lido") && obs.contains("verificação rbac ficou parcial") && obs.contains("colmeia-leitura.yaml"), "{obs}");
+        assert!(obs.contains("Traefik (IngressRoute) não encontrado") && obs.contains("KEDA não encontrado"), "{obs}");
+        // Só um dos dois grupos do Traefik ausente: não há nota.
+        s.absent.remove("ingressroutes.traefik.io");
+        let r = build_report("ctx", "HML", &checks, &s, opts(), vec![], vec![]);
+        assert!(!r.observacoes.join("\n").contains("Traefik"), "{:?}", r.observacoes);
+        assert!(OPTIONAL.iter().all(|o| CHECKS.iter().any(|c| resources_for(c).contains(o))), "todo opcional pertence a uma verificação");
+        assert!(!CHECKS.iter().any(|c| resources_for(c).iter().any(|r| r.contains("secret"))), "Secrets nunca");
+    }
+
+    #[test]
+    fn ingressroute_do_traefik_sem_service_ou_sem_pod_pronto() {
+        let route = |name: &str, services: Value| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "routes": [{ "match": "Host(`app.cliente`)", "services": services }] } });
+        let s = snap(&[
+            ("services", json!([svc("app", "web", "web", "http"), svc("app", "api", "api", "http"), svc("outro", "docs", "docs", "http")])),
+            ("endpointslices", json!([slice("app", "web", true), slice("app", "api", false), slice("outro", "docs", true)])),
+            ("ingressroutes.traefik.io", json!([
+                route("ok", json!([{ "name": "web", "port": 80 }, { "name": "docs", "namespace": "outro", "port": 80 }, { "name": "lb", "kind": "TraefikService" }])),
+                route("quebrada", json!([{ "name": "sumiu", "port": 80 }, { "name": "api", "port": 80 }])),
+            ])),
+            ("ingressroutes.traefik.containo.us", json!([route("v2", json!([{ "name": "docs", "port": 80 }]))])),
+        ]);
+        let f = check_traffic(&s, opts());
+        let t = titles(&f);
+        assert_eq!(f.len(), 3, "{t:?}");
+        assert!(t.contains(&(Severity::P1, "IngressRoute aponta para Service inexistente", "IngressRoute app/quebrada")), "{t:?}");
+        assert!(t.contains(&(Severity::P1, "IngressRoute aponta para Service sem pod pronto", "IngressRoute app/quebrada")), "{t:?}");
+        // v2 (containo.us) também é lida; `docs` sem namespace procura em app.
+        assert!(f.iter().any(|x| x.recurso == "IngressRoute app/v2" && x.evidencia.contains("docs")), "{t:?}");
+        assert!(f.iter().find(|x| x.regra == "trafego.ingressroute-service-inexistente").unwrap().evidencia.contains("Host(`app.cliente`)"));
+    }
+
+    #[test]
+    fn servicemonitor_sem_alvo_ou_com_porta_errada() {
+        let mon = |name: &str, sel: &str, port: &str, nss: Value| {
+            json!({
+                "metadata": { "namespace": "monitoring", "name": name },
+                "spec": { "selector": { "matchLabels": { "app": sel } }, "namespaceSelector": nss, "endpoints": [{ "port": port }] }
+            })
+        };
+        let s = snap(&[
+            ("services", json!([svc("app", "web", "web", "metrics"), svc("db", "pg", "pg", "metrics")])),
+            ("pods", json!([])),
+            (SERVICE_MONITORS, json!([
+                mon("web", "web", "metrics", json!({ "matchNames": ["app"] })),
+                mon("antigo", "web-v1", "metrics", json!({ "any": true })),
+                mon("porta", "pg", "http-metrics", json!({ "matchNames": ["db"] })),
+                mon("outro-ns", "web", "metrics", json!({})),
+            ])),
+            (POD_MONITORS, json!([{ "metadata": { "namespace": "app", "name": "pm" }, "spec": { "selector": { "matchLabels": { "app": "x" } } } }])),
+        ]);
+        let f = check_monitoring(&s, opts());
+        let t = titles(&f);
+        assert!(t.contains(&(Severity::P2, "ServiceMonitor sem alvo", "ServiceMonitor monitoring/antigo")), "{t:?}");
+        assert!(t.contains(&(Severity::P2, "ServiceMonitor com porta inexistente", "ServiceMonitor monitoring/porta")), "{t:?}");
+        // Sem namespaceSelector, procura só no próprio namespace (monitoring).
+        assert!(t.contains(&(Severity::P2, "ServiceMonitor sem alvo", "ServiceMonitor monitoring/outro-ns")), "{t:?}");
+        assert!(t.contains(&(Severity::P2, "PodMonitor sem alvo", "PodMonitor app/pm")), "{t:?}");
+        assert!(!t.iter().any(|x| x.2 == "ServiceMonitor monitoring/web"), "{t:?}");
+    }
+
+    #[test]
+    fn keda_alvo_inexistente_pausado_nao_pronto_e_conflito_com_hpa() {
+        let so = |name: &str, target: &str| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "scaleTargetRef": { "name": target } } });
+        let mut fila = so("fila", "fila");
+        fila["status"] = json!({ "conditions": [{ "type": "Ready", "status": "False", "reason": "ScaledObjectCheckFailed", "message": "rabbitmq: connection refused" }] });
+        let mut pausa = so("pausa", "worker");
+        pausa["metadata"]["annotations"] = json!({ "autoscaling.keda.sh/paused": "true" });
+        let s = snap(&[
+            ("deployments", json!([deploy("app", "worker", 1, 1, good_container()), deploy("app", "fila", 1, 1, good_container())])),
+            ("horizontalpodautoscalers", json!([
+                { "metadata": { "namespace": "app", "name": "keda-hpa-worker", "ownerReferences": [{ "kind": "ScaledObject", "name": "worker" }] }, "spec": { "scaleTargetRef": { "kind": "Deployment", "name": "worker" }, "maxReplicas": 10 }, "status": { "currentReplicas": 1 } },
+                { "metadata": { "namespace": "app", "name": "manual" }, "spec": { "scaleTargetRef": { "kind": "Deployment", "name": "fila" }, "maxReplicas": 10 }, "status": { "currentReplicas": 1 } },
+            ])),
+            (SCALED_OBJECTS, json!([so("worker", "worker"), fila, so("velho", "removido"), pausa])),
+        ]);
+        let f = check_scaling(&s, opts());
+        let t = titles(&f);
+        assert!(t.contains(&(Severity::P1, "ScaledObject aponta para workload inexistente", "ScaledObject app/velho")), "{t:?}");
+        assert!(t.contains(&(Severity::P1, "ScaledObject não pronto", "ScaledObject app/fila")), "{t:?}");
+        assert!(t.contains(&(Severity::P1, "KEDA e HPA no mesmo workload", "ScaledObject app/fila")), "{t:?}");
+        assert!(t.contains(&(Severity::P2, "ScaledObject pausado", "ScaledObject app/pausa")), "{t:?}");
+        assert!(!t.iter().any(|x| x.2 == "ScaledObject app/worker"), "o HPA do próprio KEDA não é conflito: {t:?}");
+    }
+
+    #[test]
+    fn rbac_cluster_admin_papel_curinga_e_service_account_default() {
+        let binding = |kind: &str, ns: Option<&str>, name: &str, role_kind: &str, role: &str, subjects: Value| {
+            let mut b = json!({ "kind": kind, "metadata": { "name": name }, "roleRef": { "kind": role_kind, "name": role }, "subjects": subjects });
+            if let Some(n) = ns {
+                b["metadata"]["namespace"] = json!(n);
+            }
+            b
+        };
+        let s = snap(&[
+            ("clusterroles", json!([
+                { "metadata": { "name": "tudo" }, "rules": [{ "apiGroups": ["*"], "resources": ["*"], "verbs": ["*"] }] },
+                { "metadata": { "name": "cluster-admin" }, "rules": [{ "apiGroups": ["*"], "resources": ["*"], "verbs": ["*"] }] },
+            ])),
+            ("roles", json!([])),
+            ("clusterrolebindings", json!([
+                binding("ClusterRoleBinding", None, "deploy-admin", "ClusterRole", "cluster-admin", json!([{ "kind": "ServiceAccount", "name": "deployer", "namespace": "ci" }])),
+                binding("ClusterRoleBinding", None, "system:kube-controller", "ClusterRole", "cluster-admin", json!([{ "kind": "User", "name": "system:kube-controller-manager" }])),
+                binding("ClusterRoleBinding", None, "aks-admin", "ClusterRole", "cluster-admin", json!([{ "kind": "ServiceAccount", "name": "x", "namespace": "kube-system" }])),
+            ])),
+            ("rolebindings", json!([
+                binding("RoleBinding", Some("app"), "curinga", "ClusterRole", "tudo", json!([{ "kind": "ServiceAccount", "name": "default", "namespace": "app" }])),
+            ])),
+        ]);
+        let f = check_rbac(&s, opts());
+        let t = titles(&f);
+        assert!(t.contains(&(Severity::P1, "cluster-admin no cluster inteiro", "ClusterRoleBinding deploy-admin")), "{t:?}");
+        assert!(t.contains(&(Severity::P1, "Papel curinga em uso", "RoleBinding app/curinga")), "{t:?}");
+        assert!(t.contains(&(Severity::P2, "Permissão dada à ServiceAccount default", "RoleBinding app/curinga")), "{t:?}");
+        assert_eq!(t.len(), 3, "bindings de sistema ficam fora: {t:?}");
+    }
+
+    #[test]
+    fn volumes_liberados_com_falha_ou_sem_uso() {
+        let pv = |name: &str, phase: &str, created: &str| {
+            json!({
+                "metadata": { "name": name, "creationTimestamp": created },
+                "spec": { "capacity": { "storage": "128Gi" }, "persistentVolumeReclaimPolicy": "Retain", "claimRef": { "namespace": "opensearch", "name": "data-0" } },
+                "status": { "phase": phase }
+            })
+        };
+        let s = snap(&[
+            ("persistentvolumeclaims", json!([])),
+            ("persistentvolumes", json!([
+                pv("pv-velho", "Released", "2026-01-01T00:00:00Z"),
+                pv("pv-falhou", "Failed", "2026-10-01T00:00:00Z"),
+                pv("pv-parado", "Available", "2026-09-01T00:00:00Z"),
+                pv("pv-novo", "Available", "2026-10-15T00:00:00Z"),
+                pv("pv-uso", "Bound", "2026-01-01T00:00:00Z"),
+            ])),
+        ]);
+        let f = check_storage(&s, opts());
+        let t = titles(&f);
+        assert_eq!(
+            t,
+            [
+                (Severity::P2, "Volume liberado sem uso", "PersistentVolume pv-velho"),
+                (Severity::P1, "Volume com falha", "PersistentVolume pv-falhou"),
+                (Severity::P2, "Volume disponível sem uso", "PersistentVolume pv-parado"),
+            ]
+        );
+    }
+
+    /// Achado em 2026-10-17 no rancher-desktop: pod falho de um Job de
+    /// CronJob saía com o nome do Job (`backup-29870085`), que muda a cada
+    /// minuto agendado, e toda rodada mostrava "1 novo + 1 resolvido".
+    #[test]
+    fn pod_de_job_de_cronjob_tem_o_cronjob_como_recurso() {
+        let job_pod = |job: &str| {
+            let mut p = pod("app", &format!("{job}-l2sv4"), None, "n1", json!({ "phase": "Failed", "reason": "BackoffLimitExceeded" }));
+            p["metadata"]["ownerReferences"] = json!([{ "kind": "Job", "name": job }]);
+            p
+        };
+        let a = check_pods(&snap(&[("pods", json!([job_pod("backup-29870085")]))]), opts());
+        let b = check_pods(&snap(&[("pods", json!([job_pod("backup-29870086")]))]), opts());
+        assert_eq!(titles(&a), [(Severity::P2, "Failed", "CronJob app/backup")]);
+        assert_eq!(a[0].key(), b[0].key(), "mesma identidade entre execuções do CronJob");
+        // Job avulso (sem CronJob) continua sendo o próprio Job.
+        let c = check_pods(&snap(&[("pods", json!([job_pod("migracao-manual")]))]), opts());
+        assert_eq!(c[0].recurso, "Job app/migracao-manual");
     }
 }

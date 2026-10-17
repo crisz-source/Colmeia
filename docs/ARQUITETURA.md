@@ -50,12 +50,14 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
 | `src-tauri/src/policy.rs` | ambientes (PROD/HML/DEV), perfis, regras de permissão por perfil e a guarda que lê o comando |
 | `src-tauri/src/kube.rs` | kubectl sem shell, com tempo e tamanho limitados; KUBECONFIG de um contexto só por painel |
-| `src-tauri/src/k8s.rs` | auditoria de Kubernetes (verificações puras sobre o JSON) e comparação entre contextos |
-| `src-tauri/src/report.rs` | relatório Markdown/JSON e comparação com a rodada anterior |
+| `src-tauri/src/k8s.rs` | auditoria de Kubernetes (verificações puras sobre o JSON, regra estável por achado, recursos opcionais e verificações parciais) e comparação entre contextos |
+| `src-tauri/src/azure.rs` | auditoria do Azure pelo `az` logado (`az rest --method get`, só leitura), no mesmo formato de achado e relatório |
+| `src-tauri/src/avisos.rs` | aviso do resultado por Teams (webhook) e e-mail (SMTP) pelo `curl`, com o segredo pela entrada padrão |
+| `src-tauri/src/report.rs` | relatório Markdown/PDF/JSON (Kubernetes ou Azure) e comparação com a rodada anterior |
 | `src-tauri/src/auditlog.rs` | registro de auditoria (JSONL diário) e máscara de segredos |
 | `src-tauri/src/credscan.rs` | alerta de arquivos com cara de credencial na pasta |
 | `src-tauri/src/playbooks.rs` | playbooks (prompt de cada um) e as regras do orquestrador de playbook |
-| `src-tauri/src/cli.rs` | `colmeia auditar` / `colmeia comparar` para agendar, com código de saída pela gravidade |
+| `src-tauri/src/cli.rs` | `colmeia auditar` / `auditar-azure` / `comparar` para agendar, com aviso opcional e código de saída pela gravidade |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 

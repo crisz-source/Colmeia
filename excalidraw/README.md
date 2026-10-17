@@ -19,3 +19,4 @@ fazer um novo: edite a seção DIAGRAMA do `gerar_NN_*.py` correspondente e rode
 | `10-auditar-regras.excalidraw` | `gerar_10_auditar_regras.py` | Playbook Auditar: parar se a leitura falhou, agrupar por causa, até 4 agentes, confirmada/hipótese, GitOps |
 | `11-camadas-de-regras.excalidraw` | `gerar_11_camadas_de_regras.py` | As camadas de regras (prompt, permissões, guarda, KUBECONFIG próprio, RBAC); detalhe em `docs/REGRAS.md` |
 | `12-icone-novo.excalidraw` | `gerar_12_icone_novo.py` | Ícone novo (abelha no hexágono): fundo removido, tamanhos gerados, telas do instalador e o build que não percebia ícone novo |
+| `13-diferencial-infra.excalidraw` | `gerar_13_diferencial_infra.py` | F13: o que distingue o Colmeia: lê cluster e Azure, audita só lendo (parcial quando falta permissão), histórico com nome fixo por problema, relatório e aviso só do que é novo |

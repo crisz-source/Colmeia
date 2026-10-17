@@ -1,6 +1,8 @@
 mod agents;
 mod app;
 mod auditlog;
+mod avisos;
+mod azure;
 mod cli;
 mod connect;
 mod control;
@@ -122,6 +124,7 @@ async fn spawn_pane(
         extra_args: vec![],
         kube,
         orchestrator: false,
+        agent_budget: 0,
     })
 }
 
@@ -154,6 +157,7 @@ async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, contex
         extra_args: vec!["--".into(), prompt],
         kube: None,
         orchestrator: true,
+        agent_budget: playbook.max_agents(),
     })?;
     Ok(view)
 }
@@ -404,6 +408,8 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             extra_args: vec![],
             kube,
             orchestrator: p.orchestrator,
+            // Um orquestrador retomado já abriu os agentes dele.
+            agent_budget: 0,
         };
         match app.spawn(req) {
             Ok(view) => {

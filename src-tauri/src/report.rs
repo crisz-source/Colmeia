@@ -2,7 +2,8 @@
 //! JSON para a próxima rodada comparar ("o que mudou desde a auditoria
 //! passada").
 //!
-//! Gravado em `<pasta>/colmeia-relatorios/k8s-<contexto>-<AAAAMMDD-HHMMSS>.{md,pdf,json}`.
+//! Gravado em `<pasta>/colmeia-relatorios/<k8s|azure>-<contexto>.{md,pdf}`, e o
+//! JSON de cada rodada em `historico/`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::k8s::{Comparison, Finding, Report};
+use crate::k8s::{Alvo, Comparison, Finding, Report};
 
 pub const DIR_NAME: &str = "colmeia-relatorios";
 
@@ -34,8 +35,17 @@ pub struct RoundDiff {
 }
 
 pub fn diff(prev: &Report, prev_file: &str, cur: &Report) -> RoundDiff {
-    let p: BTreeMap<String, &Finding> = prev.achados.iter().map(|f| (f.key(), f)).collect();
-    let c: BTreeMap<String, &Finding> = cur.achados.iter().map(|f| (f.key(), f)).collect();
+    // Rodada gravada antes da `regra`: os dois lados usam a identidade
+    // antiga, senão tudo sairia como "resolvido + novo" uma vez.
+    let legacy = prev.achados.iter().any(|f| f.regra.is_empty());
+    let key = |f: &Finding| if legacy { f.legacy_key() } else { f.key() };
+    // Verificação que não foi lida inteira numa das rodadas (ex.: sem
+    // permissão para IngressRoute) fica fora: o que não foi lido sairia como
+    // "resolvido".
+    let skipped: Vec<&String> = prev.parciais.iter().chain(&cur.parciais).collect();
+    let compared = |f: &&Finding| !skipped.contains(&&f.verificacao);
+    let p: BTreeMap<String, &Finding> = prev.achados.iter().filter(compared).map(|f| (key(f), f)).collect();
+    let c: BTreeMap<String, &Finding> = cur.achados.iter().filter(compared).map(|f| (key(f), f)).collect();
     let mut d = RoundDiff {
         anterior: prev.gerado_em.clone(),
         arquivo_anterior: prev_file.into(),
@@ -94,10 +104,15 @@ fn names_in(dir: &Path) -> Vec<String> {
     fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str().map(String::from)).collect()
 }
 
-/// Rodada anterior do mesmo contexto (o JSON mais recente em `historico/`;
-/// também acha os da organização antiga, soltos na pasta).
-pub fn previous(dir: &Path, context: &str) -> Option<(PathBuf, Report)> {
-    let prefix = format!("k8s-{}-", slug(context));
+/// Nome do relatório de um alvo: `k8s-<contexto>` ou `azure-<assinatura>`.
+pub fn report_name(alvo: Alvo, context: &str) -> String {
+    format!("{}-{}", alvo.prefix(), slug(context))
+}
+
+/// Rodada anterior do mesmo alvo e contexto (o JSON mais recente em
+/// `historico/`; também acha os da organização antiga, soltos na pasta).
+pub fn previous(dir: &Path, alvo: Alvo, context: &str) -> Option<(PathBuf, Report)> {
+    let prefix = format!("{}-", report_name(alvo, context));
     let hist = dir.join(HIST_DIR);
     let mut files: Vec<(String, PathBuf)> = [&hist, &dir.to_path_buf()]
         .iter()
@@ -148,13 +163,13 @@ pub fn save(base: &Path, report: &mut Report) -> Result<Saved, String> {
     let dir = base.join(DIR_NAME);
     let hist = dir.join(HIST_DIR);
     fs::create_dir_all(&hist).map_err(|e| format!("não foi possível criar {}: {e}", hist.display()))?;
-    let name = format!("k8s-{}", slug(&report.contexto));
+    let name = report_name(report.alvo, &report.contexto);
     migrate_rounds(&dir, &format!("{name}-"));
     // Rodada incompleta (leitura que falhou) não entra no histórico nem é
     // comparada: o que não foi lido apareceria como "resolvido" agora e como
     // "novo" na rodada seguinte.
     if report.erros.is_empty() {
-        if let Some((file, prev)) = previous(&dir, &report.contexto) {
+        if let Some((file, prev)) = previous(&dir, report.alvo, &report.contexto) {
             let shown = format!("{HIST_DIR}/{}", file.file_name().and_then(|n| n.to_str()).unwrap_or_default());
             report.comparacao = Some(diff(&prev, &shown, report));
         }
@@ -172,7 +187,7 @@ fn esc(s: &str) -> String {
 
 pub fn markdown(r: &Report) -> String {
     let mut m = String::new();
-    m += &format!("# Auditoria Kubernetes: {} ({})\n\n", r.contexto, r.ambiente);
+    m += &format!("# Auditoria {}: {} ({})\n\n", r.alvo.label(), r.contexto, r.ambiente);
     m += &format!("- **Gerado em:** {} (UTC), pelo Colmeia, somente leitura\n", r.gerado_em);
     m += &format!("- **Verificações:** {}\n", r.verificacoes.join(", "));
     m += &format!(
@@ -185,6 +200,12 @@ pub fn markdown(r: &Report) -> String {
         m += &format!(
             "> **Auditoria incompleta:** {} leitura(s) falharam (ver \"Leituras que falharam\"). Os números acima não são a situação do cluster, e esta rodada não entra na comparação.\n\n",
             r.erros.len()
+        );
+    }
+    if !r.parciais.is_empty() {
+        m += &format!(
+            "> **Verificações parciais:** {} (recurso sem permissão de leitura, ver \"Limites desta rodada\"). Ficam fora da comparação com a rodada anterior.\n\n",
+            r.parciais.join(", ")
         );
     }
     m += "| Severidade | O quê |\n|---|---|\n| P0 | fora do ar ou prestes a sair |\n| P1 | risco real de incidente |\n| P2 | boa prática / custo |\n\n";
@@ -309,7 +330,7 @@ h1 { font-size: 17pt; margin: 0 0 4px; }
 h2 { font-size: 12.5pt; margin: 18px 0 6px; border-bottom: 1px solid #ddd; padding-bottom: 3px; }
 .meta { color: #555; font-size: 9pt; }
 .env { display: inline-block; padding: 1px 7px; border-radius: 3px; color: #fff; font-weight: 700; font-size: 8.5pt; }
-.env-PROD { background: #c92a2a; } .env-HML { background: #2f9e44; } .env-DEV { background: #1971c2; }
+.env-PROD { background: #c92a2a; } .env-HML { background: #2f9e44; } .env-DEV { background: #1971c2; } .env-Azure { background: #0b5cad; }
 .warn { background: #fff4e6; border-left: 5px solid #e8590c; padding: 7px 10px; margin: 10px 0; }
 .cards { display: flex; gap: 8px; margin: 10px 0 4px; }
 .card { flex: 1; border: 1px solid #ddd; border-radius: 6px; padding: 7px 10px; }
@@ -330,10 +351,14 @@ ul { margin: 4px 0 4px 18px; padding: 0; }
 footer { margin-top: 18px; color: #888; font-size: 8pt; border-top: 1px solid #eee; padding-top: 6px; }
 ";
 
-fn page(title: &str, body: &str) -> String {
+fn page(title: &str, body: &str, alvo: Alvo) -> String {
+    let footer = match alvo {
+        Alvo::Kubernetes => "Gerado pelo Colmeia, somente leitura: nenhum recurso do cluster foi alterado e o conteúdo de Secrets nunca é lido.",
+        Alvo::Azure => "Gerado pelo Colmeia, somente leitura: só comandos list/show do az; nenhum recurso do Azure foi alterado e nenhuma chave ou senha é lida.",
+    };
     format!(
         "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>{}</title><style>{CSS}</style></head><body>{body}\
-         <footer>Gerado pelo Colmeia, somente leitura: nenhum recurso do cluster foi alterado e o conteúdo de Secrets nunca é lido.</footer></body></html>",
+         <footer>{footer}</footer></body></html>",
         h(title)
     )
 }
@@ -341,8 +366,9 @@ fn page(title: &str, body: &str) -> String {
 pub fn html(r: &Report) -> String {
     let n = |k: &str| r.resumo.get(k).copied().unwrap_or(0);
     let mut b = format!(
-        "<header><h1>Auditoria Kubernetes: {} <span class=\"env env-{}\">{}</span></h1>\
+        "<header><h1>Auditoria {}: {} <span class=\"env env-{}\">{}</span></h1>\
          <div class=\"meta\">Gerado em {} (UTC) · verificações: {}</div></header>",
+        r.alvo.label(),
         h(&r.contexto),
         h(&r.ambiente),
         h(&r.ambiente),
@@ -353,6 +379,12 @@ pub fn html(r: &Report) -> String {
         b += &format!(
             "<p class=\"warn\"><b>Auditoria incompleta:</b> {} leitura(s) falharam (ver \"Leituras que falharam\"). Os números abaixo não são a situação do cluster, e esta rodada não entra na comparação.</p>",
             r.erros.len()
+        );
+    }
+    if !r.parciais.is_empty() {
+        b += &format!(
+            "<p class=\"warn\"><b>Verificações parciais:</b> {} (recurso sem permissão de leitura, ver \"Limites desta rodada\"). Ficam fora da comparação com a rodada anterior.</p>",
+            h(&r.parciais.join(", "))
         );
     }
     b += "<div class=\"cards\">";
@@ -406,7 +438,7 @@ pub fn html(r: &Report) -> String {
     if !r.erros.is_empty() {
         b += &format!("<h2>Leituras que falharam</h2><ul>{}</ul>", r.erros.iter().map(|o| format!("<li>{}</li>", h(o))).collect::<String>());
     }
-    page(&format!("Auditoria {}", r.contexto), &b)
+    page(&format!("Auditoria {}", r.contexto), &b, r.alvo)
 }
 
 pub fn compare_html(c: &Comparison, at: &str) -> String {
@@ -437,7 +469,7 @@ pub fn compare_html(c: &Comparison, at: &str) -> String {
     if !c.erros.is_empty() {
         b += &format!("<h2>Leituras que falharam</h2><ul>{}</ul>", c.erros.iter().map(|e| format!("<li>{}</li>", h(e))).collect::<String>());
     }
-    page(&format!("Comparação {} x {}", c.contexto_a, c.contexto_b), &b)
+    page(&format!("Comparação {} x {}", c.contexto_a, c.contexto_b), &b, Alvo::Kubernetes)
 }
 
 #[cfg(test)]
@@ -449,6 +481,7 @@ mod tests {
         Finding {
             severidade: sev,
             verificacao: "pods".into(),
+            regra: format!("pods.{}", titulo.to_lowercase()),
             titulo: titulo.into(),
             recurso: recurso.into(),
             evidencia: "e | com barra".into(),
@@ -459,6 +492,7 @@ mod tests {
 
     fn report(at: &str, achados: Vec<Finding>) -> Report {
         Report {
+            alvo: Alvo::Kubernetes,
             contexto: "aks-hml".into(),
             ambiente: "HML".into(),
             gerado_em: at.into(),
@@ -467,6 +501,7 @@ mod tests {
             achados,
             observacoes: vec![],
             erros: vec![],
+            parciais: vec![],
             comparacao: None,
         }
     }
@@ -587,6 +622,46 @@ mod tests {
         assert!(page.contains("Origem: Argo CD `app`: repo"));
         assert!(page.contains("class=\"env env-HML\""));
         assert!(page.contains("@page { size: A4"));
+    }
+
+    /// Pendência do F11: mudar o texto do título virava "resolvido + novo".
+    #[test]
+    fn titulo_reescrito_com_a_mesma_regra_nao_vira_resolvido_mais_novo() {
+        let prev = report("2026-10-09T00:00:00Z", vec![f(Severity::P1, "A", "Pod x/a")]);
+        let mut renamed = f(Severity::P0, "A com texto novo", "Pod x/a");
+        renamed.regra = prev.achados[0].regra.clone();
+        let d = diff(&prev, "ant.json", &report("2026-10-16T00:00:00Z", vec![renamed]));
+        assert!(d.novos.is_empty() && d.resolvidos.is_empty(), "{d:?}");
+        assert_eq!(d.pioraram.len(), 1, "a mudança de severidade continua aparecendo");
+    }
+
+    /// Rodada gravada antes da `regra` (JSON sem o campo): compara pela
+    /// identidade antiga, sem "resolvido + novo" em massa na transição.
+    #[test]
+    fn rodada_antiga_sem_regra_compara_pela_identidade_antiga() {
+        let mut old = f(Severity::P1, "A", "Pod x/a");
+        old.regra.clear();
+        let json = serde_json::to_string(&report("2026-10-09T00:00:00Z", vec![old])).unwrap().replace(",\"regra\":\"\"", "");
+        assert!(!json.contains("regra"), "{json}");
+        let prev: Report = serde_json::from_str(&json).unwrap();
+        let d = diff(&prev, "ant.json", &report("2026-10-16T00:00:00Z", vec![f(Severity::P1, "A", "Pod x/a"), f(Severity::P2, "B", "Pod x/b")]));
+        assert_eq!(d.novos.iter().map(|f| f.titulo.as_str()).collect::<Vec<_>>(), ["B"]);
+        assert!(d.resolvidos.is_empty(), "{d:?}");
+    }
+
+    #[test]
+    fn verificacao_parcial_fica_fora_da_comparacao() {
+        let mut rb = f(Severity::P1, "cluster-admin", "ClusterRoleBinding x");
+        rb.verificacao = "rbac".into();
+        rb.regra = "rbac.cluster-admin".into();
+        let prev = report("2026-10-09T00:00:00Z", vec![rb, f(Severity::P1, "A", "Pod x/a")]);
+        let mut cur = report("2026-10-16T00:00:00Z", vec![]);
+        cur.parciais = vec!["rbac".into()];
+        let d = diff(&prev, "ant.json", &cur);
+        assert_eq!(d.resolvidos.iter().map(|f| f.titulo.as_str()).collect::<Vec<_>>(), ["A"], "rbac não lido não é resolvido");
+        let md = markdown(&cur);
+        assert!(md.contains("**Verificações parciais:** rbac"), "{md}");
+        assert!(html(&cur).contains("Verificações parciais:</b> rbac"));
     }
 
     #[test]

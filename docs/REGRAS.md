@@ -2,7 +2,7 @@
 
 Todas as regras que o Colmeia aplica, o que cada uma faz e **onde está no
 código**. Caminhos relativos a `src-tauri/src/`. Os números de linha são de
-2026-10-16; se mudarem, procure pelo nome da função ou da constante.
+2026-10-17; se mudarem, procure pelo nome da função ou da constante.
 
 Uso no dia a dia: [MANUAL.md](MANUAL.md). Detalhes de segurança e auditoria:
 [DEVOPS.md](DEVOPS.md).
@@ -67,20 +67,20 @@ Valem para `Bash` e `PowerShell` num painel preso a um cluster.
 | Trocar o `KUBECONFIG` (`KUBECONFIG=...`, `export`, `$env:KUBECONFIG`) é bloqueado | `sets_kubeconfig` (`policy.rs:333`) |
 | A pasta **`.kube`** não pode ser lida nem escrita (nem por `Read`/`Edit`), porque tem as credenciais de todos os clusters | `touches_kube_dir` (`policy.rs:328`) |
 | **O conteúdo de Secrets não é lido:** `get secret -o yaml/json/jsonpath` e `--raw .../secrets` são negados no leitura e pedem aprovação no aprovação. Listar nomes e `describe` são permitidos | `parse_call` (`policy.rs:427-437`) |
-| A auditoria (`k8s_audit`) nunca lê `secrets` | `k8s::resources_for` (`k8s.rs:58`) |
-| As variáveis da política (`COLMEIA_PROFILE`, `COLMEIA_KUBE_CONTEXT`...) vêm do processo do Claude. Um `export` do agente só vale no subshell dele | `Guard::from_env` (`policy.rs:223-237`), `POLICY_VARS` (`app.rs:411`) |
+| A auditoria (`k8s_audit`) nunca lê `secrets` (há teste que confere a lista) | `k8s::resources_for` (`k8s.rs:82`) |
+| As variáveis da política (`COLMEIA_PROFILE`, `COLMEIA_KUBE_CONTEXT`...) vêm do processo do Claude. Um `export` do agente só vale no subshell dele | `Guard::from_env` (`policy.rs:223-237`), `POLICY_VARS` (`app.rs:446`) |
 
 ## 5. Agentes abertos pelo MCP
 
 | Regra | Onde |
 |---|---|
-| As ferramentas de agentes só enxergam e controlam painéis **abertos por elas**. Terminais que você abriu à mão ficam de fora | `agents.rs:3-4`, `Origin::Agent` (`agents.rs:51`, `76`) |
-| `permission_mode` aceito: `default`, `acceptEdits` e `plan`. **`bypassPermissions`, `auto` e `dontAsk` são recusados** | `agent_mode` (`agents.rs:87`) |
-| No máximo **16 painéis**. Pedir mais agentes que os lugares livres dá erro | `MAX_PANES` (`app.rs:19`), `agents.rs:111-114` |
-| Tudo é validado antes de abrir qualquer painel, para que um erro no 4º agente não deixe 3 abertos pela metade | `agents.rs:120-121` |
-| `task` vazia ou pasta inexistente são recusadas | `agents.rs:124-130` |
+| As ferramentas de agentes só enxergam e controlam painéis **abertos por elas**. Terminais que você abriu à mão ficam de fora | `agents.rs:3-4`, `Origin::Agent` (`agents.rs:54`, `79`) |
+| `permission_mode` aceito: `default`, `acceptEdits` e `plan`. **`bypassPermissions`, `auto` e `dontAsk` são recusados** | `agent_mode` (`agents.rs:90`) |
+| No máximo **16 painéis**. Pedir mais agentes que os lugares livres dá erro | `MAX_PANES` (`app.rs:19`), `agents.rs:117` |
+| Tudo é validado antes de abrir qualquer painel, para que um erro no 4º agente não deixe 3 abertos pela metade | `agents.rs:125-126` |
+| `task` vazia ou pasta inexistente são recusadas | `agents.rs:129-135` |
 | `wait_for_agents` espera no máximo 60 s por chamada (padrão 50) | `DEFAULT_WAIT`, `MAX_WAIT` (`agents.rs:17-18`) |
-| Os painéis não herdam as variáveis de sessão de um Claude que abriu o Colmeia. Sem isso, o `--resume` quebraria e os painéis ficariam ligados à sessão de quem abriu o app | `CLAUDE_SESSION_VARS` (`app.rs:395`) |
+| Os painéis não herdam as variáveis de sessão de um Claude que abriu o Colmeia. Sem isso, o `--resume` quebraria e os painéis ficariam ligados à sessão de quem abriu o app | `CLAUDE_SESSION_VARS` (`app.rs:430`) |
 
 ## 6. Orquestrador de playbook (botões da seção Operação)
 
@@ -91,18 +91,19 @@ Valem para `Bash` e `PowerShell` num painel preso a um cluster.
 | **Sem acesso direto:** `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` e `WebSearch` negados; modo `dontAsk` | `hook_cli::orchestrator_settings_json` (`hook_cli.rs:170`) |
 | Só as ferramentas do Colmeia ficam liberadas: `k8s_*` e as de agentes | `ORCHESTRATOR_TOOLS` (`hook_cli.rs:154`) |
 | Só o MCP do Colmeia (`--mcp-config` + `--strict-mcp-config`) | `hook_cli::mcp_config_json` (`hook_cli.rs:182`) |
-| O MCP dele leva a marca `COLMEIA_ORQUESTRADOR=1` | `app.rs:193`, `mcp.rs:93` |
-| **Todo agente que ele abre** usa obrigatoriamente o perfil **leitura** e fica preso a um `kube_context`, senão é recusado | `orchestrator_profile` (`agents.rs:96`) |
-| Antes de abrir, o contexto (e o 2º, na comparação) precisa existir no kubeconfig; comparar um contexto com ele mesmo é recusado | `run_playbook` (`lib.rs:131-141`) |
+| O MCP dele leva a marca `COLMEIA_ORQUESTRADOR=1` e um id próprio (`COLMEIA_ORQUESTRADOR_ID`) | `app.rs:227-228`, `mcp.rs:94-95` |
+| **Todo agente que ele abre** usa obrigatoriamente o perfil **leitura** e fica preso a um `kube_context`, senão é recusado | `orchestrator_profile` (`agents.rs:99`) |
+| **Teto de agentes por playbook** (desde 2026-10-17): Auditar 4, Incidente 4, Comparar 3, Certificados 1, no total da execução. O teto fica no app, ligado ao id do orquestrador; o MCP só informa o id. Pedido acima do teto é recusado antes de abrir qualquer painel e não gasta o teto. Orquestrador retomado de sessão não abre agentes | `Playbook::max_agents` (`playbooks.rs:47`), `reserve_agents` (`app.rs:124`), `agents.rs:163` |
+| Antes de abrir, o contexto (e o 2º, na comparação) precisa existir no kubeconfig; comparar um contexto com ele mesmo é recusado | `run_playbook` (`lib.rs:134-144`) |
 | O sintoma do incidente é cortado em 2000 caracteres | `MAX_SYMPTOM` (`playbooks.rs:19`) |
 
-**Escritas no prompt** (`playbooks::RULES`, `playbooks.rs:54`). Valem para os 4 playbooks:
+**Escritas no prompt** (`playbooks::RULES`, `playbooks.rs:64`). Valem para os 4 playbooks:
 
 | Regra |
 |---|
 | Tudo é somente leitura. O orquestrador só usa as ferramentas do Colmeia |
 | Se `k8s_audit`/`k8s_compare` der erro ou voltar com a lista `erros` preenchida (token vencido, `Forbidden`): **parar**, não abrir agentes, mostrar os erros e pedir para renovar o acesso. Falta de achados numa leitura incompleta não significa cluster saudável |
-| **No máximo 4 agentes** no total (`MAX_AGENTS`, `playbooks.rs:23`; o teste confere que o número do texto é o da constante) |
+| **No máximo 4 agentes** no total (`MAX_AGENTS`, `playbooks.rs:23`). O número de cada playbook no prompt é o mesmo que o app impõe (teste `prompt_diz_o_mesmo_teto_que_o_app_impoe`) |
 | Todo agente com `kube_context` e `profile "leitura"` |
 | Depois de abrir os agentes: `wait_for_agents` até `settled=true`, depois `read_agent_result` de cada um |
 | Agente em `needs_you`: avisar o usuário e não responder por ele |
@@ -114,25 +115,48 @@ Valem para `Bash` e `PowerShell` num painel preso a um cluster.
 
 | Playbook | Regras próprias | Onde |
 |---|---|---|
-| **Auditar** | sem P0 nem P1, nenhum agente; agrupar achados pela causa; até 4 agentes, um por grupo; prioridade: o que derruba o serviço → segurança → resto | `playbooks.rs:69` |
-| **Incidente** | até 4 agentes, uma hipótese cada (pods/eventos, rede, recursos/nós, mudanças recentes); auditoria rápida sem salvar | `playbooks.rs:81` |
-| **Comparar** | `k8s_compare` + auditoria nos dois lados; até 3 agentes para explicar o impacto das diferenças | `playbooks.rs:94` |
-| **Certificados** | 1 agente lista os Ingress com TLS; o conteúdo de Secrets não pode ser lido | `playbooks.rs:106` |
+| **Auditar** | sem P0 nem P1, nenhum agente; agrupar achados pela causa; até 4 agentes, um por grupo; prioridade: o que derruba o serviço → segurança → resto | `playbooks.rs:80` |
+| **Incidente** | até 4 agentes, uma hipótese cada (pods/eventos, rede, recursos/nós, mudanças recentes); auditoria rápida sem salvar | `playbooks.rs:92` |
+| **Comparar** | `k8s_compare` + auditoria nos dois lados; até 3 agentes para explicar o impacto das diferenças | `playbooks.rs:105` |
+| **Certificados** | 1 agente lista os Ingress com TLS; o conteúdo de Secrets não pode ser lido | `playbooks.rs:117` |
 
-## 7. Auditoria (`k8s_audit` e `colmeia-cli`)
+## 7. Auditoria de Kubernetes (`k8s_audit` e `colmeia-cli auditar`)
 
 | Regra | Onde |
 |---|---|
-| Verificações: `pods`, `recursos`, `seguranca`, `rede`, `disponibilidade`, `certificados`, `eventos`, `armazenamento`, `escala`, `jobs` | `k8s::CHECKS` (`k8s.rs:54`) |
-| Namespaces de sistema (`kube-*`, `cattle-*`, `calico-system`, `tigera-operator`, `gatekeeper-system`) ficam fora das verificações de boas práticas, a não ser com `--incluir-sistema` | `k8s::is_system_ns` (`k8s.rs:113`) |
-| **Exemplos de P0:** nó não pronto, nenhuma réplica disponível, volume perdido, certificado vencido ou vencendo em menos de 14 dias | `k8s.rs:674`, `968`, `1210`, `1022` |
-| Certificados: < 14 dias → P0, < 30 → P1, < 60 → P2 | `k8s.rs:1022-1024` |
-| Credencial escrita no próprio spec do pod vira achado: variável de ambiente com nome de credencial (`password`, `token`, `secret`, `jwt`...) e valor literal, ou senha no `command`/`args`. O valor nunca sai no relatório, só o nome e o lugar | `plaintext_credentials`, `CREDENTIAL_WORDS` (`k8s.rs:473-496`) |
-| **Código de saída do CLI:** 0 sem P0/P1 · 1 há P1 · 2 há P0 · 3 erro, **inclusive leitura que falhou** | `cli::exit_code` (`cli.rs:81`), `ERROR` (`cli.rs:15`) |
-| **Rodada incompleta** (leitura que falhou) é marcada como tal no terminal, no `.md` e no PDF, e não entra no histórico nem na comparação | `report.rs:153`, `186`, `354` |
-| O kubectl roda sempre como programa com argumentos separados, **nunca por shell**, para que um nome de contexto vindo do MCP não vire comando | `kube.rs:4-5` |
+| Verificações: `pods`, `recursos`, `seguranca`, `rede`, `trafego`, `monitoracao`, `disponibilidade`, `certificados`, `eventos`, `armazenamento`, `escala`, `jobs`, `rbac` | `k8s::CHECKS` (`k8s.rs:70`) |
+| **Cada achado tem uma regra fixa** (`pods.oomkilled`, `disponibilidade.replicas`...). A comparação entre rodadas usa regra + recurso; mudar o título não vira "resolvido + novo". Relatório antigo sem regra é comparado pela identidade antiga | `Finding::key` (`k8s.rs:55`), `report::diff` (`report.rs:37`) |
+| **Recurso estável:** pod aparece pelo workload dono; pod de Job de CronJob, pelo CronJob (o nome do Job muda a cada execução) | `pod_owner_label` (`k8s.rs:716`) |
+| **Recurso opcional sem permissão** (Traefik, ServiceMonitor/PodMonitor, KEDA, cert-manager, PVs, RBAC): só as verificações que dependem dele saem como **parciais** e ficam fora da comparação; a rodada continua válida. CRD que o cluster não tem vira nota "não se aplica" | `OPTIONAL` (`k8s.rs:106`), `partial_checks` (`k8s.rs:283`) |
+| Namespaces de sistema (`kube-*`, `cattle-*`, `calico-system`, `tigera-operator`, `gatekeeper-system`) ficam fora das verificações de boas práticas, a não ser com `--incluir-sistema` | `k8s::is_system_ns` (`k8s.rs:195`) |
+| **Exemplos de P0:** nó não pronto, nenhuma réplica disponível, volume perdido, certificado vencido ou vencendo em menos de 14 dias | `k8s.rs:820`, `1116`, `1352`, `1169` |
+| Certificados: < 14 dias → P0, < 30 → P1, < 60 → P2 | `k8s.rs:1169-1171` |
+| Credencial escrita no próprio spec do pod vira achado: variável de ambiente com nome de credencial (`password`, `token`, `secret`, `jwt`...) e valor literal, ou senha no `command`/`args`. O valor nunca sai no relatório, só o nome e o lugar | `plaintext_credentials`, `CREDENTIAL_WORDS` (`k8s.rs:618-641`) |
+| **Código de saída do CLI:** 0 sem P0/P1 · 1 há P1 · 2 há P0 · 3 erro, **inclusive leitura que falhou e aviso que não saiu** | `cli::exit_code` (`cli.rs:147`), `ERROR` (`cli.rs:17`) |
+| **Rodada incompleta** (leitura que falhou) é marcada como tal no terminal, no `.md` e no PDF, e não entra no histórico nem na comparação | `report.rs:171`, `201`, `380` |
+| O kubectl (e o `az`) roda sempre como programa com argumentos separados, **nunca por shell**, para que um nome de contexto vindo do MCP não vire comando | `kube.rs:4-5` |
 | Limites do kubectl: 45 s por chamada e no máximo 128 MB de saída | `TIMEOUT`, `MAX_OUTPUT` (`kube.rs:17-20`) |
-| O MCP devolve no máximo 150 achados ao modelo; o relatório salvo tem todos | `MAX_FINDINGS_RETURNED` (`mcp.rs:110`) |
+| O MCP devolve no máximo 150 achados ao modelo; o relatório salvo tem todos | `MAX_FINDINGS_RETURNED` (`mcp.rs:115`) |
+
+## 7b. Auditoria do Azure (`azure_audit` e `colmeia-cli auditar-azure`)
+
+| Regra | Onde |
+|---|---|
+| Verificações: `discos`, `ips`, `nsg`, `postgres`, `storage` | `azure::CHECKS` (`azure.rs:23`) |
+| **Só leitura:** `az account list` e `az rest --method get` em URLs montadas pelo Colmeia, com versão de API fixa. Nenhum `listKeys`: chaves, senhas e connection strings nunca são pedidas | `source_for` (`azure.rs:32`), `get_all` (`azure.rs:112`) |
+| A assinatura pedida é conferida contra `az account list`, e só um GUID entra na URL; `nextLink` só é seguido se for do `management.azure.com` | `azure::subscription`, `get_all` |
+| Nome de servidor e grupo vindos do Azure só viram URL com caracteres seguros | `safe_segment` |
+| Login vencido em todas as leituras vira um erro só ("rode `az login`") e nada é gravado | `azure::audit`, `login_expired` |
+
+## 7c. Avisos (`--avisar`)
+
+| Regra | Onde |
+|---|---|
+| Por padrão só avisa **P0/P1 novo ou que piorou** desde a rodada anterior, ou auditoria incompleta (na primeira rodada, qualquer P0/P1). `--avisar-quando sempre` avisa toda rodada | `avisos::reason` (`avisos.rs:155`) |
+| A configuração (`COLMEIA_TEAMS_WEBHOOK`, `COLMEIA_SMTP_*`, `COLMEIA_EMAIL_*`) é conferida **antes** da auditoria; webhook precisa de `https://`, e-mail exige TLS (fora de `localhost`) | `Config::check` |
+| URL do webhook e senha do SMTP chegam ao `curl` pela entrada padrão (`--config -`), nunca pela linha de comando; valor com quebra de linha é recusado | `run_curl` (`avisos.rs:288`), `curl_line` (`avisos.rs:253`) |
+| A mensagem leva resumo, até 10 P0/P1 e o caminho do relatório; evidências ficam só no relatório | `avisos::message` |
+| Aviso que não saiu: `AVISO POR ... FALHOU` no stderr e código 3 | `cli::finish` |
 
 ## 8. Registro de auditoria dos agentes
 

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use std::path::PathBuf;
 
-use crate::{control, k8s, kube, policy, report};
+use crate::{azure, control, k8s, kube, policy, report};
 
 const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// wait_for_agents espera no máximo 60 s; o resto é folga.
@@ -25,7 +25,8 @@ Para dividir um trabalho: spawn_agents com uma tarefa por agente; depois wait_fo
 e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
 avise o usuário, não tente responder por ele. \
 Para Kubernetes: k8s_contexts lista os contextos e o ambiente de cada um (PROD/HML/DEV); k8s_audit faz uma auditoria somente leitura \
-de um contexto e salva o relatório (comparando com a rodada anterior); k8s_compare compara dois contextos. Para abrir agentes num \
+de um contexto e salva o relatório (comparando com a rodada anterior); k8s_compare compara dois contextos; azure_audit audita a assinatura do Azure \
+logada no az (somente leitura). Para abrir agentes num \
 cluster, passe kube_context em spawn_agents: cada agente fica preso a esse contexto, e em PROD só o perfil leitura é aceito.";
 
 pub fn run() -> i32 {
@@ -85,13 +86,17 @@ pub fn handle(msg: &Value) -> Option<Value> {
 
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let result = if name.starts_with("k8s_") {
+    let result = if name.starts_with("k8s_") || name == "azure_audit" {
         k8s_tool(name, &args, &cwd)
     } else {
         // Marca do orquestrador de playbook (posta pelo app no ambiente do
         // Claude que iniciou este processo; o modelo não a altera).
         let orchestrator = env::var("COLMEIA_ORQUESTRADOR").is_ok_and(|v| v == "1");
-        let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd, "caller": { "orquestrador": orchestrator } });
+        let orchestrator_id = env::var("COLMEIA_ORQUESTRADOR_ID").unwrap_or_default();
+        let req = json!({
+            "op": "tool", "name": name, "args": args, "cwd": cwd,
+            "caller": { "orquestrador": orchestrator, "orquestrador_id": orchestrator_id }
+        });
         control::endpoint()
             .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
             .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT))
@@ -142,6 +147,14 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
                 out["achados"] = json!(report.achados[..MAX_FINDINGS_RETURNED]);
                 out["achados_omitidos"] = json!(total - MAX_FINDINGS_RETURNED);
             }
+            saved_fields(&mut out, saved.as_ref());
+            Ok(out)
+        }
+        "azure_audit" => {
+            let checks = azure::parse_checks(&args["checks"])?;
+            let mut report = azure::audit(args["subscription"].as_str(), &checks, azure::Options { now: crate::session::now() })?;
+            let saved = if args["save"] != false { Some(report::save(&dir(args), &mut report)?) } else { None };
+            let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
             saved_fields(&mut out, saved.as_ref());
             Ok(out)
         }
@@ -260,7 +273,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "k8s_audit",
             "title": "Auditar cluster Kubernetes",
-            "description": "Read-only audit of one Kubernetes context: problem pods and nodes, requests vs real usage, pod security, network (services without endpoints, broken ingresses, NetworkPolicy), availability (single replica, PDB, replicas on one node) and cert-manager certificates. Never reads Secrets. Returns findings with severity P0/P1/P2, evidence and recommendation, saves a Markdown+JSON report in <dir>/colmeia-relatorios and compares with the previous run of the same context.",
+            "description": "Read-only audit of one Kubernetes context: problem pods and nodes, requests vs real usage, pod security, network (services without endpoints, broken ingresses, NetworkPolicy), Traefik IngressRoutes, ServiceMonitor/PodMonitor without targets, availability (single replica, PDB, replicas on one node), cert-manager certificates, PVCs and orphan PVs, HPA and KEDA, jobs and RBAC (cluster-admin, wildcard roles). Never reads Secrets. Returns findings with severity P0/P1/P2, a stable rule id, evidence and recommendation, saves a Markdown+PDF report in <dir>/colmeia-relatorios and compares with the previous run of the same context. 'parciais' lists checks that lacked read permission (left out of the comparison).",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
@@ -272,6 +285,21 @@ fn tools() -> Vec<Value> {
                     "dir": { "type": "string", "description": "Folder where colmeia-relatorios/ is created. Default: your current directory." }
                 },
                 "required": ["context"]
+            }
+        }),
+        json!({
+            "name": "azure_audit",
+            "title": "Auditar assinatura do Azure",
+            "description": "Read-only audit of an Azure subscription through the user's logged-in az CLI (GET requests only, never keys or secrets): unattached disks, unused public IPs, NSG rules open to the Internet on admin/database ports, PostgreSQL flexible servers open to the Internet or with short backup/no HA, and storage accounts allowing HTTP, public blobs, old TLS or all networks. Saves the report like k8s_audit and compares with the previous run. If az login expired, tell the user to run az login.",
+            "annotations": { "readOnlyHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "subscription": { "type": "string", "description": "Subscription id or name. Default: the az default subscription." },
+                    "checks": { "type": "array", "items": { "type": "string", "enum": azure::CHECKS }, "description": "Subset of checks. Default: all." },
+                    "save": { "type": "boolean", "description": "Save the report. Default true." },
+                    "dir": { "type": "string", "description": "Folder where colmeia-relatorios/ is created. Default: your current directory." }
+                }
             }
         }),
         json!({
@@ -320,7 +348,7 @@ mod tests {
         let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent", "k8s_contexts", "k8s_audit", "k8s_compare"]
+            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent", "k8s_contexts", "k8s_audit", "azure_audit", "k8s_compare"]
         );
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);

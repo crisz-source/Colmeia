@@ -25,9 +25,10 @@ pub fn kubectl() -> Result<PathBuf, String> {
         .map_err(|_| "kubectl não encontrado no PATH; instale o kubectl para usar contextos de cluster".to_string())
 }
 
-/// Roda `program args` e devolve o stdout. Erro traz o stderr do kubectl
-/// (ex.: "Forbidden", "connection refused").
+/// Roda `program args` e devolve o stdout. Erro traz o stderr do programa
+/// (ex.: "Forbidden", "connection refused"). Serve ao kubectl e ao `az`.
 pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
+    let tool = program.file_stem().and_then(|s| s.to_str()).unwrap_or("programa");
     let mut child = crate::app::no_console(&mut Command::new(program))
         .args(args)
         .stdin(Stdio::null())
@@ -55,7 +56,7 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, 
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("kubectl {} passou de {} s e foi interrompido", args.join(" "), timeout.as_secs()));
+                return Err(format!("{tool} {} passou de {} s e foi interrompido", args.join(" "), timeout.as_secs()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(50)),
             Err(e) => return Err(e.to_string()),
@@ -64,11 +65,11 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, 
     let stdout = out.join().map_err(|_| "leitura da saída falhou")?.map_err(|e| e.to_string())?;
     let stderr = String::from_utf8_lossy(&err.join().unwrap_or_default()).trim().to_string();
     if stdout.len() as u64 > MAX_OUTPUT {
-        return Err(format!("kubectl {}: saída maior que {} MB", args.join(" "), MAX_OUTPUT / 1024 / 1024));
+        return Err(format!("{tool} {}: saída maior que {} MB", args.join(" "), MAX_OUTPUT / 1024 / 1024));
     }
     if !status.success() {
         let first = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("sem mensagem");
-        return Err(format!("kubectl {}: {first}", args.join(" ")));
+        return Err(format!("{tool} {}: {first}", args.join(" ")));
     }
     Ok(stdout)
 }

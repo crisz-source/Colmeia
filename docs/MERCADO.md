@@ -4,6 +4,36 @@
 > atualizada de cada ferramenta (registrado em 2026-10-16). O mercado muda
 > rápido; para decisões, fazer uma pesquisa atualizada.
 
+## Atualização 2026-10-17 (pesquisa na web)
+
+- **O grid genérico virou recurso do próprio Claude Code.** O Claude Code para
+  desktop foi redesenhado em 14/04/2026 para várias sessões em paralelo, com
+  barra lateral de sessões, layout arrastável em grade, terminal e editor
+  integrados ([Anthropic](https://claude.com/resources/articles/claude-code-desktop-redesign)).
+  Em 11/05/2026 veio o Agent View (`claude agents`), um painel das sessões em
+  segundo plano no terminal ([guia](https://www.buildfastwithai.com/blogs/claude-code-agent-view-guide)).
+  Há também apps de terceiros como o AgentsRoom (macOS) ([site](https://agentsroom.dev/claude-code-gui)).
+  Conclusão: "grid de agentes Claude" sozinho não diferencia mais nada.
+- **Infraestrutura com IA (AI SRE) cresceu, mas como plataforma.** Komodor
+  (Klaudia, plataforma de operações agênticas para Kubernetes), Metoro
+  (Kubernetes, causa raiz por telemetria), NudgeBee (AWS, Azure, GCP e
+  Kubernetes, self-hosted), K8sGPT (CLI open source que explica falhas) e
+  Aurora (open source, qualquer LLM) ([Metoro](https://metoro.io/blog/best-kubernetes-ai-tools),
+  [NeuBird](https://neubird.ai/blog/top-ai-sre-tools),
+  [Cloud Native Now](https://cloudnativenow.com/features/komodor-extends-ai-sre-reach-for-kubernetes-to-ai-agents/),
+  [awesome-ai-sre](https://github.com/agamm/awesome-ai-sre)). São serviços
+  instalados no cluster ou contratados, com observabilidade própria.
+- **O que nenhum dos encontrados combina:** rodar na máquina de quem opera,
+  com o Claude Code que a pessoa já tem; leitura imposta em três camadas
+  (regras do Claude Code, guarda do Colmeia e RBAC só leitura do cluster);
+  auditoria de Kubernetes **e** Azure com regra estável, comparação entre
+  rodadas e PDF; agentes que se veem trabalhando e que o usuário pode
+  interromper; em português. Não foi achado nada que faça isso, o que não
+  prova que não exista: a busca foi feita em duas consultas.
+- **Consequência para o roteiro:** o valor do Colmeia está na camada de
+  infraestrutura (auditoria, playbooks, segurança), não no grid. Investir ali;
+  no grid, só o necessário.
+
 ## A ideia é inovadora?
 
 Não como conceito. Várias ferramentas rodam vários agentes de IA em

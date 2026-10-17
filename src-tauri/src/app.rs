@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -86,6 +86,9 @@ pub struct SpawnRequest {
     /// Orquestrador de playbook: settings sem shell/edição/web, modo
     /// `dontAsk`, só o MCP do Colmeia (ver `playbooks.rs`).
     pub orchestrator: bool,
+    /// Quantos agentes o orquestrador pode abrir no total (0 nos demais
+    /// painéis e no orquestrador restaurado de uma sessão anterior).
+    pub agent_budget: usize,
 }
 
 /// Quanto tempo vale a varredura de credenciais de uma pasta (abrir 16
@@ -108,6 +111,27 @@ pub struct App {
     /// até lá, nada é salvo por cima dela.
     pub restore_pending: AtomicBool,
     cred_cache: Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>,
+    /// Orquestradores de playbook: id → (teto, agentes já abertos).
+    budgets: Mutex<HashMap<String, (usize, usize)>>,
+}
+
+/// Id de cada orquestrador aberto nesta execução do app.
+static NEXT_ORCHESTRATOR: AtomicU64 = AtomicU64::new(1);
+
+/// Reserva `n` agentes no teto do orquestrador `id`, ou explica por que não.
+/// O teto vem do playbook e fica no app: o `colmeia mcp` só informa o id
+/// (do ambiente que o app pôs no orquestrador), nunca o número.
+pub fn reserve_agents(budgets: &mut HashMap<String, (usize, usize)>, id: &str, n: usize) -> Result<(), String> {
+    let Some((max, used)) = budgets.get_mut(id) else {
+        return Err("este orquestrador não pode abrir agentes (retomado de uma sessão anterior ou desconhecido): rode o playbook de novo".into());
+    };
+    if *used + n > *max {
+        return Err(format!(
+            "o playbook permite no máximo {max} agente(s) no total; já foram abertos {used} e foram pedidos mais {n}. Junte as tarefas em menos agentes"
+        ));
+    }
+    *used += n;
+    Ok(())
 }
 
 impl App {
@@ -121,6 +145,7 @@ impl App {
             layout: Mutex::new(None),
             restore_pending: AtomicBool::new(session::load().is_some_and(|s| !s.panes.is_empty())),
             cred_cache: Mutex::new(HashMap::new()),
+            budgets: Mutex::new(HashMap::new()),
         }
     }
 
@@ -135,6 +160,10 @@ impl App {
         let hits = credscan::scan(cwd);
         cache.insert(cwd.to_path_buf(), (Instant::now(), hits.clone()));
         hits
+    }
+
+    pub fn reserve_agents(&self, orchestrator_id: &str, n: usize) -> Result<(), String> {
+        reserve_agents(&mut self.budgets.lock().expect("budgets"), orchestrator_id, n)
     }
 
     pub fn free_slots(&self) -> usize {
@@ -189,8 +218,14 @@ impl App {
         }
         if req.orchestrator {
             // Vai para o `colmeia mcp` do orquestrador: os agentes que ele
-            // abrir são forçados a perfil leitura (`agents::spawn`).
+            // abrir são forçados a perfil leitura e contados contra o teto
+            // do playbook (`agents::spawn`).
+            let id = format!("{}-{}", std::process::id(), NEXT_ORCHESTRATOR.fetch_add(1, Ordering::SeqCst));
+            if req.agent_budget > 0 {
+                self.budgets.lock().expect("budgets").insert(id.clone(), (req.agent_budget, 0));
+            }
             env.push(("COLMEIA_ORQUESTRADOR".into(), "1".into()));
+            env.push(("COLMEIA_ORQUESTRADOR_ID".into(), id));
         }
         let kubeconfig = match &req.kube {
             Some(k) => {
@@ -408,7 +443,7 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
 ];
 
 /// Variáveis da política de cluster de um painel (lidas pelo `colmeia hook`).
-const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR"];
+const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR", "COLMEIA_ORQUESTRADOR_ID"];
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).
@@ -521,6 +556,20 @@ pub fn path_with_dir_of(program: &Path) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teto_do_orquestrador_conta_o_total_e_recusa_id_desconhecido() {
+        let mut b = HashMap::from([("1-1".to_string(), (4, 0))]);
+        reserve_agents(&mut b, "1-1", 3).unwrap();
+        let e = reserve_agents(&mut b, "1-1", 2).unwrap_err();
+        assert!(e.contains("no máximo 4") && e.contains("já foram abertos 3"), "{e}");
+        assert_eq!(b["1-1"], (4, 3), "pedido recusado não consome o teto");
+        reserve_agents(&mut b, "1-1", 1).unwrap();
+        assert!(reserve_agents(&mut b, "1-1", 1).is_err(), "4 de 4: acabou");
+        // Orquestrador retomado (sem teto registrado) ou id forjado.
+        assert!(reserve_agents(&mut b, "", 1).unwrap_err().contains("rode o playbook de novo"));
+        assert!(reserve_agents(&mut b, "9-9", 1).is_err());
+    }
 
     #[test]
     fn path_ganha_a_pasta_do_programa_uma_vez_so() {

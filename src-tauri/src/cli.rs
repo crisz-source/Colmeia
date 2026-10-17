@@ -1,38 +1,61 @@
-//! `colmeia auditar` e `colmeia comparar`: a auditoria de Kubernetes pela
+//! `colmeia auditar`, `auditar-azure` e `comparar`: as auditorias pela
 //! linha de comando, sem abrir janela, para agendar (Agendador de Tarefas,
-//! cron) ou rodar num pipeline.
+//! cron) ou rodar num pipeline, com aviso opcional por Teams ou e-mail.
 //!
 //! Código de saída pela gravidade, para quem agenda decidir se avisa:
 //! 0 = nada P0/P1 (ou sem diferenças), 1 = há P1 (ou diferenças),
-//! 2 = há P0, 3 = erro (argumento inválido, kubectl, contexto inexistente,
-//! ou alguma leitura falhou: auditoria incompleta não pode dizer "tudo bem").
+//! 2 = há P0, 3 = erro (argumento inválido, kubectl/az, contexto inexistente,
+//! alguma leitura falhou: auditoria incompleta não pode dizer "tudo bem";
+//! ou o aviso pedido não saiu: alerta que falha calado é o pior caso).
 
 use std::path::PathBuf;
 
+use crate::avisos::{self, Canal, Quando};
 use crate::k8s::{self, Report, Severity};
-use crate::{policy, report};
+use crate::{azure, policy, report};
 
 pub const ERROR: i32 = 3;
 
 const HELP: &str = "\
-Colmeia: auditoria de Kubernetes somente leitura
+Colmeia: auditoria somente leitura de Kubernetes e Azure
 
-  colmeia auditar --contexto <ctx> [--pasta <dir>] [--verificacoes a,b] [--incluir-sistema] [--sem-salvar]
+  colmeia auditar --contexto <ctx> [--pasta <dir>] [--verificacoes a,b] [--incluir-sistema] [--sem-salvar] [aviso]
+  colmeia auditar-azure [--assinatura <id|nome>] [--pasta <dir>] [--verificacoes a,b] [--sem-salvar] [aviso]
   colmeia comparar <ctx-a> <ctx-b> [--pasta <dir>] [--namespaces a,b] [--sem-salvar]
 
   --pasta        onde criar colmeia-relatorios/ (padrão: pasta atual)
-  --verificacoes pods, recursos, seguranca, rede, disponibilidade, certificados,
-                 eventos, armazenamento, escala, jobs (padrão: todas)
+  --verificacoes Kubernetes: pods, recursos, seguranca, rede, trafego, monitoracao,
+                 disponibilidade, certificados, eventos, armazenamento, escala, jobs, rbac
+                 Azure: discos, ips, nsg, postgres, storage (padrão: todas)
+  --assinatura   assinatura do Azure (padrão: a do `az account show`)
 
-Código de saída: 0 sem P0/P1 · 1 há P1 · 2 há P0 · 3 erro ou leitura que
-falhou (ex.: token vencido) · (comparar: 0 iguais · 1 há diferenças · 3 erro)
+  aviso: --avisar teams|email|teams,email [--avisar-quando problemas|sempre]
+         problemas (padrão): P0/P1 novo ou que piorou desde a rodada anterior,
+         ou auditoria incompleta. Configuração por variáveis de ambiente:
+{ENV}
+
+Código de saída: 0 sem P0/P1 · 1 há P1 · 2 há P0 · 3 erro, leitura que
+falhou (ex.: token vencido) ou aviso que não saiu
+(comparar: 0 iguais · 1 há diferenças · 3 erro)
 
 No Windows, use `colmeia-cli` (instalado ao lado do colmeia.exe): o
 colmeia.exe é um app de janela, e o terminal não espera por ele.";
 
+fn help() -> String {
+    HELP.replace("{ENV}", avisos::ENV_HELP)
+}
+
+/// Aviso pedido na linha de comando.
+#[derive(Debug, PartialEq, Default)]
+pub struct Aviso {
+    pub canais: Vec<Canal>,
+    pub quando: Quando,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    Audit { context: String, dir: PathBuf, checks: Vec<String>, include_system: bool, save: bool },
+    Audit { context: String, dir: PathBuf, checks: Vec<String>, include_system: bool, save: bool, aviso: Aviso },
+    AuditAzure { subscription: Option<String>, dir: PathBuf, checks: Vec<String>, save: bool, aviso: Aviso },
     Compare { a: String, b: String, dir: PathBuf, namespaces: Vec<String>, save: bool },
     Help,
 }
@@ -46,29 +69,44 @@ pub fn parse(sub: &str, args: &[String], cwd: PathBuf) -> Result<Command, String
     let mut positional = Vec::new();
     let (mut context, mut dir, mut checks, mut namespaces) = (None, cwd, None, Vec::new());
     let (mut include_system, mut save) = (false, true);
+    let (mut subscription, mut aviso, mut quando) = (None, Aviso::default(), None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("{name} precisa de um valor"));
         match a.as_str() {
             "-h" | "--help" | "--ajuda" => return Ok(Command::Help),
             "--contexto" | "--context" => context = Some(value(a)?),
+            "--assinatura" => subscription = Some(value(a)?),
             "--pasta" => dir = PathBuf::from(value(a)?),
             "--verificacoes" => checks = Some(list(&value(a)?)),
             "--namespaces" => namespaces = list(&value(a)?),
             "--incluir-sistema" => include_system = true,
             "--sem-salvar" => save = false,
+            "--avisar" => aviso.canais = Canal::parse_list(&value(a)?)?,
+            "--avisar-quando" => quando = Some(Quando::parse(&value(a)?)?),
             o if o.starts_with('-') => return Err(format!("opção desconhecida: {o}")),
             p => positional.push(p.to_string()),
         }
     }
+    if let Some(q) = quando {
+        if aviso.canais.is_empty() {
+            return Err("--avisar-quando só vale com --avisar".into());
+        }
+        aviso.quando = q;
+    }
+    let as_json = |c: Option<Vec<String>>| c.map(|c| serde_json::json!(c)).unwrap_or(serde_json::Value::Null);
     match sub {
         "auditar" => {
             let context = context.or_else(|| positional.first().cloned()).ok_or("informe o contexto: --contexto <nome>")?;
-            let checks = match checks {
-                Some(c) => k8s::parse_checks(&serde_json::json!(c))?,
-                None => k8s::parse_checks(&serde_json::Value::Null)?,
-            };
-            Ok(Command::Audit { context, dir, checks, include_system, save })
+            let checks = k8s::parse_checks(&as_json(checks))?;
+            Ok(Command::Audit { context, dir, checks, include_system, save, aviso })
+        }
+        "auditar-azure" => {
+            if context.is_some() || include_system {
+                return Err("--contexto e --incluir-sistema são do Kubernetes; no Azure use --assinatura".into());
+            }
+            let checks = azure::parse_checks(&as_json(checks))?;
+            Ok(Command::AuditAzure { subscription: subscription.or_else(|| positional.first().cloned()), dir, checks, save, aviso })
         }
         "comparar" => match positional.as_slice() {
             [a, b] => Ok(Command::Compare { a: a.clone(), b: b.clone(), dir, namespaces, save }),
@@ -76,6 +114,34 @@ pub fn parse(sub: &str, args: &[String], cwd: PathBuf) -> Result<Command, String
         },
         other => Err(format!("subcomando desconhecido: {other}")),
     }
+}
+
+/// Depois da auditoria: grava, imprime o resumo, avisa se for o caso e
+/// devolve o código de saída.
+fn finish(mut r: Report, dir: &std::path::Path, save: bool, aviso: &Aviso, cfg: &avisos::Config) -> Result<i32, String> {
+    let saved = if save { Some(report::save(dir, &mut r)?) } else { None };
+    print!("{}", summary(&r, saved.as_ref()));
+    let mut code = exit_code(&r);
+    if !aviso.canais.is_empty() {
+        match avisos::reason(&r, aviso.quando) {
+            None => println!("Sem aviso: nada novo de P0/P1 desde a rodada anterior"),
+            Some(why) => {
+                let path = saved.as_ref().map(|s| s.pdf.clone().unwrap_or_else(|| s.md.clone()).display().to_string());
+                let (lines, failed) = avisos::send(cfg, &aviso.canais, &avisos::message(&r, &why, path.as_deref()));
+                for l in lines {
+                    if failed && l.starts_with("AVISO") {
+                        eprintln!("{l}");
+                    } else {
+                        println!("{l}");
+                    }
+                }
+                if failed {
+                    code = ERROR;
+                }
+            }
+        }
+    }
+    Ok(code)
 }
 
 pub fn exit_code(r: &Report) -> i32 {
@@ -95,9 +161,12 @@ pub fn exit_code(r: &Report) -> i32 {
 /// Resumo curto para o terminal ou o log do agendador.
 pub fn summary(r: &Report, saved: Option<&report::Saved>) -> String {
     let n = |k: &str| r.resumo.get(k).copied().unwrap_or(0);
-    let mut out = format!("Auditoria de {} ({}) em {}: {} P0 · {} P1 · {} P2\n", r.contexto, r.ambiente, r.gerado_em, n("P0"), n("P1"), n("P2"));
+    let mut out = format!("Auditoria {} de {} ({}) em {}: {} P0 · {} P1 · {} P2\n", r.alvo.label(), r.contexto, r.ambiente, r.gerado_em, n("P0"), n("P1"), n("P2"));
     if !r.erros.is_empty() {
-        out += &format!("AUDITORIA INCOMPLETA: {} leitura(s) falharam (abaixo); os números acima não são a situação do cluster\n", r.erros.len());
+        out += &format!("AUDITORIA INCOMPLETA: {} leitura(s) falharam (abaixo); os números acima não são a situação real\n", r.erros.len());
+    }
+    if !r.parciais.is_empty() {
+        out += &format!("Verificações parciais (sem permissão de leitura, fora da comparação): {}\n", r.parciais.join(", "));
     }
     for f in r.achados.iter().filter(|f| f.severidade != Severity::P2) {
         out += &format!("  {:?}  {} · {}\n", f.severidade, f.titulo, f.recurso);
@@ -133,7 +202,7 @@ pub fn run(sub: &str, args: &[String]) -> i32 {
     let cmd = match parse(sub, args, cwd) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("colmeia {sub}: {e}\n\n{HELP}");
+            eprintln!("colmeia {sub}: {e}\n\n{}", help());
             return ERROR;
         }
     };
@@ -149,16 +218,24 @@ pub fn run(sub: &str, args: &[String]) -> i32 {
 fn execute(cmd: Command) -> Result<i32, String> {
     match cmd {
         Command::Help => {
-            println!("{HELP}");
+            println!("{}", help());
             Ok(0)
         }
-        Command::Audit { context, dir, checks, include_system, save } => {
+        Command::Audit { context, dir, checks, include_system, save, aviso } => {
+            // Configuração do aviso conferida antes: uma auditoria de minutos
+            // não pode terminar em "faltou a variável".
+            let cfg = avisos::Config::from_env(|k| std::env::var(k).ok());
+            cfg.check(&aviso.canais)?;
             let env = policy::env_of(&context, &policy::load_environments());
             let opts = k8s::Options { include_system, now: crate::session::now() };
-            let mut r = k8s::audit(&context, env.label(), &checks, opts)?;
-            let saved = if save { Some(report::save(&dir, &mut r)?) } else { None };
-            print!("{}", summary(&r, saved.as_ref()));
-            Ok(exit_code(&r))
+            let r = k8s::audit(&context, env.label(), &checks, opts)?;
+            finish(r, &dir, save, &aviso, &cfg)
+        }
+        Command::AuditAzure { subscription, dir, checks, save, aviso } => {
+            let cfg = avisos::Config::from_env(|k| std::env::var(k).ok());
+            cfg.check(&aviso.canais)?;
+            let r = azure::audit(subscription.as_deref(), &checks, azure::Options { now: crate::session::now() })?;
+            finish(r, &dir, save, &aviso, &cfg)
         }
         Command::Compare { a, b, dir, namespaces, save } => {
             let c = k8s::compare(&a, &b, &namespaces)?;
@@ -199,8 +276,30 @@ mod tests {
         let c = parse("auditar", &args(&["--contexto", "aks-hml", "--pasta", "rel", "--verificacoes", "pods, rede", "--sem-salvar"]), "/x".into()).unwrap();
         assert_eq!(
             c,
-            Command::Audit { context: "aks-hml".into(), dir: "rel".into(), checks: vec!["pods".into(), "rede".into()], include_system: false, save: false }
+            Command::Audit {
+                context: "aks-hml".into(),
+                dir: "rel".into(),
+                checks: vec!["pods".into(), "rede".into()],
+                include_system: false,
+                save: false,
+                aviso: Aviso::default()
+            }
         );
+        let Command::Audit { aviso, .. } = parse("auditar", &args(&["c", "--avisar", "teams,email", "--avisar-quando", "sempre"]), "/x".into()).unwrap() else { panic!() };
+        assert_eq!(aviso, Aviso { canais: vec![Canal::Teams, Canal::Email], quando: Quando::Sempre });
+        let c = parse("auditar-azure", &args(&["--assinatura", "Cliente", "--verificacoes", "nsg,discos", "--avisar", "email"]), "/x".into()).unwrap();
+        assert_eq!(
+            c,
+            Command::AuditAzure {
+                subscription: Some("Cliente".into()),
+                dir: "/x".into(),
+                checks: vec!["nsg".into(), "discos".into()],
+                save: true,
+                aviso: Aviso { canais: vec![Canal::Email], quando: Quando::Problemas }
+            }
+        );
+        let Command::AuditAzure { checks, subscription, .. } = parse("auditar-azure", &[], "/x".into()).unwrap() else { panic!() };
+        assert_eq!((checks.len(), subscription), (azure::CHECKS.len(), None));
         let Command::Audit { checks, dir, .. } = parse("auditar", &args(&["aks-hml"]), "/x".into()).unwrap() else { panic!() };
         assert_eq!((checks.len(), dir), (k8s::CHECKS.len(), PathBuf::from("/x")));
         let c = parse("comparar", &args(&["prod", "hml", "--namespaces", "app,db"]), "/x".into()).unwrap();
@@ -215,12 +314,18 @@ mod tests {
         assert!(parse("auditar", &args(&["c", "--verificacoes", "secrets"]), "/x".into()).unwrap_err().contains("não existe"));
         assert!(parse("auditar", &args(&["c", "--apagar"]), "/x".into()).unwrap_err().contains("opção desconhecida"));
         assert!(parse("comparar", &args(&["so-um"]), "/x".into()).unwrap_err().contains("dois contextos"));
+        assert!(parse("auditar", &args(&["c", "--avisar", "slack"]), "/x".into()).unwrap_err().contains("não existe"));
+        assert!(parse("auditar", &args(&["c", "--avisar-quando", "sempre"]), "/x".into()).unwrap_err().contains("só vale com --avisar"));
+        assert!(parse("auditar-azure", &args(&["--verificacoes", "pods"]), "/x".into()).unwrap_err().contains("não existe no Azure"));
+        assert!(parse("auditar-azure", &args(&["--contexto", "aks"]), "/x".into()).unwrap_err().contains("--assinatura"));
+        assert!(help().contains("COLMEIA_TEAMS_WEBHOOK") && help().contains("trafego") && help().contains("auditar-azure"));
     }
 
     #[test]
     fn codigo_de_saida_pela_pior_severidade() {
-        let f = |s| Finding { severidade: s, verificacao: "pods".into(), titulo: "t".into(), recurso: "r".into(), evidencia: "e".into(), recomendacao: "x".into(), origem: None };
+        let f = |s| Finding { severidade: s, verificacao: "pods".into(), regra: "pods.t".into(), titulo: "t".into(), recurso: "r".into(), evidencia: "e".into(), recomendacao: "x".into(), origem: None };
         let r = |achados: Vec<Finding>| Report {
+            alvo: crate::k8s::Alvo::Kubernetes,
             contexto: "c".into(),
             ambiente: "DEV".into(),
             gerado_em: "2026-10-16T00:00:00Z".into(),
@@ -229,6 +334,7 @@ mod tests {
             achados,
             observacoes: vec![],
             erros: vec![],
+            parciais: vec![],
             comparacao: None,
         };
         assert_eq!(exit_code(&r(vec![])), 0);
@@ -243,6 +349,7 @@ mod tests {
     fn leitura_que_falhou_sai_como_erro_mesmo_sem_achados() {
         // Caso real (2026-10-16): token vencido → nenhuma leitura → 0 achados.
         let mut r = Report {
+            alvo: crate::k8s::Alvo::Kubernetes,
             contexto: "c".into(),
             ambiente: "HML".into(),
             gerado_em: "2026-10-16T00:00:00Z".into(),
@@ -251,6 +358,7 @@ mod tests {
             achados: vec![],
             observacoes: vec![],
             erros: vec!["kubectl get pods: the server has asked for the client to provide credentials".into()],
+            parciais: vec![],
             comparacao: None,
         };
         assert_eq!(exit_code(&r), ERROR);

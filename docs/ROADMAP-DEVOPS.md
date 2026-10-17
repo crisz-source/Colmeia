@@ -3,8 +3,8 @@
 > Registrado em 2026-10-16. **Situação (2026-10-16, F9 e F10):** etapas 1 a 3
 > **implementadas** (segurança, auditoria de Kubernetes, playbooks, relatório
 > com comparação entre rodadas) e a linha de comando para agendar
-> (`colmeia auditar`): ver [DEVOPS.md](DEVOPS.md). Faltam aviso por
-> Teams/e-mail, Azure e a validação contra o HML real.
+> (`colmeia auditar`): ver [DEVOPS.md](DEVOPS.md). Aviso por Teams/e-mail e
+> Azure entraram na F13 (abaixo).
 >
 > Mudança em relação ao texto abaixo, pela documentação oficial do Claude
 > Code: o modo `plan` **não** é um perfil de leitura (comandos que não são
@@ -12,11 +12,20 @@
 > leitura usa o modo `dontAsk`. A seção "Cuidados no APP" continua valendo
 > até o usuário somente leitura existir em cada cluster.
 
-Hoje o Colmeia é genérico: abre agentes e mostra o trabalho deles. Para
-virar uma ferramenta de **DevOps e infraestrutura**, faltam três coisas, em
-ordem de importância: **segurança para apontar agentes a clusters reais**,
+> **Situação (2026-10-17, F13):** fechadas as lacunas que tiravam o
+> diferencial: regra estável nos achados, verificações de Traefik,
+> ServiceMonitor/PodMonitor, KEDA, PVs e RBAC (com verificação parcial em vez
+> de rodada inválida quando falta permissão), teto de agentes imposto pelo
+> app, aviso por Teams/e-mail e auditoria do Azure. Ver
+> [DEVOPS.md](DEVOPS.md) e `docs/worklog/2026-10-17-f13-diferencial-infra.md`.
+> Faltam: custos do Azure, validação no HML com a permissão nova e na PROD.
+
+O texto abaixo é o plano original (2026-10-16). Na época, o Colmeia era
+genérico: abria agentes e mostrava o trabalho deles. Para virar uma
+ferramenta de **DevOps e infraestrutura**, faltavam três coisas, em ordem de
+importância: **segurança para apontar agentes a clusters reais**,
 **ferramentas de infra prontas** e **resultados que viram relatório e
-histórico**.
+histórico**. As três foram feitas.
 
 ## 1. Segurança: o que torna seguro apontar agentes à PROD
 
@@ -38,7 +47,7 @@ Para infraestrutura isso não basta.
 |---|---|
 | ✅ Auditoria de Kubernetes no MCP | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
 | ✅ Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
-| Azure (depois; por decisão do usuário, a auditoria agora é só Kubernetes) | custos, discos órfãos, NSGs e firewalls abertos, reservas |
+| ✅ Azure (2026-10-17; `colmeia auditar-azure` e `azure_audit`; custos e reservas ainda não) | discos órfãos, IPs sem uso, NSGs abertos, Postgres e storage expostos |
 
 Decisões já tomadas para a auditoria de Kubernetes:
 - Escopo: **só Kubernetes**.
@@ -52,7 +61,7 @@ Decisões já tomadas para a auditoria de Kubernetes:
 |---|---|
 | ✅ Relatório salvo | cada rodada gera um relatório (Markdown ou HTML) com achados, evidências e severidade, salvo no projeto |
 | ✅ Comparação entre rodadas | "o que mudou desde a auditoria da semana passada": novos problemas, resolvidos, que pioraram |
-| ✅ Agendamento (opcional; `colmeia auditar` + Agendador/cron; o aviso por Teams/e-mail ainda falta) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
+| ✅ Agendamento e aviso (`colmeia auditar --avisar teams,email`, 2026-10-17) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
 
 ## Ordem recomendada
 

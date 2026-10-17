@@ -47,7 +47,10 @@ fn parse_profile(s: Option<&str>) -> Result<Option<Profile>, String> {
 /// de playbook.
 pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str, caller: &Value) -> Result<Value, String> {
     match name {
-        "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd, caller["orquestrador"] == true),
+        "spawn_agents" => {
+            let orchestrator = (caller["orquestrador"] == true).then(|| caller["orquestrador_id"].as_str().unwrap_or_default());
+            spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd, orchestrator)
+        }
         "list_agents" => Ok(json!({ "agents": app.views(Some(Origin::Agent)) })),
         "wait_for_agents" => wait(app, &args),
         "read_agent_result" => {
@@ -103,7 +106,9 @@ fn orchestrator_profile(requested: Option<Profile>, has_context: bool) -> Result
     }
 }
 
-fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, from_orchestrator: bool) -> Result<Value, String> {
+/// `orchestrator`: id do orquestrador de playbook que pediu, se for um.
+fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str>) -> Result<Value, String> {
+    let from_orchestrator = orchestrator.is_some();
     if args.agents.is_empty() {
         return Err("informe ao menos um agente".into());
     }
@@ -153,6 +158,10 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, from_orchestrator: bool) 
         };
         plan.push((name, cwd, a.task.clone(), kube));
     }
+    // Só depois de validar tudo: um pedido recusado não gasta o teto.
+    if let Some(id) = orchestrator {
+        app.reserve_agents(id, plan.len())?;
+    }
     let mut worktrees = vec![None; plan.len()];
     if args.worktree {
         for (i, (name, cwd, _, _)) in plan.iter().enumerate() {
@@ -182,6 +191,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, from_orchestrator: bool) 
             extra_args: extra,
             kube: kube.clone(),
             orchestrator: false,
+            agent_budget: 0,
         })?;
         app.announce_created(&view);
         let mut item = json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch });

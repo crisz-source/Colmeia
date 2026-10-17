@@ -110,9 +110,15 @@ sobre o cluster escolhido em "Cluster":
 | **Certificados** | `k8s_audit` de certificados e rede → 1 agente lista os Ingress com TLS fora do cert-manager |
 
 Regras comuns no prompt (`playbooks::RULES`): leitura com `erros` ou ferramenta
-com erro → para e pede para renovar o acesso; no máximo 4 agentes; causa
-marcada como confirmada ou hipótese; correção só recomendada; recurso do Argo
-CD/Flux → correção no Git.
+com erro → para e pede para renovar o acesso; causa marcada como confirmada ou
+hipótese; correção só recomendada; recurso do Argo CD/Flux → correção no Git.
+
+**Teto de agentes, imposto pelo app** (desde 2026-10-17; antes valia só pelo
+prompt): Auditar 4, Investigar incidente 4, Comparar 3, Certificados 1, no
+total da execução. Cada orquestrador recebe um id
+(`COLMEIA_ORQUESTRADOR_ID`); o teto fica guardado no app e o `spawn_agents`
+recusa o que passar dele, antes de abrir qualquer painel. Um orquestrador
+retomado de uma sessão anterior não abre agentes (rode o playbook de novo).
 
 **Segurança do orquestrador (imposta pelo app, não pelo prompt):**
 - ele **não acessa o cluster direto**: Bash, PowerShell, edição de arquivos e
@@ -137,9 +143,10 @@ comandos **sugeridos**; aplicar a correção é com você.
 | `k8s_contexts` | Contextos, ambiente e perfis permitidos. |
 | `k8s_audit` | Auditoria **somente leitura** de um contexto (detalhes abaixo). Salva o relatório e compara com a rodada anterior. |
 | `k8s_compare` | Compara dois contextos (ex.: PROD × HML). |
+| `azure_audit` | Auditoria **somente leitura** da assinatura do Azure logada no `az` (ver "Auditoria do Azure"). |
 
-`k8s_audit` e `k8s_compare` rodam dentro do próprio `colmeia mcp`: funcionam
-com o app fechado.
+`k8s_audit`, `k8s_compare` e `azure_audit` rodam dentro do próprio
+`colmeia mcp`: funcionam com o app fechado.
 
 Exemplo de pedido:
 
@@ -157,12 +164,30 @@ investigar a causa, e junte tudo num resumo priorizado.
 | `recursos` | contêineres sem requests/limit de memória; **uso real (kubectl top) × request**: memória acima do request, request superdimensionado | P1 / P2 |
 | `seguranca` | **credencial em texto puro** (env com nome de senha/token/chave e valor literal; senha em script de `command`/`args`, inclusive em variável do shell; o valor nunca é mostrado), privileged, capabilities perigosas, hostNetwork/PID/IPC, root, allowPrivilegeEscalation, hostPath, imagem `:latest`. Inclui CronJobs | P1 / P2 |
 | `rede` | Service **sem pods** (o seletor não casa com nenhum pod; aponta quando há rótulo de mesmo nome com outro prefixo, ex.: `opster.io/*` → `opensearch.org/*`) ou **com pods não prontos**; Ingress para Service inexistente; namespaces sem NetworkPolicy | P1 / P2 |
+| `trafego` | IngressRoute do **Traefik** (v2 e v3) apontando para Service inexistente ou sem pod pronto | P1 |
+| `monitoracao` | ServiceMonitor/PodMonitor (Prometheus Operator) **sem alvo** (o seletor não casa com nada: a métrica e o alerta param) ou com porta que não existe no Service | P2 |
 | `disponibilidade` | nenhuma réplica disponível, réplicas indisponíveis, réplica única, sem PDB, réplicas concentradas num nó, nó em cordon, cluster de um nó | P0 a P2 |
 | `certificados` | `Certificate` do cert-manager: vencido ou vencendo (< 14 dias P0, < 30 P1, < 60 P2), não pronto | P0 a P2 |
 | `eventos` | eventos Warning da última hora, agrupados por workload e motivo (FailedScheduling, FailedMount, Evicted... são P1) | P1 / P2 |
-| `armazenamento` | PVC perdido (`Lost`) ou pendente há mais de 5 min | P0 / P1 |
-| `escala` | HPA no máximo de réplicas; HPA que não consegue escalar (sem métrica) | P1 |
+| `armazenamento` | PVC perdido (`Lost`) ou pendente há mais de 5 min; **PV** liberado (`Released`, disco ainda cobrado), com falha, ou disponível sem uso há mais de 7 dias | P0 a P2 |
+| `escala` | HPA no máximo de réplicas; HPA que não consegue escalar (sem métrica); **KEDA**: ScaledObject com alvo inexistente, não pronto, pausado, ou disputando o workload com outro HPA | P1 / P2 |
 | `jobs` | CronJob cuja última execução falhou, CronJob suspenso, Job avulso falho | P1 / P2 |
+| `rbac` | **cluster-admin** dado a quem não é do sistema; papel curinga (`*` em `*`) em uso; permissão dada à ServiceAccount `default` | P1 / P2 |
+
+**Regra estável:** cada achado tem um `regra` (`pods.oomkilled`,
+`disponibilidade.replicas`, `trafego.ingressroute-service-inexistente`...). A
+comparação entre rodadas usa regra + recurso: reescrever o título não faz o
+mesmo problema sair como "resolvido + novo", e 0 de 2 réplicas (P0) virando
+1 de 2 (P1) sai como "melhorou". Relatórios gravados antes da regra são
+comparados pela identidade antiga (verificação + título + recurso).
+
+**Recurso sem permissão não invalida a rodada:** Traefik, ServiceMonitor,
+KEDA, PVs e RBAC não fazem parte do papel `view`. Se o usuário de leitura não
+puder lê-los, só as verificações que dependem deles saem como **parciais**
+(no topo do relatório e em `parciais` no JSON), ficam fora da comparação e a
+rodada continua valendo. A permissão está no `docs/k8s/colmeia-leitura.yaml`
+(reaplicar no cluster). CRD que o cluster não tem (sem KEDA, por exemplo)
+vira só uma nota "não se aplica".
 
 `recursos` também aponta **nó sem folga para agendar**: requests já
 reservam ≥ 90% (P1) ou ≥ 80% (P2) da CPU ou memória alocável.
@@ -173,7 +198,9 @@ obrigatório e conferido contra o kubeconfig; **Secrets nunca são lidos**
 chamada. Namespaces de sistema (`kube-*`, `cattle-*`) ficam fora das
 verificações de boas práticas (`include_system: true` inclui); problemas de
 pods e nós entram sempre. Achados de pods aparecem pelo **workload dono**
-(`Deployment ns/web`), não pelo nome do pod, que muda a cada rollout.
+(`Deployment ns/web`), não pelo nome do pod, que muda a cada rollout; pod de
+um Job de CronJob aparece pelo **CronJob** (o nome do Job muda a cada
+execução).
 
 **Relatório:** um por cluster, sempre o atual e completo:
 `<pasta>/colmeia-relatorios/k8s-<contexto>.md` e **`.pdf`** (A4, para enviar ou
@@ -196,6 +223,29 @@ Git). Recurso marcado por um app que não existe mais aparece como
 lado e as diferenças de réplicas, imagens, requests/limits, HPA e chaves de
 ConfigMap (valores comparados por hash, nunca mostrados).
 
+## Auditoria do Azure
+
+Lê a assinatura pelo `az` já logado (padrão: a do `az account show`; outra
+com `--assinatura <id|nome>`, conferida contra `az account list`). Só
+`az account` e `az rest --method get` em URLs montadas pelo Colmeia, com
+versão de API fixa; **nenhuma chave, senha ou connection string é pedida**
+(nenhum `listKeys`). `az rest` em vez de `az disk list` etc. porque o formato
+do Resource Manager não muda com a versão do `az` (no 2.89, `disk list`
+passou a exigir grupo de recursos).
+
+| Verificação | O que olha | Severidade |
+|---|---|---|
+| `discos` | disco gerenciado não anexado a nenhuma VM (custo mensal) | P2 |
+| `ips` | IP público sem associação (nem NIC, nem LB, nem NAT Gateway) | P2 |
+| `nsg` | regra de entrada `Allow` com origem Internet/`*` em porta de administração ou banco (22, 3389, 5432, 3306, 1433, 6379, 5672, 15672, 9200, 27017, 2375, 10250) ou em todas as portas | P1 |
+| `postgres` | Flexible Server com regra 0.0.0.0–255.255.255.255 (P1), "Allow Azure services" (P2), retenção de backup < 7 dias (P2), sem HA fora do tier Burstable (P2), estado diferente de pronto (P0) | P0 a P2 |
+| `storage` | HTTP sem TLS permitido (P1), contêiner público permitido, TLS < 1.2, aceita conexão de qualquer rede (P2) | P1 / P2 |
+
+Relatório `colmeia-relatorios/azure-<assinatura>.md`/`.pdf`, com histórico e
+comparação entre rodadas como no Kubernetes. Custos (Cost Management) e
+reservas não são verificados. **Login vencido** (a cliente derruba o token a cada
+2 h) dá um erro só: "rode `az login`".
+
 ## Linha de comando e agendamento
 
 A auditoria roda sem abrir janela. **No Windows use `colmeia-cli.exe`**
@@ -204,8 +254,11 @@ A auditoria roda sem abrir janela. **No Windows use `colmeia-cli.exe`**
 recebem o código de saída. No Linux, o próprio `colmeia` serve.
 
 ```
-colmeia-cli auditar --contexto <ctx> [--pasta <dir>] [--verificacoes pods,eventos] [--incluir-sistema] [--sem-salvar]
+colmeia-cli auditar --contexto <ctx> [--pasta <dir>] [--verificacoes pods,eventos] [--incluir-sistema] [--sem-salvar] [aviso]
+colmeia-cli auditar-azure [--assinatura <id|nome>] [--pasta <dir>] [--verificacoes nsg,discos] [--sem-salvar] [aviso]
 colmeia-cli comparar <ctx-a> <ctx-b> [--pasta <dir>] [--namespaces a,b] [--sem-salvar]
+
+aviso: --avisar teams|email|teams,email [--avisar-quando problemas|sempre]
 ```
 
 Imprime o resumo (P0/P1, o que mudou desde a rodada anterior, caminho do
@@ -230,6 +283,32 @@ schtasks /Create /TN "Colmeia auditoria HML" /SC WEEKLY /D MON /ST 07:00 `
 
 Use um contexto com o usuário somente leitura (seção acima): a tarefa
 agendada roda sem ninguém olhando.
+
+### Aviso por Teams ou e-mail
+
+`--avisar teams`, `--avisar email` ou `--avisar teams,email`. Por padrão
+(`--avisar-quando problemas`) só avisa quando há **P0/P1 novo ou que piorou
+desde a rodada anterior**, ou quando a auditoria ficou **incompleta**; na
+primeira rodada, qualquer P0/P1. Assim a auditoria semanal não manda o mesmo
+problema toda semana. `--avisar-quando sempre` avisa toda rodada.
+
+A mensagem traz o resumo, os P0/P1 novos (até 10) e o caminho do relatório;
+evidências ficam só no relatório. Enviada pelo `curl` do sistema.
+
+| Canal | Variáveis de ambiente |
+|---|---|
+| Teams | `COLMEIA_TEAMS_WEBHOOK`: URL do gatilho "Quando uma solicitação de webhook do Teams for recebida" de um fluxo do Workflows (Power Automate) que posta no canal. Precisa ser `https://` |
+| E-mail | `COLMEIA_SMTP_URL` (ex.: `smtp://smtp.office365.com:587`; STARTTLS é exigido), `COLMEIA_SMTP_USUARIO`, `COLMEIA_SMTP_SENHA`, `COLMEIA_EMAIL_DE`, `COLMEIA_EMAIL_PARA` (separados por vírgula) |
+
+A URL do webhook já é a credencial, e a senha do SMTP também: as duas chegam
+ao curl pela entrada padrão, nunca pela linha de comando (que outros
+processos enxergam). Faltando variável, o comando para **antes** de auditar
+e diz qual falta. Aviso que não saiu dá código `3` e `AVISO POR ... FALHOU` no
+stderr: alerta que falha calado é o pior caso.
+
+No Agendador de Tarefas, defina as variáveis para o usuário da tarefa
+(`setx COLMEIA_TEAMS_WEBHOOK "https://..."`, uma vez) e acrescente
+`--avisar teams` ao `/TR` acima.
 
 ## Registro de auditoria
 
@@ -259,5 +338,6 @@ target\debug\colmeia.exe
 
 ## O que ainda não existe
 
-Aviso por Teams/e-mail da auditoria agendada e Azure. Ver
-[roteiro](ROADMAP-DEVOPS.md).
+Custos e reservas do Azure (Cost Management); auditoria do Azure e avisos
+pela interface (hoje só pela linha de comando e pelo MCP); validação contra a
+PROD (falta o usuário somente leitura lá). Ver [roteiro](ROADMAP-DEVOPS.md).

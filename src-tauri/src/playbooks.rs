@@ -7,9 +7,9 @@
 //!   regras dele (`hook_cli::orchestrator_settings_json`), modo `dontAsk`;
 //! - só tem o MCP do Colmeia (`--mcp-config` + `--strict-mcp-config`), cuja
 //!   parte de Kubernetes é somente leitura;
-//! - o MCP dele leva a marca `COLMEIA_ORQUESTRADOR`, e todo agente que ele
-//!   abrir é obrigatoriamente perfil leitura e preso a um contexto
-//!   (`agents::spawn`).
+//! - o MCP dele leva a marca `COLMEIA_ORQUESTRADOR` e um id, e todo agente
+//!   que ele abrir é obrigatoriamente perfil leitura, preso a um contexto e
+//!   contado contra o teto do playbook (`agents::spawn`, `Playbook::max_agents`).
 
 use serde::Deserialize;
 
@@ -18,8 +18,8 @@ use crate::policy::Env;
 /// Sintoma descrito pelo usuário (vai para o prompt; o resto é cortado).
 const MAX_SYMPTOM: usize = 2000;
 
-/// Teto de agentes que um playbook pode abrir (vale pelo prompt: o app só
-/// limita o total de painéis). Está escrito por extenso em `RULES`.
+/// Maior teto de agentes entre os playbooks, escrito por extenso em `RULES`.
+/// O teto de cada um (`Playbook::max_agents`) é imposto pelo app.
 const MAX_AGENTS: usize = 4;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -39,6 +39,16 @@ impl Playbook {
             Playbook::Incidente { .. } => "incidente",
             Playbook::Comparar { .. } => "comparação",
             Playbook::Certificados => "certificados",
+        }
+    }
+
+    /// Quantos agentes o orquestrador pode abrir no total; o mesmo número
+    /// que o prompt dele diz.
+    pub fn max_agents(&self) -> usize {
+        match self {
+            Playbook::Auditar | Playbook::Incidente { .. } => MAX_AGENTS,
+            Playbook::Comparar { .. } => 3,
+            Playbook::Certificados => 1,
         }
     }
 
@@ -64,6 +74,7 @@ recomende a mudança no repositório Git: alterar direto no cluster é desfeito 
 
 pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) -> String {
     let c = context;
+    let n = pb.max_agents();
     let e = env.label();
     match pb {
         Playbook::Auditar => format!(
@@ -84,7 +95,7 @@ pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) ->
                 "Incidente no cluster '{c}' ({e}). Sintoma relatado pelo usuário: \"{sintoma}\".\n\
                  Investigue em paralelo, somente leitura:\n\
                  1. Rode k8s_audit com context \"{c}\", checks [\"pods\", \"eventos\", \"disponibilidade\", \"rede\", \"recursos\", \"armazenamento\", \"escala\"] e save false, para ter o quadro geral.\n\
-                 2. Abra até 4 agentes com spawn_agents (kube_context \"{c}\", profile \"leitura\"), uma hipótese por agente, escolhidas a partir do sintoma e do quadro geral. \
+                 2. Abra até {n} agentes com spawn_agents (kube_context \"{c}\", profile \"leitura\"), uma hipótese por agente, escolhidas a partir do sintoma e do quadro geral. \
                  Hipóteses típicas: (a) pods e eventos dos workloads ligados ao sintoma; (b) rede: Services, endpoints, Ingress; \
                  (c) recursos e nós: pressão, OOM, Pending, HPA no máximo; (d) mudanças recentes: rollout history, imagens, ConfigMaps. \
                  Cada agente termina com: hipótese | evidência | confirmada ou descartada.\n\
@@ -99,14 +110,14 @@ pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) ->
                  1. Rode k8s_compare com context_a \"{c}\" e context_b \"{o}\" (ele salva o relatório).\n\
                  2. Rode k8s_audit nos dois contextos com checks [\"disponibilidade\", \"recursos\", \"escala\", \"seguranca\"] e save false.\n\
                  3. Para as diferenças que podem fazer um ambiente se comportar diferente do outro (imagens, réplicas, requests/limits, HPA, ConfigMaps), \
-                 abra até 3 agentes com spawn_agents (profile \"leitura\", kube_context do lado que precisa ser detalhado) para explicar o impacto.\n\
+                 abra até {n} agentes com spawn_agents (profile \"leitura\", kube_context do lado que precisa ser detalhado) para explicar o impacto.\n\
                  4. Responda com uma tabela: diferença | {c} | {o} | risco | recomendação, e o caminho do relatório.\n\n{RULES}"
             )
         }
         Playbook::Certificados => format!(
             "Verifique os certificados do cluster '{c}' ({e}), somente leitura.\n\
              1. Rode k8s_audit com context \"{c}\" e checks [\"certificados\", \"rede\"].\n\
-             2. Abra 1 agente com spawn_agents (kube_context \"{c}\", profile \"leitura\") para listar os Ingress com TLS \
+             2. Abra {n} agente com spawn_agents (kube_context \"{c}\", profile \"leitura\") para listar os Ingress com TLS \
              (hosts e secretName, com kubectl get ingress -A -o wide e describe) e apontar quais hosts não são gerenciados pelo cert-manager. \
              O conteúdo de Secrets não pode ser lido.\n\
              3. Responda: certificados que vencem em 60 dias (data e hosts), os não prontos, e os hosts cuja validade precisa ser conferida à mão.\n\n{RULES}"
@@ -150,6 +161,23 @@ mod tests {
         assert!(p.contains("Se não houver P0 nem P1, não abra agentes"), "{p}");
         assert!(p.contains("Agrupe os achados"), "{p}");
         assert!(!p.contains("no máximo 4"), "{p}");
+    }
+
+    /// O número no prompt é o mesmo que o app impõe (`agents::spawn`).
+    #[test]
+    fn prompt_diz_o_mesmo_teto_que_o_app_impoe() {
+        for (pb, n) in [
+            (Playbook::Auditar, 4),
+            (Playbook::Incidente { sintoma: "lento".into() }, 4),
+            (Playbook::Comparar { outro: "hml".into() }, 3),
+            (Playbook::Certificados, 1),
+        ] {
+            assert_eq!(pb.max_agents(), n, "{}", pb.name());
+            assert!(pb.max_agents() <= MAX_AGENTS, "RULES diz no máximo {MAX_AGENTS}");
+            let p = prompt(&pb, "c", Env::Hml, Some(Env::Prod));
+            let said = if n == 1 { "Abra 1 agente".to_string() } else { format!("até {n} agentes") };
+            assert!(p.contains(&said), "{}: {p}", pb.name());
+        }
     }
 
     #[test]
