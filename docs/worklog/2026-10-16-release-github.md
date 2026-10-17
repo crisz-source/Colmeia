@@ -43,7 +43,7 @@ Pedido: publicar os instaladores com a F13 (a v0.1.0 é de antes dela).
 3. `cargo test --workspace`: 121 passaram, 0 falharam. `npx tauri build`: `Colmeia_0.2.0_x64-setup.exe` (1.90 MiB) e `Colmeia_0.2.0_x64_en-US.msi` (3.27 MiB); `colmeia.exe --version` → `colmeia 0.2.0`; ajuda do `colmeia-cli.exe` cita `auditar-azure` e `COLMEIA_TEAMS_WEBHOOK`.
 4. Commit, `git tag -a v0.2.0`, push, `gh release create v0.2.0 --verify-tag` com os dois arquivos.
 
-**Problema (ambiente, não do projeto):** `gh: command not found` no Bash e no PowerShell desta sessão. Causa: o `gh` foi instalado pelo winget depois que a sessão abriu, e o PATH dela é o da abertura. Solução: chamar pelo caminho completo (`%LOCALAPPDATA%MicrosoftWinGetPackagesGitHub.cli_*bingh.exe`). Num terminal novo, `gh` funciona direto.
+**Problema (ambiente, não do projeto):** `gh: command not found` no Bash e no PowerShell desta sessão. Causa: o `gh` foi instalado pelo winget depois que a sessão abriu, e o PATH dela é o da abertura. Solução: chamar pelo caminho completo (`%LOCALAPPDATA%\Microsoft\WinGet\Packages\GitHub.cli_*\bin\gh.exe`). Num terminal novo, `gh` funciona direto.
 
 | # | O que testa | Resultado |
 |---|---|---|
