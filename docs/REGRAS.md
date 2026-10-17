@@ -108,7 +108,8 @@ Painel aberto com `azure_subscription` (pelo playbook **Auditar Azure** ou pelo 
 | Regra | Onde |
 |---|---|
 | **Sem acesso direto:** `Bash`, `PowerShell`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` e `WebSearch` negados; modo `dontAsk` | `hook_cli::orchestrator_settings_json` (`hook_cli.rs:170`) |
-| Só as ferramentas do Colmeia ficam liberadas: `k8s_*`, `azure_audit` e as de agentes | `ORCHESTRATOR_TOOLS` (`hook_cli.rs:155`) |
+| Só as ferramentas do Colmeia ficam liberadas: `k8s_*`, `azure_audit`, `save_investigation` e as de agentes | `ORCHESTRATOR_TOOLS` (`hook_cli.rs:155`) |
+| **Relatório da investigação** (`save_investigation`): o orquestrador manda os dados estruturados; o Colmeia grava `investigacao-<alvo>-<contexto>.md`/`.pdf` em `colmeia-relatorios/` da pasta atual (nome pelo `slug`, nunca um caminho do modelo; sem opção `dir`), cópia datada em `historico/`, e anexa a auditoria inteira lida do próprio histórico. Severidade, status e alvo são conferidos; no máximo 60 problemas, 40 evidências por problema e 20 000 caracteres por texto; o HTML escapa tudo | `report::save_investigation`, `Investigation::check` (`report.rs`) |
 | Só o MCP do Colmeia (`--mcp-config` + `--strict-mcp-config`) | `hook_cli::mcp_config_json` (`hook_cli.rs:184`) |
 | O MCP dele leva a marca `COLMEIA_ORQUESTRADOR=1` e um id próprio (`COLMEIA_ORQUESTRADOR_ID`) | `app.rs:239-240`, `mcp.rs:95-96` |
 | **Todo agente que ele abre** usa obrigatoriamente o perfil **leitura** e fica preso a um `kube_context` ou a uma `azure_subscription`, senão é recusado | `orchestrator_profile` (`agents.rs:103`) |
@@ -138,7 +139,7 @@ Painel aberto com `azure_subscription` (pelo playbook **Auditar Azure** ou pelo 
 | **Incidente** | até 4 agentes, uma hipótese cada (pods/eventos, rede, recursos/nós, mudanças recentes); auditoria rápida sem salvar | `playbooks.rs:113` |
 | **Comparar** | `k8s_compare` + auditoria nos dois lados; até 3 agentes para explicar o impacto das diferenças | `playbooks.rs:126` |
 | **Certificados** | 1 agente lista os Ingress com TLS; o conteúdo de Secrets não pode ser lido | `playbooks.rs:138` |
-| **Azure** | `azure_audit` na assinatura padrão; sem P0 nem P1, nenhum agente; até 3 agentes (exposição à Internet primeiro), cada um confirma o achado, descobre o que usa o recurso e quem mudou (activity log) e diz o que pode quebrar ao corrigir | `playbooks.rs:146` |
+| **Azure** | `azure_audit` na assinatura padrão; sem P0 nem P1, nenhum agente; até 3 agentes (exposição à Internet primeiro), cada um confirma o achado, descobre o que usa o recurso e quem mudou (activity log) e diz o que pode quebrar ao corrigir. No fim, **relatório completo, não resumo**: `save_investigation` com tudo o que os agentes trouxeram (evidências copiadas sem resumir), e a resposta repete o conteúdo completo com os caminhos | `playbooks.rs:146` |
 
 ## 7. Auditoria de Kubernetes (`k8s_audit` e `colmeia-cli auditar`)
 

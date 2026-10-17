@@ -314,6 +314,227 @@ pub fn save_compare(base: &Path, c: &Comparison, at: &str) -> Result<Saved, Stri
     Ok(with_pdf(path, &compare_html(c, at)))
 }
 
+// --- Investigação de playbook ----------------------------------------------------
+
+/// Limites do que o orquestrador manda (o texto vem de um modelo).
+const MAX_INVESTIGATED: usize = 60;
+const MAX_EVIDENCE: usize = 40;
+const MAX_TEXT: usize = 20_000;
+
+/// Um problema investigado pelos agentes de um playbook.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Investigated {
+    pub severidade: String,
+    pub titulo: String,
+    pub recurso: String,
+    /// `confirmada`, `hipótese` ou `descartada`.
+    pub status: String,
+    pub causa: String,
+    /// Comando e o trecho da saída que prova (um item por comando).
+    #[serde(default)]
+    pub evidencias: Vec<String>,
+    /// O que depende do recurso (VMs atrás do NSG, quem usa o banco...).
+    #[serde(default)]
+    pub o_que_usa: String,
+    /// Quem mudou e quando (activity log, histórico do Git...).
+    #[serde(default)]
+    pub historico: String,
+    /// O que pode quebrar ao aplicar a correção.
+    #[serde(default)]
+    pub risco_da_correcao: String,
+    /// Comandos ou mudança no código de infraestrutura; nada foi aplicado.
+    pub correcao: String,
+    /// Agente que investigou.
+    #[serde(default)]
+    pub agente: String,
+}
+
+/// Relatório de um playbook: a investigação dos agentes mais a auditoria
+/// inteira em que ela se baseou (lida do histórico, não copiada pelo modelo).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Investigation {
+    /// `azure` ou `kubernetes`.
+    pub alvo: String,
+    /// O `contexto` que a auditoria devolveu (assinatura ou contexto).
+    pub contexto: String,
+    /// Visão geral para quem não vai ler tudo.
+    pub resumo: String,
+    #[serde(default)]
+    pub achados: Vec<Investigated>,
+    /// O que não foi possível verificar e por quê.
+    #[serde(default)]
+    pub limites: Vec<String>,
+}
+
+impl Investigation {
+    fn target(&self) -> Result<Alvo, String> {
+        match self.alvo.to_ascii_lowercase().as_str() {
+            "azure" => Ok(Alvo::Azure),
+            "kubernetes" | "k8s" => Ok(Alvo::Kubernetes),
+            a => Err(format!("alvo '{a}' não existe; use azure ou kubernetes")),
+        }
+    }
+
+    /// Recusa o que não cabe num relatório (em vez de cortar em silêncio).
+    fn check(&self) -> Result<Alvo, String> {
+        let alvo = self.target()?;
+        if self.contexto.trim().is_empty() {
+            return Err("contexto é obrigatório (o que a auditoria devolveu em \"contexto\")".into());
+        }
+        if self.achados.len() > MAX_INVESTIGATED {
+            return Err(format!("no máximo {MAX_INVESTIGATED} achados investigados"));
+        }
+        let mut texts = vec![&self.resumo];
+        texts.extend(self.limites.iter());
+        for (i, a) in self.achados.iter().enumerate() {
+            let n = i + 1;
+            if !matches!(a.severidade.as_str(), "P0" | "P1" | "P2") {
+                return Err(format!("achado {n}: severidade '{}' não existe; use P0, P1 ou P2", a.severidade));
+            }
+            if !matches!(a.status.as_str(), "confirmada" | "hipótese" | "hipotese" | "descartada") {
+                return Err(format!("achado {n}: status '{}' não existe; use confirmada, hipótese ou descartada", a.status));
+            }
+            if a.evidencias.len() > MAX_EVIDENCE {
+                return Err(format!("achado {n}: no máximo {MAX_EVIDENCE} evidências"));
+            }
+            texts.extend([&a.titulo, &a.recurso, &a.causa, &a.o_que_usa, &a.historico, &a.risco_da_correcao, &a.correcao, &a.agente]);
+            texts.extend(a.evidencias.iter());
+        }
+        if let Some(t) = texts.iter().find(|t| t.chars().count() > MAX_TEXT) {
+            return Err(format!("texto acima de {MAX_TEXT} caracteres: \"{}...\"", t.chars().take(60).collect::<String>()));
+        }
+        Ok(alvo)
+    }
+}
+
+/// Bloco de código Markdown que não é fechado por uma crase tripla do texto.
+fn fence(s: &str) -> String {
+    format!("```text\n{}\n```\n\n", s.replace("```", "'''"))
+}
+
+pub fn investigation_markdown(inv: &Investigation, audit: Option<&Report>, at: &str) -> String {
+    let alvo = inv.target().unwrap_or_default();
+    let mut m = format!("# Investigação {}: {}\n\n", alvo.label(), inv.contexto);
+    m += &format!("- **Gerado em:** {at} (UTC), pelo playbook do Colmeia, somente leitura: nada foi alterado\n");
+    m += &match audit {
+        Some(r) => format!("- **Auditoria de base:** rodada de {} (anexada inteira no fim)\n", r.gerado_em),
+        None => "- **Auditoria de base:** nenhuma rodada completa salva para este alvo\n".to_string(),
+    };
+    m += &format!("- **Problemas investigados:** {}\n\n", inv.achados.len());
+    m += &format!("## Visão geral\n\n{}\n\n", inv.resumo.trim());
+    m += "## Problemas investigados\n\n";
+    if inv.achados.is_empty() {
+        m += "Nenhum problema precisou de investigação (sem P0 nem P1).\n\n";
+    }
+    for (i, a) in inv.achados.iter().enumerate() {
+        m += &format!("### {}. [{}] {}\n\n", i + 1, a.severidade, a.titulo);
+        m += &format!("- **Recurso:** `{}`\n- **Status da causa:** {}\n", a.recurso, a.status);
+        if !a.agente.is_empty() {
+            m += &format!("- **Investigado por:** {}\n", a.agente);
+        }
+        m += &format!("\n**Causa:** {}\n\n", a.causa.trim());
+        for (title, text) in [("O que usa o recurso", &a.o_que_usa), ("Quem mudou e quando", &a.historico), ("O que pode quebrar ao corrigir", &a.risco_da_correcao)] {
+            if !text.trim().is_empty() {
+                m += &format!("**{title}:** {}\n\n", text.trim());
+            }
+        }
+        if !a.evidencias.is_empty() {
+            m += "**Evidências:**\n\n";
+            for e in &a.evidencias {
+                m += &fence(e.trim());
+            }
+        }
+        m += "**Correção recomendada (não aplicada):**\n\n";
+        m += &fence(a.correcao.trim());
+    }
+    if !inv.limites.is_empty() {
+        m += "## O que não foi possível verificar\n\n";
+        m += &inv.limites.iter().map(|l| format!("- {}\n", l.trim())).collect::<String>();
+        m += "\n";
+    }
+    m += "---\n\n# Anexo: relatório completo da auditoria\n\n";
+    m += &match audit {
+        // Um nível abaixo: o título da auditoria vira seção do anexo.
+        Some(r) => markdown(r).lines().map(|l| if l.starts_with('#') { format!("#{l}\n") } else { format!("{l}\n") }).collect::<String>(),
+        None => "Nenhuma rodada completa da auditoria salva para este alvo (a última falhou ou não foi salva). Rode a auditoria de novo.\n".to_string(),
+    };
+    m
+}
+
+pub fn investigation_html(inv: &Investigation, audit: Option<&Report>, at: &str) -> String {
+    let alvo = inv.target().unwrap_or_default();
+    let env = if alvo == Alvo::Azure { "Azure" } else { audit.map(|r| r.ambiente.as_str()).unwrap_or("") };
+    let mut b = format!(
+        "<header><h1>Investigação {}: {} <span class=\"env env-{e}\">{e}</span></h1>\
+         <div class=\"meta\">Gerado em {} (UTC) pelo playbook do Colmeia, somente leitura · {}</div></header>",
+        alvo.label(),
+        h(&inv.contexto),
+        h(at),
+        match audit {
+            Some(r) => format!("auditoria de base: {} (anexada no fim)", h(&r.gerado_em)),
+            None => "sem auditoria completa salva".into(),
+        },
+        e = h(env)
+    );
+    b += &format!("<h2>Visão geral</h2><p class=\"texto\">{}</p>", h(inv.resumo.trim()));
+    b += &format!("<h2>Problemas investigados ({})</h2>", inv.achados.len());
+    if inv.achados.is_empty() {
+        b += "<p>Nenhum problema precisou de investigação (sem P0 nem P1).</p>";
+    }
+    for (i, a) in inv.achados.iter().enumerate() {
+        let status_class = if a.status == "confirmada" { "st-ok" } else if a.status == "descartada" { "st-no" } else { "st-hip" };
+        b += &format!(
+            "<div class=\"inv\"><h3>{}. <span class=\"sev s-{sev}\">{sev}</span> {}</h3>\
+             <div class=\"meta\"><code>{}</code> · causa <span class=\"{status_class}\">{}</span>{}</div>\
+             <p class=\"texto\"><b>Causa:</b> {}</p>",
+            i + 1,
+            h(&a.titulo),
+            h(&a.recurso),
+            h(&a.status),
+            if a.agente.is_empty() { String::new() } else { format!(" · {}", h(&a.agente)) },
+            h(a.causa.trim()),
+            sev = h(&a.severidade),
+        );
+        for (title, text) in [("O que usa o recurso", &a.o_que_usa), ("Quem mudou e quando", &a.historico), ("O que pode quebrar ao corrigir", &a.risco_da_correcao)] {
+            if !text.trim().is_empty() {
+                b += &format!("<p class=\"texto\"><b>{title}:</b> {}</p>", h(text.trim()));
+            }
+        }
+        if !a.evidencias.is_empty() {
+            b += "<p><b>Evidências:</b></p>";
+            b += &a.evidencias.iter().map(|e| format!("<pre>{}</pre>", h(e.trim()))).collect::<String>();
+        }
+        b += &format!("<p><b>Correção recomendada (não aplicada):</b></p><pre class=\"rec\">{}</pre></div>", h(a.correcao.trim()));
+    }
+    if !inv.limites.is_empty() {
+        b += &format!("<h2>O que não foi possível verificar</h2><ul>{}</ul>", inv.limites.iter().map(|l| format!("<li>{}</li>", h(l.trim()))).collect::<String>());
+    }
+    b += "<div class=\"anexo\"><h2>Anexo: relatório completo da auditoria</h2>";
+    b += &match audit {
+        Some(r) => audit_body(r),
+        None => "<p>Nenhuma rodada completa da auditoria salva para este alvo. Rode a auditoria de novo.</p>".into(),
+    };
+    b += "</div>";
+    page(&format!("Investigação {}", inv.contexto), &b, alvo)
+}
+
+/// Grava `investigacao-<alvo>-<contexto>.{md,pdf}` (sempre a última) e uma
+/// cópia datada do `.md` em `historico/`. O nome vem do alvo e do contexto
+/// (`slug`), nunca de um caminho mandado pelo modelo.
+pub fn save_investigation(base: &Path, inv: &Investigation, at: &str) -> Result<Saved, String> {
+    let alvo = inv.check()?;
+    let dir = base.join(DIR_NAME);
+    let hist = dir.join(HIST_DIR);
+    fs::create_dir_all(&hist).map_err(|e| format!("não foi possível criar {}: {e}", hist.display()))?;
+    let audit = previous(&dir, alvo, &inv.contexto).map(|(_, r)| r);
+    let name = format!("investigacao-{}", report_name(alvo, &inv.contexto));
+    let md = investigation_markdown(inv, audit.as_ref(), at);
+    fs::write(hist.join(format!("{name}-{}.md", stamp(at))), &md).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{name}.md"));
+    fs::write(&path, md).map_err(|e| e.to_string())?;
+    Ok(with_pdf(path, &investigation_html(inv, audit.as_ref(), at)))
+}
+
 // --- HTML (base do PDF) -------------------------------------------------------
 
 fn h(s: &str) -> String {
@@ -347,6 +568,12 @@ tr { page-break-inside: avoid; }
 .origem { margin-top: 3px; color: #5f3dc4; font-size: 8.3pt; }
 code { font: 8.3pt Consolas, 'DejaVu Sans Mono', monospace; background: #f8f9fa; padding: 0 2px; }
 ul { margin: 4px 0 4px 18px; padding: 0; }
+h3 { font-size: 11pt; margin: 4px 0 4px; }
+.inv { border: 1px solid #dee2e6; border-radius: 6px; padding: 8px 12px; margin: 10px 0; }
+.texto { white-space: pre-wrap; margin: 6px 0; }
+pre { font: 8.2pt Consolas, 'DejaVu Sans Mono', monospace; background: #f8f9fa; border: 1px solid #e9ecef; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; margin: 4px 0 8px; }
+.st-ok { color: #2f9e44; font-weight: 700; } .st-hip { color: #e67700; font-weight: 700; } .st-no { color: #868e96; font-weight: 700; }
+.anexo { page-break-before: always; }
 .muted { color: #666; }
 footer { margin-top: 18px; color: #888; font-size: 8pt; border-top: 1px solid #eee; padding-top: 6px; }
 ";
@@ -364,6 +591,11 @@ fn page(title: &str, body: &str, alvo: Alvo) -> String {
 }
 
 pub fn html(r: &Report) -> String {
+    page(&format!("Auditoria {}", r.contexto), &audit_body(r), r.alvo)
+}
+
+/// Corpo da auditoria (sem a página), também anexado à investigação.
+fn audit_body(r: &Report) -> String {
     let n = |k: &str| r.resumo.get(k).copied().unwrap_or(0);
     let mut b = format!(
         "<header><h1>Auditoria {}: {} <span class=\"env env-{}\">{}</span></h1>\
@@ -438,7 +670,7 @@ pub fn html(r: &Report) -> String {
     if !r.erros.is_empty() {
         b += &format!("<h2>Leituras que falharam</h2><ul>{}</ul>", r.erros.iter().map(|o| format!("<li>{}</li>", h(o))).collect::<String>());
     }
-    page(&format!("Auditoria {}", r.contexto), &b, r.alvo)
+    b
 }
 
 pub fn compare_html(c: &Comparison, at: &str) -> String {
@@ -554,6 +786,93 @@ mod tests {
             (None, None) => assert!(saved1.aviso_pdf.as_deref().unwrap().contains("PDF não gerado")),
             (None, Some(b)) => panic!("havia navegador ({b:?}) e o PDF não saiu: {:?}", saved1.aviso_pdf),
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn investigated(sev: &str, status: &str) -> Investigated {
+        Investigated {
+            severidade: sev.into(),
+            titulo: "NSG aberto".into(),
+            recurso: "NSG rg/nsg".into(),
+            status: status.into(),
+            causa: "regra Allow com origem *".into(),
+            evidencias: vec!["az network nsg rule list ...\nAllow-X 5432 *".into(), "saída com ``` e <script>".into()],
+            o_que_usa: "vm-a, vm-b".into(),
+            historico: "criada em 2025-10-10 por alguém".into(),
+            risco_da_correcao: "quem acessa por fora perde acesso".into(),
+            correcao: "az network nsg rule update ... --source-address-prefixes 10.0.0.0/8".into(),
+            agente: "agente-1".into(),
+        }
+    }
+
+    fn investigation(achados: Vec<Investigated>) -> Investigation {
+        Investigation { alvo: "kubernetes".into(), contexto: "aks-hml".into(), resumo: "dois problemas".into(), achados, limites: vec!["sem log".into()] }
+    }
+
+    #[test]
+    fn investigacao_completa_anexa_a_auditoria_inteira_do_historico() {
+        let base = std::env::temp_dir().join(format!("colmeia-rel-inv-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // Auditoria de base salva, com um P1 e um P2: os dois vão no anexo.
+        let mut r = report("2026-10-17T10:00:00Z", vec![f(Severity::P1, "A", "Pod x/a"), f(Severity::P2, "B", "Pod x/b")]);
+        save(&base, &mut r).unwrap();
+        let inv = investigation(vec![investigated("P1", "confirmada")]);
+        let saved = save_investigation(&base, &inv, "2026-10-17T11:00:00Z").unwrap();
+        assert_eq!(saved.md, base.join("colmeia-relatorios").join("investigacao-k8s-aks-hml.md"));
+        let md = fs::read_to_string(&saved.md).unwrap();
+        for trecho in [
+            "# Investigação Kubernetes: aks-hml",
+            "rodada de 2026-10-17T10:00:00Z",
+            "### 1. [P1] NSG aberto",
+            "**Status da causa:** confirmada",
+            "**O que usa o recurso:** vm-a, vm-b",
+            "**Quem mudou e quando:**",
+            "**O que pode quebrar ao corrigir:**",
+            "Allow-X 5432 *",
+            "**Correção recomendada (não aplicada):**",
+            "## O que não foi possível verificar",
+            "# Anexo: relatório completo da auditoria",
+            "## Auditoria Kubernetes: aks-hml (HML)",
+            "| P2 | pods | B |",
+        ] {
+            assert!(md.contains(trecho), "falta {trecho:?} em:\n{md}");
+        }
+        // Crase tripla do texto não fecha o bloco de código.
+        assert!(md.contains("saída com ''' e <script>"), "{md}");
+        // Cópia datada no histórico.
+        assert!(base.join("colmeia-relatorios/historico/investigacao-k8s-aks-hml-20261017-110000.md").is_file());
+        let html = investigation_html(&inv, Some(&r), "x");
+        assert!(html.contains("&lt;script&gt;") && !html.contains("<script>"), "HTML escapado");
+        assert!(html.contains("Anexo: relatório completo da auditoria") && html.contains("st-ok"));
+        if let Some(p) = &saved.pdf {
+            assert!(fs::read(p).unwrap().starts_with(b"%PDF"));
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn investigacao_sem_auditoria_salva_avisa_e_campos_invalidos_sao_recusados() {
+        let md = investigation_markdown(&investigation(vec![]), None, "x");
+        assert!(md.contains("Nenhum problema precisou de investigação") && md.contains("Nenhuma rodada completa da auditoria salva"), "{md}");
+        let erro = |inv: Investigation| inv.check().unwrap_err();
+        assert!(erro(investigation(vec![investigated("P9", "confirmada")])).contains("severidade 'P9'"));
+        assert!(erro(investigation(vec![investigated("P1", "talvez")])).contains("status 'talvez'"));
+        let mut i = investigation(vec![]);
+        i.alvo = "gcp".into();
+        assert!(erro(i).contains("alvo 'gcp'"));
+        let mut i = investigation(vec![]);
+        i.contexto = " ".into();
+        assert!(erro(i).contains("contexto é obrigatório"));
+        let mut i = investigation(vec![investigated("P1", "hipótese")]);
+        i.achados[0].causa = "x".repeat(MAX_TEXT + 1);
+        assert!(erro(i).contains("acima de"));
+        assert!(investigation(vec![investigated("P0", "descartada")]).check().is_ok());
+        // Nome do arquivo vem do slug, nunca de um caminho.
+        let mut i = investigation(vec![]);
+        i.contexto = "../../etc".into();
+        let base = std::env::temp_dir().join(format!("colmeia-rel-inv2-{}", std::process::id()));
+        let saved = save_investigation(&base, &i, "2026-10-17T11:00:00Z").unwrap();
+        assert!(saved.md.starts_with(base.join("colmeia-relatorios")), "{:?}", saved.md);
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -163,7 +163,7 @@ pede só o `az login` em dia.
 | **Investigar incidente** | pede o sintoma (ex.: *"php-worker reiniciando desde 14h e fila crescendo"*) e abre um agente por hipótese: pods/eventos, rede, recursos/nós, mudanças recentes | 4 |
 | **Comparar ambientes** | pede o 2º contexto; compara os dois e abre agentes para explicar o impacto das diferenças relevantes | 3 |
 | **Certificados** | vencimento dos `Certificate` do cert-manager e Ingress com TLS fora dele | 1 |
-| **Auditar Azure** | roda o `azure_audit` na assinatura padrão do `az`, agrupa os P0/P1 e abre um agente por grupo (exposição à Internet primeiro). Cada agente confirma o achado com `az ... show/list`, descobre o que usa o recurso (VMs e sub-redes atrás do NSG, IPs que o banco já libera), quem mudou e quando (activity log) e o que pode quebrar ao corrigir. Sem P0 nem P1, não abre agentes | 3 |
+| **Auditar Azure** | roda o `azure_audit` na assinatura padrão do `az`, agrupa os P0/P1 e abre um agente por grupo (exposição à Internet primeiro). Cada agente confirma o achado com `az ... show/list`, descobre o que usa o recurso (VMs e sub-redes atrás do NSG, IPs que o banco já libera), quem mudou e quando (activity log) e o que pode quebrar ao corrigir. Sem P0 nem P1, não abre agentes. No fim grava o **relatório completo** (abaixo) | 3 |
 
 **Agentes do Azure** ficam presos à assinatura auditada e sempre no perfil
 leitura. O Colmeia só aprova `az <grupo> list` e `show`, `az account show`,
@@ -175,10 +175,29 @@ dados do storage (blob, fila, tabela), `--debug` e `--output-file`. Esse
 painel não tem cluster: `kubectl` e `helm` são negados. A aba mostra a
 etiqueta **AZURE**.
 
+**O resultado do Auditar Azure é um relatório completo**, não um resumo, em
+`colmeia-relatorios\investigacao-azure-<assinatura>.md` e `.pdf` (na pasta do
+projeto; uma cópia datada do `.md` fica em `historico\`):
+
+1. **Visão geral:** o que foi achado e o que é mais urgente.
+2. **Problemas investigados:** para cada P0/P1, a causa (confirmada,
+   hipótese ou descartada), as **evidências** (cada comando `az` com o trecho
+   da saída que prova), o que usa o recurso, quem mudou e quando, o que pode
+   quebrar ao corrigir e a correção recomendada (não aplicada).
+3. **O que não foi possível verificar.**
+4. **Anexo:** a auditoria inteira (todos os P0, P1 e P2, a comparação com a
+   rodada anterior e os limites), tirada do histórico que o próprio Colmeia
+   salvou, não copiada pelo Claude.
+
+O orquestrador grava o relatório pela ferramenta `save_investigation` do
+Colmeia (ele continua sem poder escrever arquivos): o nome e a pasta são
+fixos. O painel dele também mostra o conteúdo completo e os caminhos.
+
 O teto de agentes é **imposto pelo app**: se o orquestrador pedir mais, o
 pedido é recusado antes de abrir qualquer painel. O orquestrador não tem
 acesso direto ao cluster (sem shell, sem edição), e todo agente que ele abre
-é de **leitura**. O resultado é um resumo priorizado, com cada causa marcada
+é de **leitura**. Nos playbooks de cluster o resultado é um resumo priorizado
+(no Auditar Azure, o relatório completo acima), com cada causa marcada
 como **confirmada** (com evidência) ou **hipótese**, e os comandos de
 correção **sugeridos**: nada é aplicado. Em recurso gerenciado pelo Argo CD
 ou Flux, a recomendação é mudar no Git (mudança direta no cluster é desfeita
@@ -207,7 +226,9 @@ estão custando dinheiro e quais NSGs estão abertos para a Internet.
 
 Ferramentas: `spawn_agents`, `wait_for_agents`, `read_agent_result`,
 `send_to_agent`, `list_agents`, `close_agent`, `k8s_contexts`, `k8s_audit`,
-`k8s_compare`, `azure_audit`. As de auditoria funcionam com o app fechado.
+`k8s_compare`, `azure_audit`, `save_investigation` (grava o relatório
+completo de uma investigação, com a auditoria anexada). As de auditoria e o
+`save_investigation` funcionam com o app fechado.
 
 **Terminal comum:** escolha o cluster (ou "Nenhum") e clique em **Shell**. Um
 shell preso ao HML tem o próprio KUBECONFIG: `kubectl get pods -A` já cai no
@@ -341,6 +362,8 @@ Cuidados:
 - **Um arquivo por alvo, sempre o atual:** `k8s-<contexto>.md`/`.pdf` e
   `azure-<assinatura>.md`/`.pdf`, em `<pasta>\colmeia-relatorios\`. O JSON
   de cada rodada fica em `historico\` e serve só para a comparação.
+- **Investigação do playbook Auditar Azure:** `investigacao-azure-<assinatura>.md`/`.pdf`,
+  com o que os agentes acharam e, no anexo, a auditoria inteira (seção 6).
 - **Severidade:** P0 = fora do ar ou prestes a cair; P1 = risco real, tratar
   logo; P2 = boa prática ou custo.
 - **"Desde a rodada anterior"** (a partir da 2ª auditoria): novos,

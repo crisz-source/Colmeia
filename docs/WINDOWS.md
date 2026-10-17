@@ -27,8 +27,8 @@ cargo test -p colmeia-core          # inclui os testes de ConPTY (tests/pty_wind
 cargo test -p colmeia               # backend
 npm run tauri build                 # gera os instaladores
 ```
-Instaladores em `target\release\bundle\nsis\Colmeia_0.3.0_x64-setup.exe` e
-`target\release\bundle\msi\Colmeia_0.3.0_x64_en-US.msi`.
+Instaladores em `target\release\bundle\nsis\Colmeia_0.3.1_x64-setup.exe` e
+`target\release\bundle\msi\Colmeia_0.3.1_x64_en-US.msi`.
 
 O Windows vai avisar "Editor desconhecido" (SmartScreen), porque o
 instalador não é assinado: **Mais informações → Executar assim mesmo**.

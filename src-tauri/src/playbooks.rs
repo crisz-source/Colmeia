@@ -152,9 +152,13 @@ pub fn prompt(pb: &Playbook, context: &str, env: Env, other_env: Option<Env>) ->
              A tarefa de cada agente: confirmar o achado com az ... show/list --subscription {c}; descobrir o que usa o recurso \
              (ex.: quais VMs, NICs ou sub-redes estão atrás do NSG; quais IPs de cliente o banco já libera); quem e quando mudou \
              (az monitor activity-log list --subscription {c} --resource-id <id> --offset 90d); e recomendar a correção sem executar, \
-             terminando com: problema | causa | confirmada ou hipótese | evidência | impacto da correção | correção recomendada.\n\
-             4. Responda com um resumo priorizado (P0, P1, P2): problema, causa provável (confirmada ou hipótese), evidência, \
-             o que pode quebrar ao corrigir, correção recomendada, o que mudou desde a rodada anterior e o caminho do relatório.\n\n{AZURE_RULES}"
+             terminando, para cada problema, com: causa | confirmada, hipótese ou descartada | cada comando rodado com o trecho da saída que prova | \
+             o que usa o recurso | quem mudou e quando | o que pode quebrar ao corrigir | correção recomendada.\n\
+             4. O usuário quer o relatório COMPLETO, não um resumo. Chame save_investigation com alvo \"azure\", contexto igual ao \"contexto\" que o azure_audit devolveu, \
+             uma visão geral, e um item por problema investigado com tudo o que os agentes trouxeram: causa, status, evidências (comando e saída, copiados sem resumir), \
+             o que usa o recurso, quem mudou e quando, o que pode quebrar ao corrigir, correção recomendada e o nome do agente; em limites, o que não deu para verificar. \
+             Sem P0 nem P1, chame save_investigation com achados vazio. O Colmeia anexa ao relatório a auditoria inteira (todos os P0, P1 e P2).\n\
+             5. Responda com o mesmo conteúdo, completo (não resuma), e os caminhos do .md e do .pdf que save_investigation devolveu.\n\n{AZURE_RULES}"
         ),
     }
 }
@@ -193,6 +197,7 @@ mod tests {
         assert!(p.contains(&format!("azure_subscription \"{id}\", profile \"leitura\"")), "{p}");
         assert!(p.contains("até 3 agentes") && p.contains(AZURE_RULES), "{p}");
         assert!(!p.contains("k8s_audit") && !p.contains("kube_context"), "{p}");
+        assert!(p.contains("save_investigation com alvo \"azure\"") && p.contains("COMPLETO, não um resumo"), "{p}");
         for trecho in ["\"erros\" preenchida", "não abra agentes", "az login", "confirmada", "hipótese", "sem executá-lo", "Terraform"] {
             assert!(AZURE_RULES.contains(trecho), "falta nas regras do Azure: {trecho}");
         }

@@ -157,6 +157,7 @@ pub const ORCHESTRATOR_TOOLS: &[&str] = &[
     "mcp__colmeia__k8s_audit",
     "mcp__colmeia__k8s_compare",
     "mcp__colmeia__azure_audit",
+    "mcp__colmeia__save_investigation",
     "mcp__colmeia__spawn_agents",
     "mcp__colmeia__list_agents",
     "mcp__colmeia__wait_for_agents",

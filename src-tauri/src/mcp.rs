@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{azure, control, k8s, kube, policy, report};
 
@@ -87,7 +87,7 @@ pub fn handle(msg: &Value) -> Option<Value> {
 
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let result = if name.starts_with("k8s_") || name == "azure_audit" {
+    let result = if name.starts_with("k8s_") || name == "azure_audit" || name == "save_investigation" {
         k8s_tool(name, &args, &cwd)
     } else {
         // Marca do orquestrador de playbook (posta pelo app no ambiente do
@@ -168,6 +168,15 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
             let saved = if args["save"] != false { Some(report::save_compare(&dir(args), &c, &at)?) } else { None };
             let mut out = serde_json::to_value(&c).map_err(|e| e.to_string())?;
             saved_fields(&mut out, saved.as_ref());
+            Ok(out)
+        }
+        "save_investigation" => {
+            // Sempre na pasta atual: a auditoria de base foi salva nela.
+            let inv: report::Investigation = serde_json::from_value(args.clone()).map_err(|e| format!("argumentos inválidos: {e}"))?;
+            let at = crate::auditlog::iso(crate::session::now());
+            let saved = report::save_investigation(Path::new(cwd), &inv, &at)?;
+            let mut out = json!({ "salvo": true });
+            saved_fields(&mut out, Some(&saved));
             Ok(out)
         }
         other => Err(format!("ferramenta desconhecida: {other}")),
@@ -322,6 +331,41 @@ fn tools() -> Vec<Value> {
                 "required": ["context_a", "context_b"]
             }
         }),
+        json!({
+            "name": "save_investigation",
+            "title": "Salvar o relatório da investigação",
+            "description": "Save the full report of a playbook investigation as Markdown and PDF in colmeia-relatorios/ of your current directory (investigacao-<alvo>-<contexto>.md/.pdf, plus a dated copy in historico/). Colmeia appends the complete audit (all P0/P1/P2 findings, comparison with the previous run, limits) from its own saved history, so send only what the agents found. Write in Portuguese, complete, not summarized: copy the agents' evidence (command and the relevant output) as given. Returns the file paths.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alvo": { "type": "string", "enum": ["azure", "kubernetes"] },
+                    "contexto": { "type": "string", "description": "The \"contexto\" returned by azure_audit or k8s_audit (subscription name or kube context)." },
+                    "resumo": { "type": "string", "description": "Overview: what was found, what is most urgent and why." },
+                    "achados": {
+                        "type": "array", "maxItems": 60,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "severidade": { "type": "string", "enum": ["P0", "P1", "P2"] },
+                                "titulo": { "type": "string" },
+                                "recurso": { "type": "string" },
+                                "status": { "type": "string", "enum": ["confirmada", "hipótese", "descartada"], "description": "Status of the cause." },
+                                "causa": { "type": "string" },
+                                "evidencias": { "type": "array", "items": { "type": "string" }, "description": "One item per command: the command and the relevant part of its output." },
+                                "o_que_usa": { "type": "string", "description": "What depends on the resource." },
+                                "historico": { "type": "string", "description": "Who changed it and when (activity log, Git history)." },
+                                "risco_da_correcao": { "type": "string", "description": "What may break when the fix is applied." },
+                                "correcao": { "type": "string", "description": "Recommended fix (commands or IaC change). Not applied." },
+                                "agente": { "type": "string", "description": "Agent that investigated it." }
+                            },
+                            "required": ["severidade", "titulo", "recurso", "status", "causa", "correcao"]
+                        }
+                    },
+                    "limites": { "type": "array", "items": { "type": "string" }, "description": "What could not be verified and why." }
+                },
+                "required": ["alvo", "contexto", "resumo", "achados"]
+            }
+        }),
     ]
 }
 
@@ -351,7 +395,7 @@ mod tests {
         let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent", "k8s_contexts", "k8s_audit", "azure_audit", "k8s_compare"]
+            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent", "k8s_contexts", "k8s_audit", "azure_audit", "k8s_compare", "save_investigation"]
         );
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);

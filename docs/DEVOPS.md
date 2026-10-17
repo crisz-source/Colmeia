@@ -144,6 +144,11 @@ da assinatura; escrita, `invoke`/`run-command`, chaves, segredos, dados do
 storage, outra assinatura, `--debug`/`--output-file` e `kubectl` são negados
 (regras em [REGRAS.md](REGRAS.md), seção 3b). Os agentes usam o seu
 `az login`: se a conta pode escrever, a guarda é a trava principal.
+O resultado é um **relatório completo** em
+`colmeia-relatorios/investigacao-azure-<assinatura>.md` e `.pdf`: cada
+problema com causa, evidências (comando e saída), o que usa o recurso, quem
+mudou, o risco da correção e a correção sugerida, mais a auditoria inteira
+em anexo. O orquestrador grava pela ferramenta `save_investigation`.
 
 ## No MCP (para o Claude orquestrador)
 
@@ -155,6 +160,7 @@ storage, outra assinatura, `--debug`/`--output-file` e `kubectl` são negados
 | `k8s_audit` | Auditoria **somente leitura** de um contexto (detalhes abaixo). Salva o relatório e compara com a rodada anterior. |
 | `k8s_compare` | Compara dois contextos (ex.: PROD × HML). |
 | `azure_audit` | Auditoria **somente leitura** da assinatura do Azure logada no `az` (ver "Auditoria do Azure"). |
+| `save_investigation` | Grava o relatório completo de uma investigação (`investigacao-<alvo>-<contexto>.md`/`.pdf`), com a auditoria de base anexada a partir do histórico. Nome e pasta fixos. |
 
 `k8s_audit`, `k8s_compare` e `azure_audit` rodam dentro do próprio
 `colmeia mcp`: funcionam com o app fechado.

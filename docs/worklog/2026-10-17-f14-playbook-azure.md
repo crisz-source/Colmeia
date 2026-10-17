@@ -127,3 +127,42 @@ com **Reader** para os agentes.
 ## Diagrama
 `excalidraw/16-playbook-azure.excalidraw` (gerador `gerar_16_playbook_azure.py`).
 O `15-auditar-azure` da mesma pasta não é desta sessão; ficou fora do commit.
+
+---
+
+## Parte 2 (mesmo dia): relatório completo em vez de resumo
+
+Pedido do usuário: "no auditar azure, não quero um resumo, quero algo completo e que tenha o relatório do que foi encontrado".
+
+### Problema
+O orquestrador não grava arquivos (de propósito: sem Edit/Write/Bash). O resultado era só a resposta final dele, e o prompt pedia "resumo priorizado".
+
+### Solução
+- **Ferramenta MCP `save_investigation`**, liberada ao orquestrador. Ele manda dados estruturados: visão geral; por problema, severidade, título, recurso, status (confirmada/hipótese/descartada), causa, evidências (comando + saída), o que usa o recurso, quem mudou e quando, o risco da correção, a correção e o agente; e os limites.
+- **O Colmeia monta o relatório** (`report::save_investigation`): `colmeia-relatorios/investigacao-<alvo>-<contexto>.md` e `.pdf`, mais uma cópia datada do `.md` em `historico/`. Ele **anexa a auditoria inteira** (todos os P0/P1/P2, a comparação e os limites), lida do histórico que ele mesmo salvou: nada depende de o modelo copiar a tabela.
+- **Segurança:**
+  - nome pelo `slug` do alvo e do contexto, nunca um caminho do modelo, e sem opção `dir` (teste com `../../etc`);
+  - severidade, status e alvo conferidos;
+  - limites de 60 problemas, 40 evidências e 20 000 caracteres por texto, com recusa explícita em vez de corte silencioso;
+  - HTML escapado (teste com `<script>`);
+  - crase tripla no texto não fecha o bloco de código.
+- **Prompt do playbook Azure:**
+  - passos 4 e 5: "o usuário quer o relatório COMPLETO, não um resumo";
+  - `save_investigation` com tudo o que os agentes trouxeram, evidências copiadas sem resumir;
+  - a resposta repete o conteúdo completo com os caminhos.
+- **Refatoração:** `report::html` separado em `audit_body` + página, para o anexo reaproveitar o corpo.
+
+### Descartada
+Deixar o orquestrador gravar arquivo (Write numa pasta). Abriria escrita em disco a um modelo; a ferramenta grava só um nome fixo, numa pasta fixa.
+
+### Testes
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `investigacao_completa_anexa_a_auditoria_inteira_do_historico` | ✅ seções, anexo com P1 e P2 da auditoria salva, cópia datada, HTML escapado, PDF `%PDF` |
+| 2 | `investigacao_sem_auditoria_salva_avisa_e_campos_invalidos_sao_recusados` | ✅ sem auditoria avisa; P9, status inválido, alvo `gcp`, contexto vazio, texto gigante recusados; `../../etc` fica dentro de `colmeia-relatorios` |
+| 3 | `colmeia mcp` real (stdio JSON-RPC, como o orquestrador), sobre uma **cópia** da pasta de relatórios com a auditoria Azure real de hoje | ✅ `tools/list` com `save_investigation`; gravou `investigacao-azure-cliente.md`/`.pdf`; alvo `gcp` → erro |
+| 4 | PDF gerado (4 páginas) conferido visualmente | ✅ visão geral, 2 P1 com evidências e correção, anexo com os 6 achados, a comparação e os limites |
+| 5 | Suíte | ✅ 129 passaram, 0 falharam; clippy sem aviso novo |
+
+**Não coberto:** o Claude real preenchendo o relatório com o que os agentes acharam (roteiro, bloco 8; precisa instalar a 0.3.1).
