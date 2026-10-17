@@ -18,7 +18,8 @@
 > de rodada inválida quando falta permissão), teto de agentes imposto pelo
 > app, aviso por Teams/e-mail e auditoria do Azure. Ver
 > [DEVOPS.md](DEVOPS.md) e `docs/worklog/2026-10-17-f13-diferencial-infra.md`.
-> Faltam: custos do Azure, validação no HML com a permissão nova e na PROD.
+> Faltam: custos do Azure, validação no HML com a permissão nova e os
+> playbooks na PROD (o acesso só leitura da PROD existe desde 2026-10-17).
 
 O texto abaixo é o plano original (2026-10-16). Na época, o Colmeia era
 genérico: abria agentes e mostrava o trabalho deles. Para virar uma

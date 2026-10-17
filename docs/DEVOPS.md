@@ -357,5 +357,6 @@ target\debug\colmeia.exe
 
 Custos e reservas do Azure (Cost Management); avisos pela interface (hoje só
 pela linha de comando); login só com Reader para os agentes do Azure (hoje
-usam o seu `az login`); validação contra a PROD (falta o usuário somente
-leitura lá). Ver [roteiro](ROADMAP-DEVOPS.md).
+usam o seu `az login`); playbooks rodados contra a PROD (o usuário somente
+leitura de lá existe desde 2026-10-17, `aks-app-prod-leitura`, e a primeira
+auditoria pura já rodou). Ver [roteiro](ROADMAP-DEVOPS.md).

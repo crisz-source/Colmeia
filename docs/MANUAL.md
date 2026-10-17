@@ -92,6 +92,27 @@ resolve; isso é uma escrita no cluster, feita uma vez por um administrador.
 O token vence em 8 h. Quando a auditoria der erro de autenticação, repita o
 passo 2.
 
+**Sem o contexto de administrador no computador (recomendado):** depois de
+criar o contexto de leitura, apague o de administrador, que é o que o
+`az aks get-credentials` traz quando o cluster não usa Entra ID:
+
+```powershell
+kubectl config delete-context aks-app-prod
+kubectl config delete-user clusterUser_rg-exemplo-prd_aks-app-prod
+```
+
+Para renovar o token depois, traga o administrador só por um momento, use o
+passo 2 e apague de novo. O `get-credentials` também troca o contexto atual
+para o de administrador: volte para um seguro em seguida.
+
+```powershell
+az aks get-credentials -g rg-exemplo-prd -n aks-app-prod
+kubectl config use-context rancher-desktop
+# passo 2 (token e set-credentials), depois os dois delete acima
+```
+
+Cluster AKS **parado** (`Stopped`) dá `no such host`: ligue o cluster antes.
+
 **Ambiente pelo nome do contexto:** `prod`/`prd` → PROD; `hml`, `homolog`,
 `stg`, `qa` → HML; `dev`, `local`, `kind`, `rancher-desktop` → DEV. Nome que
 não se encaixa conta como **PROD**. Dá para reclassificar na interface
@@ -415,8 +436,8 @@ Get-Content "$env:APPDATA\Colmeia\auditoria\$(Get-Date -Format yyyy-MM-dd).jsonl
 - Avisos pela interface (hoje: linha de comando). A auditoria do Azure já
   tem botão (**Auditar Azure**, desde 17/10).
 - Login do Azure só com **Reader** para os agentes (hoje usam o seu `az login`).
-- Validação na PROD (falta o usuário somente leitura lá) e teste no Linux da
-  versão atual.
+- Teste no Linux da versão atual. (A PROD já tem o usuário somente leitura
+  desde 17/10: contexto `aks-app-prod-leitura`.)
 
 Ver [ROADMAP-DEVOPS.md](ROADMAP-DEVOPS.md) e
 [testar_oque_foi_feito_em_17-10-2026.md](testar_oque_foi_feito_em_17-10-2026.md).
