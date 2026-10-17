@@ -87,7 +87,9 @@ fn login_hint(e: String) -> String {
 
 pub fn subscription(program: &Path, wanted: Option<&str>) -> Result<(String, String), String> {
     let out = kube::run(program, &["account", "list", "-o", "json", "--only-show-errors"], TIMEOUT).map_err(login_hint)?;
-    let all: Vec<Value> = serde_json::from_slice(&out).map_err(|e| format!("resposta inválida do az account list: {e}"))?;
+    // Sem `--output-file` aqui: um nome com acento chega em cp1252 no
+    // Windows (ver `get_all`). O id é ASCII; o nome só é exibido.
+    let all: Vec<Value> = serde_json::from_str(&String::from_utf8_lossy(&out)).map_err(|e| format!("resposta inválida do az account list: {e}"))?;
     if all.is_empty() {
         return Err("nenhuma assinatura no login do az: rode `az login`".into());
     }
@@ -113,7 +115,14 @@ fn get_all(program: &Path, first: &str) -> Result<Vec<Value>, String> {
     let mut url = first.to_string();
     let mut out = Vec::new();
     for _ in 0..MAX_PAGES {
-        let bytes = kube::run(program, &["rest", "--method", "get", "--url", &url, "-o", "json", "--only-show-errors"], TIMEOUT)?;
+        // No Windows o az escreve o stdout na página de código do sistema
+        // (cp1252), e o `az.cmd` roda o Python com `-I`, que ignora
+        // PYTHONUTF8/PYTHONIOENCODING: uma tag "PRODUÇÃO" vira JSON inválido.
+        // `--output-file` grava os bytes da resposta do ARM, em UTF-8.
+        let file = crate::avisos::TempBody::new("az-rest", b"")?;
+        let target = file.0.to_string_lossy().into_owned();
+        kube::run(program, &["rest", "--method", "get", "--url", &url, "--output-file", &target, "--only-show-errors"], TIMEOUT)?;
+        let bytes = std::fs::read(&file.0).map_err(|e| format!("não foi possível ler a resposta do az rest: {e}"))?;
         let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("resposta inválida do az rest: {e}"))?;
         out.extend(v["value"].as_array().cloned().unwrap_or_default());
         match v["nextLink"].as_str() {

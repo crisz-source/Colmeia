@@ -259,15 +259,15 @@ fn curl_line(key: &str, value: &str) -> Result<String, String> {
 
 static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
-/// Arquivo temporário privado com o corpo (o curl lê com `@arquivo`);
-/// apagado ao sair do escopo.
-struct TempBody(PathBuf);
+/// Arquivo temporário privado (o corpo que o curl lê com `@arquivo`, a
+/// resposta que o `az rest` grava); apagado ao sair do escopo.
+pub(crate) struct TempBody(pub(crate) PathBuf);
 
 impl TempBody {
-    fn new(contents: &[u8]) -> Result<TempBody, String> {
+    pub(crate) fn new(prefix: &str, contents: &[u8]) -> Result<TempBody, String> {
         let dir = crate::paths::runtime_dir().unwrap_or_else(|_| std::env::temp_dir());
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("aviso-{}-{}.tmp", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::SeqCst)));
+        let path = dir.join(format!("{prefix}-{}-{}.tmp", std::process::id(), NEXT_FILE.fetch_add(1, Ordering::SeqCst)));
         crate::write_private(&path, contents).map_err(|e| format!("não foi possível gravar {}: {e}", path.display()))?;
         Ok(TempBody(path))
     }
@@ -319,7 +319,7 @@ fn run_curl(config: &str) -> Result<String, String> {
 }
 
 fn send_teams(url: &str, m: &Mensagem) -> Result<(), String> {
-    let body = TempBody::new(teams_payload(m).to_string().as_bytes())?;
+    let body = TempBody::new("aviso", teams_payload(m).to_string().as_bytes())?;
     let mut cfg = curl_line("url", url)?;
     cfg += &curl_line("header", "Content-Type: application/json")?;
     cfg += &curl_line("data-binary", &format!("@{}", body.0.display()))?;
@@ -328,7 +328,7 @@ fn send_teams(url: &str, m: &Mensagem) -> Result<(), String> {
 }
 
 fn send_email(s: &Smtp, m: &Mensagem) -> Result<(), String> {
-    let body = TempBody::new(email(m, &s.de, &s.para).as_bytes())?;
+    let body = TempBody::new("aviso", email(m, &s.de, &s.para).as_bytes())?;
     let mut cfg = curl_line("url", &s.url)?;
     if !is_local(&s.url) {
         cfg += "ssl-reqd\n";
