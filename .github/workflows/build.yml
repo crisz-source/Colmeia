@@ -21,6 +21,9 @@ concurrency:
 
 jobs:
   linux:
+    # Só Windows por enquanto (pedido do usuário em 2026-10-18): o Linux roda
+    # só quando disparado à mão (Actions > build > Run workflow). Verde em db9e4a0.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -119,7 +122,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [windows]
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
