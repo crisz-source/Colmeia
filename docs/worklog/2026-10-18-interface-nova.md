@@ -235,6 +235,18 @@ script daria erro depois de instalar e não reabriria o app. A versão passou a
 ser lida por `(Get-Item colmeia.exe).VersionInfo.ProductVersion` (testado:
 instalado `0.3.0`, release novo `0.4.0`).
 
+**Resultado:** instalado `0.4.0` (VersionInfo), Colmeia aberto às 03:59:34
+pelo próprio instalador.
+
+**Defeito do script (sem dano):** o log parou em "abrindo o instalador" e o
+script continuou vivo. Causa: no PowerShell 5.1, `Start-Process -Wait`
+espera também os descendentes do processo, e o instalador abre o Colmeia no
+fim. O script ficaria esperando até o usuário fechar o Colmeia e então o
+reabriria. Encerrado à mão (PID 30504, conferido pela linha de comando).
+Para o próximo script de instalação: `$p = Start-Process -PassThru` +
+`$p.WaitForExit()`, que espera só o instalador, e não reabrir o app se ele
+já estiver aberto.
+
 ## Pendências
 
 - [ ] Rodar o e2e no Linux (`scripts/e2e-webdriver.sh`).
