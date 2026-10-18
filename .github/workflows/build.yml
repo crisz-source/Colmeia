@@ -110,8 +110,15 @@ jobs:
           "vivo depois de 20 s: $(-not $p.HasExited)  código: $($p.ExitCode)"
           try { (Invoke-WebRequest http://127.0.0.1:9333/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "porta 9333 sem resposta: $_" }
           # A opção chega ao WebView2? (linha de comando do processo principal)
-          Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } |
-            ForEach-Object { "webview2: " + $_.CommandLine.Substring(0, [Math]::Min(600, $_.CommandLine.Length)) }
+          $wv = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
+          $wv | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object {
+            "webview2 principal pid $($_.ProcessId): remote-debugging-port na linha de comando = $($_.CommandLine -match 'remote-debugging-port')"
+            ($_.CommandLine -split ' --') | Where-Object { $_ -match 'remote|user-data-dir|enable-features|disable-features' } | ForEach-Object { "  --$_" }
+          }
+          # O arquivo que o driver diz não existir, e as portas em que o WebView2 escuta
+          Get-ChildItem "$env:LOCALAPPDATA\dev.colmeia.app\EBWebView" -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "DevToolsActivePort: $(Get-Content $_.FullName -Raw)" }
+          $pids = @($wv.ProcessId)
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } | Format-Table LocalAddress, LocalPort, OwningProcess -AutoSize | Out-String
           # Política do Edge/WebView2 que possa bloquear a depuração remota
           foreach ($k in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge\WebView2') {
             if (Test-Path $k) { "politica $k"; Get-ItemProperty $k | Select-Object * -ExcludeProperty PS* | Format-List | Out-String }
