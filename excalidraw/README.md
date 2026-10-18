@@ -21,4 +21,5 @@ fazer um novo: edite a seção DIAGRAMA do `gerar_NN_*.py` correspondente e rode
 | `12-icone-novo.excalidraw` | `gerar_12_icone_novo.py` | Ícone novo (abelha no hexágono): fundo removido, tamanhos gerados, telas do instalador e o build que não percebia ícone novo |
 | `13-diferencial-infra.excalidraw` | `gerar_13_diferencial_infra.py` | F13: o que distingue o Colmeia: lê cluster e Azure, audita só lendo (parcial quando falta permissão), histórico com nome fixo por problema, relatório e aviso só do que é novo |
 | `14-azure-acento.excalidraw` | `gerar_14_azure_acento.py` | Bug na primeira auditoria Azure real: tag com acento chegava em cp1252 pelo stdout do `az`; correção com `--output-file` |
+| `15-auditar-azure.excalidraw` | `gerar_15_auditar_azure.py` | O que o `auditar-azure` faz: quem chama (CLI/MCP), só leitura pelo `az`, as 5 verificações (discos, IPs, NSG, Postgres, storage) e uma rodada |
 | `16-playbook-azure.excalidraw` | `gerar_16_playbook_azure.py` | F14: playbook Auditar Azure: você clica, o orquestrador audita, até 3 agentes investigam só lendo, o porteiro (guarda do az) confere cada comando, resumo com a correção sugerida |
