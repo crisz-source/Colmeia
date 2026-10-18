@@ -69,6 +69,7 @@ Decisões já tomadas para a auditoria de Kubernetes:
 | ✅ Relatório salvo | cada rodada gera um relatório (Markdown ou HTML) com achados, evidências e severidade, salvo no projeto |
 | ✅ Comparação entre rodadas | "o que mudou desde a auditoria da semana passada": novos problemas, resolvidos, que pioraram |
 | ✅ Agendamento e aviso (`colmeia auditar --avisar teams,email`, 2026-10-17) | rodar a auditoria toda semana, sozinha, e avisar (Teams ou e-mail) |
+| ⏳ Relatório reproduzível (pendente, anotado em 2026-10-18) | o relatório já tem horário, ambiente, verificações, evidências, limites e sai em Markdown/PDF/JSON com histórico por alvo. Falta: (1) **identidade usada** no `Report` (usuário do kubeconfig no K8s; conta do `az account show` no Azure, que `azure.rs` já descobre mas não grava); (2) **versão do Colmeia** que gerou a rodada; (3) **evidência** dos itens novos/resolvidos na seção "Desde a rodada anterior" de `report::markdown()`; (4) relatório de rodada antiga legível: hoje só o JSON fica em `historico/` e o `.md`/`.pdf` do alvo é sobrescrito (guardar o `.md` datado ou gerar `.md`/`.pdf` a partir do JSON) |
 
 ## Ordem recomendada
 

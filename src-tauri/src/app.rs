@@ -208,11 +208,8 @@ impl App {
                 if let Some(m) = &permission_mode {
                     a.extend(["--permission-mode".to_string(), m.clone()]);
                 }
-                if let Some(k) = &req.kube {
-                    a.extend(["--append-system-prompt".to_string(), policy::system_prompt(k)]);
-                }
-                if let Some(az) = &req.azure {
-                    a.extend(["--append-system-prompt".to_string(), policy::azure_system_prompt(az)]);
+                if let Some(p) = appended_prompt(req.origin, req.kube.as_ref(), req.azure.as_ref()) {
+                    a.extend(["--append-system-prompt".to_string(), p]);
                 }
                 (claude_program()?, a)
             }
@@ -570,6 +567,20 @@ pub fn no_console(cmd: &mut std::process::Command) -> &mut std::process::Command
 
 const CLAUDE_LOOKUP_ATTEMPTS: u32 = 10;
 
+/// Texto do `--append-system-prompt`, num argumento só: a política do
+/// cluster ou do Azure e, em agente do MCP, o aviso de sub-agente.
+fn appended_prompt(origin: Origin, kube: Option<&KubeBinding>, azure: Option<&AzureBinding>) -> Option<String> {
+    let parts: Vec<String> = [
+        kube.map(policy::system_prompt),
+        azure.map(policy::azure_system_prompt),
+        (origin == Origin::Agent).then(|| crate::agents::SUBAGENT_PROMPT.to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
 /// PATH atual com a pasta de `program` na frente. O `claude` do nvm é um
 /// script `#!/usr/bin/env node`, e o `node` mora na mesma pasta; um app
 /// aberto pelo menu do desktop não tem essa pasta no PATH.
@@ -582,6 +593,23 @@ pub fn path_with_dir_of(program: &Path) -> String {
         }
     }
     env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| current.to_string_lossy().into_owned())
+}
+
+/// Fora de `tests` (só unix, por causa do PTY): lógica pura, roda em todo SO.
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+
+    #[test]
+    fn agente_do_mcp_recebe_o_aviso_de_sub_agente_junto_com_a_politica() {
+        assert_eq!(appended_prompt(Origin::User, None, None), None);
+        let p = appended_prompt(Origin::Agent, None, None).unwrap();
+        assert!(p.contains("sub-agente aberto pelo Colmeia") && p.contains("fluxo-rigoroso"), "{p}");
+        let az = AzureBinding { subscription: "id-1".into(), name: "assinatura".into() };
+        let p = appended_prompt(Origin::Agent, None, Some(&az)).unwrap();
+        assert!(p.starts_with(&policy::azure_system_prompt(&az)) && p.ends_with(crate::agents::SUBAGENT_PROMPT), "{p}");
+        assert_eq!(appended_prompt(Origin::User, None, Some(&az)).unwrap(), policy::azure_system_prompt(&az));
+    }
 }
 
 #[cfg(all(test, unix))]

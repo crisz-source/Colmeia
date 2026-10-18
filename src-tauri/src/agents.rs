@@ -17,6 +17,14 @@ use crate::policy::{self, AzureBinding, KubeBinding, Profile};
 const DEFAULT_WAIT: u64 = 50;
 const MAX_WAIT: u64 = 60;
 
+/// Vai no system prompt de todo agente aberto por spawn_agents. Sem ele, o
+/// CLAUDE.md do usuário faz cada agente carregar a skill de processo
+/// (plano, worklog, diagrama), que ocupa o contexto em toda chamada.
+pub const SUBAGENT_PROMPT: &str = "Você é um sub-agente aberto pelo Colmeia: outro Claude dividiu um trabalho e vai ler só a sua resposta final. \
+Faça apenas a tarefa recebida e termine com a resposta no formato que ela pedir. \
+Não carregue a skill fluxo-rigoroso nem outra de processo, e não escreva plano, worklog, diagrama Excalidraw nem resumo de processo: isso fica com quem abriu você. \
+Se a tarefa alterar código, rode os testes do que mudou e cite a saída na resposta.";
+
 #[derive(Deserialize)]
 struct AgentSpec {
     task: String,
@@ -259,10 +267,18 @@ fn wait(app: &App, args: &Value) -> Result<Value, String> {
                 .filter(|v| matches!(v.status, colmeia_core::Status::NeedsYou { .. }))
                 .map(|v| v.meta.id)
                 .collect();
-            return Ok(json!({ "settled": settled, "agents": views, "needs_you": needs_you }));
+            let agents: Vec<Value> = views.iter().map(brief).collect();
+            return Ok(json!({ "settled": settled, "agents": agents, "needs_you": needs_you }));
         }
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// O que wait_for_agents devolve de cada agente. Quem espera já tem a
+/// tarefa e a pasta (deu no spawn_agents); repetir isso a cada espera só
+/// gasta contexto. list_agents continua com tudo.
+fn brief(v: &PaneView) -> Value {
+    json!({ "id": v.meta.id, "name": v.meta.name, "status": v.status })
 }
 
 /// Cria `<repo>.colmeia-worktrees/<nome>` ao lado do repositório, num branch
@@ -332,6 +348,36 @@ mod tests {
         assert_eq!((ba.as_str(), bb.as_str()), ("colmeia/testes-auth", "colmeia/testes-auth-1"));
         assert!(a.join(".git").exists());
         assert!(a.parent().unwrap().file_name().unwrap().to_str().unwrap().ends_with(".colmeia-worktrees"));
+    }
+
+    #[test]
+    fn espera_devolve_so_id_nome_e_status_sem_repetir_a_tarefa() {
+        let v = PaneView {
+            meta: crate::app::PaneMeta {
+                id: 7,
+                kind: Kind::Claude,
+                origin: Origin::Agent,
+                title: "h1".into(),
+                cwd: PathBuf::from("C:/x"),
+                name: Some("h1".into()),
+                task: Some("tarefa longa ".repeat(100)),
+                branch: None,
+                shell: None,
+                claude_session: Some("sessao".into()),
+                permission_mode: Some("dontAsk".into()),
+                kube: None,
+                azure: None,
+                credentials: vec!["chave.pem".into()],
+                orchestrator: false,
+                kubeconfig: None,
+            },
+            status: colmeia_core::Status::NeedsYou { reason: colmeia_core::NeedsYouReason::Permission, message: Some("aprovar kubectl?".into()) },
+        };
+        let b = brief(&v);
+        assert_eq!(b["id"], 7);
+        assert_eq!(b["name"], "h1");
+        assert_eq!(b["status"]["message"], "aprovar kubectl?", "{b}");
+        assert_eq!(b.as_object().unwrap().len(), 3, "{b}");
     }
 
     #[test]

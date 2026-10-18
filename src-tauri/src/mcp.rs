@@ -142,12 +142,8 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
             let env = policy::env_of(context, &envs);
             let mut report = k8s::audit(context, env.label(), &checks, opts)?;
             let saved = if args["save"] != false { Some(report::save(&dir(args), &mut report)?) } else { None };
-            let total = report.achados.len();
             let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
-            if total > MAX_FINDINGS_RETURNED {
-                out["achados"] = json!(report.achados[..MAX_FINDINGS_RETURNED]);
-                out["achados_omitidos"] = json!(total - MAX_FINDINGS_RETURNED);
-            }
+            count_p2(&mut out, saved.is_some());
             saved_fields(&mut out, saved.as_ref());
             Ok(out)
         }
@@ -180,6 +176,51 @@ fn k8s_tool(name: &str, args: &Value, cwd: &str) -> Result<Value, String> {
             Ok(out)
         }
         other => Err(format!("ferramenta desconhecida: {other}")),
+    }
+}
+
+/// Resultado do k8s_audit para o modelo: P0 e P1 inteiros, P2 só contados
+/// por regra (também em `comparacao`). Os playbooks investigam P0/P1, e os
+/// P2 (a maior parte do relatório num cluster real) ficam no relatório salvo.
+fn count_p2(out: &mut Value, saved: bool) {
+    let p2_by_rule = |list: &mut Value| -> serde_json::Map<String, Value> {
+        let mut counts = serde_json::Map::new();
+        if let Some(items) = list.as_array_mut() {
+            items.retain(|f| {
+                if f["severidade"] != "P2" {
+                    return true;
+                }
+                let rule = f["regra"].as_str().filter(|r| !r.is_empty()).or(f["titulo"].as_str()).unwrap_or("?");
+                let n = counts.entry(rule.to_string()).or_insert(json!(0));
+                *n = json!(n.as_u64().unwrap_or(0) + 1);
+                false
+            });
+        }
+        counts
+    };
+    let p2 = p2_by_rule(&mut out["achados"]);
+    if let Some(items) = out["achados"].as_array_mut() {
+        if items.len() > MAX_FINDINGS_RETURNED {
+            let omitted = items.len() - MAX_FINDINGS_RETURNED;
+            items.truncate(MAX_FINDINGS_RETURNED);
+            out["achados_omitidos"] = json!(omitted);
+        }
+    }
+    if let Some(cmp) = out.get_mut("comparacao").filter(|c| c.is_object()) {
+        for key in ["novos", "resolvidos"] {
+            let counts = p2_by_rule(&mut cmp[key]);
+            if !counts.is_empty() {
+                cmp[format!("{key}_p2_por_regra")] = Value::Object(counts);
+            }
+        }
+    }
+    if !p2.is_empty() {
+        out["p2_por_regra"] = Value::Object(p2);
+        out["p2_nota"] = json!(if saved {
+            "P2 só contados aqui; o relatório salvo tem cada um com evidência e recomendação."
+        } else {
+            "P2 só contados aqui; rode de novo com save true para ter cada um no relatório."
+        });
     }
 }
 
@@ -400,6 +441,34 @@ mod tests {
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
         }
+    }
+
+    #[test]
+    fn auditoria_devolve_p0_p1_inteiros_e_p2_contados_por_regra() {
+        let f = |sev: &str, regra: &str| json!({ "severidade": sev, "regra": regra, "titulo": "t", "recurso": "r", "evidencia": "e", "recomendacao": "x" });
+        let mut out = json!({
+            "resumo": { "P1": 1, "P2": 3 },
+            "achados": [f("P1", "pods.crash"), f("P2", "recursos.sem-limits"), f("P2", "recursos.sem-limits"), f("P2", "")],
+            "comparacao": { "novos": [f("P2", "seguranca.root"), f("P0", "pods.pending")], "resolvidos": [] }
+        });
+        count_p2(&mut out, true);
+        assert_eq!(out["achados"].as_array().unwrap().len(), 1);
+        assert_eq!(out["achados"][0]["regra"], "pods.crash");
+        assert_eq!(out["p2_por_regra"], json!({ "recursos.sem-limits": 2, "t": 1 }), "regra vazia cai no título");
+        assert!(out["p2_nota"].as_str().unwrap().contains("relatório salvo"));
+        assert_eq!(out["resumo"]["P2"], 3, "o resumo continua contando tudo");
+        assert_eq!(out["comparacao"]["novos"].as_array().unwrap().len(), 1);
+        assert_eq!(out["comparacao"]["novos_p2_por_regra"], json!({ "seguranca.root": 1 }));
+        assert!(out["comparacao"].get("resolvidos_p2_por_regra").is_none());
+
+        let mut sem_p2 = json!({ "achados": [f("P0", "a")] });
+        count_p2(&mut sem_p2, false);
+        assert!(sem_p2.get("p2_por_regra").is_none() && sem_p2.get("p2_nota").is_none(), "{sem_p2}");
+
+        let mut muitos = json!({ "achados": vec![f("P1", "a"); MAX_FINDINGS_RETURNED + 5] });
+        count_p2(&mut muitos, false);
+        assert_eq!(muitos["achados"].as_array().unwrap().len(), MAX_FINDINGS_RETURNED);
+        assert_eq!(muitos["achados_omitidos"], 5);
     }
 
     #[test]
