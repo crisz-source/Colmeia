@@ -109,7 +109,14 @@ jobs:
           Start-Sleep -Seconds 20
           "vivo depois de 20 s: $(-not $p.HasExited)  código: $($p.ExitCode)"
           try { (Invoke-WebRequest http://127.0.0.1:9333/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "porta 9333 sem resposta: $_" }
-          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id, StartTime | Format-Table | Out-String
+          # A opção chega ao WebView2? (linha de comando do processo principal)
+          Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } |
+            ForEach-Object { "webview2: " + $_.CommandLine.Substring(0, [Math]::Min(600, $_.CommandLine.Length)) }
+          # Política do Edge/WebView2 que possa bloquear a depuração remota
+          foreach ($k in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge\WebView2') {
+            if (Test-Path $k) { "politica $k"; Get-ItemProperty $k | Select-Object * -ExcludeProperty PS* | Format-List | Out-String }
+          }
+          Get-ChildItem env: | Where-Object Name -like 'WEBVIEW2*' | Format-Table Name, Value -AutoSize | Out-String
           "--- stdout"; Get-Content diag-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 30
           "--- stderr"; Get-Content diag-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 30
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
