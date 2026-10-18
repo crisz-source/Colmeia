@@ -39,6 +39,11 @@ jobs:
       - run: npm ci
       - name: Frontend (tsc + vite)
         run: npm run build
+      - name: Liberar o sandbox do Chromium (PDF dos relatórios)
+        # Ubuntu 24.04 restringe user namespaces pelo AppArmor, e o Chromium
+        # sem perfil próprio sai com "No usable sandbox!". O produto não
+        # desliga o sandbox; quem resolve é o sistema (aqui, o runner).
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Testes Rust
         run: cargo test --workspace
       - name: Ferramentas do e2e
