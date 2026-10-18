@@ -467,6 +467,20 @@ fn confirm_quit(handle: AppHandle) {
     save_and_exit(&handle);
 }
 
+/// Argumentos padrão que o wry dá ao WebView2 quando o app não passa nenhum.
+const WEBVIEW_DEFAULT_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
+
+/// Argumentos do WebView2 com os de `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`
+/// somados (ex.: a porta de depuração que o msedgedriver pede nos testes).
+/// Sem isto, numa versão do WebView2 os argumentos do app substituem os da
+/// variável e a porta nunca abre (visto no runner do GitHub, WebView2 154;
+/// no 155 local os dois se somavam). None: os padrões do wry, como antes.
+/// Todas as janelas recebem o mesmo valor: o WebView2 recusa criar janelas
+/// com argumentos diferentes na mesma pasta de dados.
+fn webview_args(env: Option<String>) -> Option<String> {
+    env.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).map(|e| format!("{WEBVIEW_DEFAULT_ARGS} {e}"))
+}
+
 fn popout_label(id: u64) -> String {
     format!("pane-{id}")
 }
@@ -481,15 +495,18 @@ async fn popout_pane(handle: AppHandle, id: u64) -> Result<(), String> {
     if let Some(w) = handle.get_webview_window(&label) {
         return w.set_focus().map_err(|e| e.to_string());
     }
-    WebviewWindowBuilder::new(&handle, &label, WebviewUrl::App(format!("index.html?pane={id}").into()))
+    let builder = WebviewWindowBuilder::new(&handle, &label, WebviewUrl::App(format!("index.html?pane={id}").into()))
         // Sem isso o Windows intercepta arrastar-e-soltar (para arquivos) e
         // o arrastar de abas do HTML para de funcionar.
         .disable_drag_drop_handler()
         .title(format!("{} — Colmeia", view.meta.title))
         .inner_size(900.0, 560.0)
-        .min_inner_size(360.0, 220.0)
-        .build()
-        .map_err(|e| format!("não foi possível abrir a janela: {e}"))?;
+        .min_inner_size(360.0, 220.0);
+    let builder = match webview_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    builder.build().map_err(|e| format!("não foi possível abrir a janela: {e}"))?;
     let _ = handle.emit("pane-popped", id);
     Ok(())
 }
@@ -542,6 +559,18 @@ pub(crate) fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io:
     #[cfg(unix)]
     opts.mode(0o600);
     opts.open(path)?.write_all(contents)
+}
+
+/// Contexto do app, com os argumentos do WebView2 da janela principal
+/// (`webview_args`).
+fn context() -> tauri::Context<tauri::Wry> {
+    let mut ctx = tauri::generate_context!();
+    if let Some(args) = webview_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
+        for w in ctx.config_mut().app.windows.iter_mut() {
+            w.additional_browser_args = Some(args.clone());
+        }
+    }
+    ctx
 }
 
 pub fn run() {
@@ -655,7 +684,7 @@ pub fn run() {
             open_audit_dir,
             run_playbook
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("falha ao iniciar o Colmeia")
         .run(move |handle, event| {
             #[cfg(unix)]
@@ -671,4 +700,18 @@ pub fn run() {
                 let _ = fs::remove_file(&socket_for_exit);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argumentos_do_webview2_somam_a_variavel_aos_padroes() {
+        assert_eq!(webview_args(None), None, "sem variável: os padrões do wry, como antes");
+        assert_eq!(webview_args(Some("   ".into())), None);
+        let a = webview_args(Some(" --remote-debugging-port=0 ".into())).unwrap();
+        assert!(a.starts_with(WEBVIEW_DEFAULT_ARGS), "mantém os padrões (menu mini, SmartScreen): {a}");
+        assert!(a.ends_with(" --remote-debugging-port=0"), "{a}");
+    }
 }
