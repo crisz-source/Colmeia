@@ -65,6 +65,10 @@ pub fn html_to_pdf(html: &str, out: &Path) -> Result<(), String> {
     result
 }
 
+/// Depois que o navegador sai, quanto ainda esperar o PDF (o Edge delega a
+/// impressão a outro processo e sai antes de o arquivo existir).
+const AFTER_EXIT: Duration = Duration::from_secs(10);
+
 fn print(program: &Path, page: &Path, profile: &Path, out: &Path) -> Result<(), String> {
     let url = format!("file:///{}", page.display().to_string().replace('\\', "/").trim_start_matches('/'));
     let mut child = crate::app::no_console(&mut Command::new(program))
@@ -74,14 +78,34 @@ fn print(program: &Path, page: &Path, profile: &Path, out: &Path) -> Result<(), 
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("não foi possível executar {}: {e}", program.display()))?;
+    // O stderr diz por que não saiu PDF (sandbox negado, arquivo inacessível):
+    // sem ele, a falha era só "não gerou em 60 s".
+    let mut stderr = child.stderr.take().expect("stderr");
+    let errors = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(&mut stderr, 64 * 1024), &mut buf);
+        buf
+    });
+    let tail = |errors: thread::JoinHandle<Vec<u8>>| -> String {
+        let text = String::from_utf8_lossy(&errors.join().unwrap_or_default()).to_string();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", lines[lines.len().saturating_sub(2)..].join(" | "))
+        }
+    };
     let deadline = Instant::now() + TIMEOUT;
+    let mut exited_at: Option<Instant> = None;
     // O processo pode sair antes do PDF existir: o que vale é o arquivo.
     let mut last_size = None;
     loop {
-        let _ = child.try_wait();
+        if exited_at.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
+            exited_at = Some(Instant::now());
+        }
         if let Ok(meta) = fs::metadata(out) {
             let size = meta.len();
             let header_ok = fs::read(out).map(|b| b.starts_with(b"%PDF")).unwrap_or(false);
@@ -91,9 +115,13 @@ fn print(program: &Path, page: &Path, profile: &Path, out: &Path) -> Result<(), 
             }
             last_size = Some(size);
         }
+        if exited_at.is_some_and(|t| t.elapsed() >= AFTER_EXIT) && last_size.is_none() {
+            return Err(format!("o navegador ({}) terminou sem gerar o PDF{}", program.display(), tail(errors)));
+        }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            return Err(format!("o navegador não gerou o PDF em {} s", TIMEOUT.as_secs()));
+            let _ = child.wait();
+            return Err(format!("o navegador não gerou o PDF em {} s{}", TIMEOUT.as_secs(), tail(errors)));
         }
         thread::sleep(Duration::from_millis(300));
     }

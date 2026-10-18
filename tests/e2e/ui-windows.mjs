@@ -12,7 +12,7 @@
 //   E2E_OUT=pasta dos prints            (padrão: e2e-out)
 //   node tests/e2e/ui-windows.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,7 +31,10 @@ const env = {
   WEBVIEW2_USER_DATA_FOLDER: join(TMP, "webview"),
   COLMEIA_CLAUDE_BIN: need("FAKE_CLAUDE"),
 };
-const driver = spawn(need("TAURI_DRIVER"), ["--native-driver", need("EDGE_DRIVER")], { env, stdio: "ignore" });
+// Saída do driver (e do app que ele abre) num arquivo: é o que explica um
+// "session not created".
+const driverLog = openSync(join(OUT, "driver.log"), "w");
+const driver = spawn(need("TAURI_DRIVER"), ["--native-driver", need("EDGE_DRIVER")], { env, stdio: ["ignore", driverLog, driverLog] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let session;

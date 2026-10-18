@@ -84,8 +84,15 @@ jobs:
           # msedgedriver da mesma versão do WebView2 do runner.
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
-          if (-not $v) { $v = (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.ProductVersion }
-          "WebView2 $v"
+          if (-not $v) {
+            # Sem o WebView2 Runtime o app não abre a janela ("DevToolsActivePort
+            # file doesn't exist"): instala pelo instalador oficial.
+            "WebView2 Runtime ausente: instalando"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2setup.exe
+            Start-Process .\wv2setup.exe -ArgumentList '/silent', '/install' -Wait
+            $v = (Get-ItemProperty $key).pv
+          }
+          "WebView2 Runtime $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
       - name: Teste de interface (WebDriver)

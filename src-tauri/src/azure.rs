@@ -71,6 +71,10 @@ pub struct Costs {
     pub last_month: BTreeMap<String, f64>,
     /// Grupo de recursos → custo deste mês até hoje.
     pub month_to_date: BTreeMap<String, f64>,
+    /// Grupo → parte de `month_to_date` que não é consumo (`ChargeType`
+    /// diferente de Usage: compra, reembolso, ajuste). Cobrada de uma vez, não
+    /// entra na projeção proporcional aos dias.
+    pub one_off: BTreeMap<String, f64>,
     /// Id do recurso (minúsculo) → custo dos últimos 30 dias; só dos
     /// recursos sem uso achados por `discos` e `ips`.
     pub idle: HashMap<String, f64>,
@@ -352,14 +356,39 @@ fn sum_by(columns: &[String], rows: &[Value], key: &str) -> (String, BTreeMap<St
     (cur, out)
 }
 
-fn cost_body(timeframe: &str, period: Option<(u64, u64)>, group: &str, filter_ids: Option<&[String]>) -> Value {
+/// Por grupo, o que não é consumo (`ChargeType` diferente de Usage). Uma
+/// compra de R$ 5 mil lançada no dia 1 projetada pelos dias do mês virava
+/// "+72%" num grupo que não mudou nada (visto numa assinatura real).
+fn one_off_by_group(columns: &[String], rows: &[Value]) -> BTreeMap<String, f64> {
+    let col = |n: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(n));
+    let (Some(cost), Some(rg), Some(kind)) = (col("Cost").or_else(|| col("PreTaxCost")), col("ResourceGroupName"), col("ChargeType")) else {
+        return BTreeMap::new();
+    };
+    let mut out: BTreeMap<String, f64> = BTreeMap::new();
+    for r in rows.iter().filter(|r| !r[kind].as_str().unwrap_or_default().eq_ignore_ascii_case("Usage")) {
+        let name = r[rg].as_str().unwrap_or_default();
+        *out.entry(if name.is_empty() { "(sem grupo)".to_string() } else { name.to_string() }).or_default() += r[cost].as_f64().unwrap_or(0.0);
+    }
+    out
+}
+
+/// Projeção do mês: o consumo segue o ritmo dos dias; compras e ajustes
+/// entram pelo valor.
+fn projection(mtd: f64, one_off: f64, day: u32, days: u32) -> f64 {
+    if day == 0 {
+        return mtd;
+    }
+    (mtd - one_off) / f64::from(day) * f64::from(days) + one_off
+}
+
+fn cost_body(timeframe: &str, period: Option<(u64, u64)>, groups: &[&str], filter_ids: Option<&[String]>) -> Value {
     let mut body = serde_json::json!({
         "type": "ActualCost",
         "timeframe": timeframe,
         "dataset": {
             "granularity": "None",
             "aggregation": { "totalCost": { "name": "Cost", "function": "Sum" } },
-            "grouping": [{ "type": "Dimension", "name": group }],
+            "grouping": groups.iter().map(|g| serde_json::json!({ "type": "Dimension", "name": g })).collect::<Vec<_>>(),
         },
     });
     if let Some((from, to)) = period {
@@ -376,11 +405,14 @@ fn cost_body(timeframe: &str, period: Option<(u64, u64)>, group: &str, filter_id
 fn collect_costs(az: &Az, sub: &str, snap: &Snapshot, now: u64) -> Result<(Costs, Vec<String>), String> {
     let mut costs = Costs::default();
     let mut notes = Vec::new();
-    let (cols, rows) = cost_query(az, sub, &cost_body("MonthToDate", None, "ResourceGroupName", None))?;
+    let (cols, rows) = cost_query(az, sub, &cost_body("MonthToDate", None, &["ResourceGroupName", "ChargeType"], None))?;
     let (cur, mtd) = sum_by(&cols, &rows, "ResourceGroupName");
     costs.currency = cur;
     costs.month_to_date = mtd;
-    let (cols, rows) = cost_query(az, sub, &cost_body("TheLastMonth", None, "ResourceGroupName", None))?;
+    costs.one_off = one_off_by_group(&cols, &rows);
+    // Período explícito: a consulta recusa o `TheLastMonth` ("timeframe
+    // TheLastMonth is currently not supported", visto numa assinatura real).
+    let (cols, rows) = cost_query(az, sub, &cost_body("Custom", Some(previous_month(now)), &["ResourceGroupName"], None))?;
     let (cur, last) = sum_by(&cols, &rows, "ResourceGroupName");
     if costs.currency.is_empty() {
         costs.currency = cur;
@@ -388,7 +420,7 @@ fn collect_costs(az: &Az, sub: &str, snap: &Snapshot, now: u64) -> Result<(Costs
     costs.last_month = last;
     let idle = idle_ids(snap);
     if !idle.is_empty() {
-        let body = cost_body("Custom", Some((now.saturating_sub(30 * 86_400), now)), "ResourceId", Some(&idle));
+        let body = cost_body("Custom", Some((now.saturating_sub(30 * 86_400), now)), &["ResourceId"], Some(&idle));
         match cost_query(az, sub, &body) {
             Ok((cols, rows)) => costs.idle = sum_by(&cols, &rows, "ResourceId").1.into_iter().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect(),
             Err(e) => notes.push(format!("custo dos recursos sem uso não lido: {e}")),
@@ -947,14 +979,24 @@ pub fn check_keyvault(snap: &Snapshot, opts: Options) -> Vec<Finding> {
             };
             let recurso = format!("{kind} {rg}/{vname}/{name}");
             let quando = crate::auditlog::iso(exp);
+            // Segredo de um pedido de certificado do App Service (tags
+            // `CertificateId` e `CertificateState`): pedido que falhou ou foi
+            // substituído deixa sobra, não risco de queda.
+            let order = s(item, &["tags", "CertificateState"]);
+            let order_note = if order.is_empty() { String::new() } else { format!("; segredo de pedido de certificado do App Service (estado do pedido: {order})") };
             if exp <= opts.now {
+                let leftover = !order.is_empty() && order != "Ready";
                 out.push(finding(
-                    Severity::P1,
+                    if leftover { Severity::P2 } else { Severity::P1 },
                     "keyvault.vencido",
                     &format!("{label} do Key Vault {vencido}"),
                     recurso,
-                    format!("venceu em {}", &quando[..10]),
-                    "se ainda é usado, o sistema que depende dele já falha ou vai falhar ao renovar a sessão: renovar; se não é usado, desativar",
+                    format!("venceu em {}{order_note}", &quando[..10]),
+                    if leftover {
+                        "sobra de um pedido do App Service que não está pronto (falhou ou foi substituído): conferir que nenhum app usa e apagar o segredo"
+                    } else {
+                        "se ainda é usado, o sistema que depende dele já falha ou vai falhar ao renovar a sessão: renovar; se não é usado, desativar"
+                    },
                 ));
                 continue;
             }
@@ -969,7 +1011,7 @@ pub fn check_keyvault(snap: &Snapshot, opts: Options) -> Vec<Finding> {
                 "keyvault.vencendo",
                 &format!("{label} do Key Vault vence em {days} dias"),
                 recurso,
-                format!("vence em {}", &quando[..10]),
+                format!("vence em {}{order_note}", &quando[..10]),
                 "renovar antes do vencimento e conferir quem o usa (app registration, conexão, TLS): o vencimento derruba o serviço sem aviso",
             ));
         }
@@ -984,6 +1026,14 @@ fn is_cert(item: &Value) -> bool {
 /// Nome do item: último trecho do id (o `name` do ARM pode vir como `cofre/item`).
 fn item_name(item: &Value) -> &str {
     s(item, &["id"]).rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or_else(|| s(item, &["name"]))
+}
+
+/// Mês passado inteiro, em UTC: do dia 1 às 00:00:00 ao último dia às 23:59:59.
+fn previous_month(now: u64) -> (u64, u64) {
+    let (y, m, ..) = crate::auditlog::utc(now);
+    let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+    let first = |y: i64, m: u32| crate::auditlog::parse_iso(&format!("{y:04}-{m:02}-01T00:00:00Z")).unwrap_or(0);
+    (first(py, pm), first(y, m).saturating_sub(1))
 }
 
 /// Dias decorridos no mês (contando hoje) e dias do mês, em UTC.
@@ -1012,7 +1062,8 @@ pub fn check_costs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     if day >= MIN_DAYS_FOR_PROJECTION {
         for (rg, mtd) in &c.month_to_date {
             let last = c.last_month.get(rg).copied().unwrap_or(0.0);
-            let projected = mtd / f64::from(day) * f64::from(days);
+            let one_off = c.one_off.get(rg).copied().unwrap_or(0.0);
+            let projected = projection(*mtd, one_off, day, days);
             if last >= MIN_GROUP_COST && projected >= last * COST_GROWTH {
                 out.push(finding(
                     Severity::P2,
@@ -1020,11 +1071,12 @@ pub fn check_costs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
                     "Custo do grupo subindo",
                     format!("ResourceGroup {rg}"),
                     format!(
-                        "mês passado {}; este mês até o dia {day}: {}, projeção {} (+{:.0}%)",
+                        "mês passado {}; este mês até o dia {day}: {}, projeção {} (+{:.0}%){}",
                         money(last, &c.currency),
                         money(*mtd, &c.currency),
                         money(projected, &c.currency),
-                        (projected / last - 1.0) * 100.0
+                        (projected / last - 1.0) * 100.0,
+                        if one_off > 0.0 { format!("; compras e ajustes do mês, fora do ritmo diário: {}", money(one_off, &c.currency)) } else { String::new() }
                     ),
                     "ver no Cost Management (análise de custo por recurso) o que entrou ou cresceu neste mês",
                 ));
@@ -1094,11 +1146,12 @@ fn cost_summary(c: &Costs, now: u64) -> String {
     top.sort_by(|a, b| b.1.total_cmp(a.1));
     let top: Vec<String> = top.iter().take(5).map(|(rg, v)| format!("{rg} {}", money(**v, &c.currency))).collect();
     format!(
-        "custos: mês passado {}; este mês até o dia {day}: {} (projeção {}); maiores grupos: {}",
+        "custos: mês passado {}; este mês até o dia {day}: {} (projeção {}); maiores grupos: {}; reservas que valem para a assinatura: {}",
         money(total(&c.last_month), &c.currency),
         money(mtd, &c.currency),
-        money(if day > 0 { mtd / f64::from(day) * f64::from(days) } else { 0.0 }, &c.currency),
-        if top.is_empty() { "nenhum".to_string() } else { top.join(", ") }
+        money(projection(mtd, total(&c.one_off), day, days), &c.currency),
+        if top.is_empty() { "nenhum".to_string() } else { top.join(", ") },
+        c.reservations.len()
     )
 }
 
@@ -1350,6 +1403,44 @@ mod tests {
         assert_eq!(month_progress(NOW), (16, 31), "16 de outubro");
         assert_eq!(month_progress(crate::auditlog::parse_iso("2028-02-29T10:00:00Z").unwrap()), (29, 29), "fevereiro bissexto");
         assert_eq!(month_progress(crate::auditlog::parse_iso("2026-12-01T00:00:00Z").unwrap()), (1, 31), "dezembro vira o ano");
+        let iso = |(a, b): (u64, u64)| (crate::auditlog::iso(a), crate::auditlog::iso(b));
+        assert_eq!(iso(previous_month(NOW)), ("2026-09-01T00:00:00Z".into(), "2026-09-30T23:59:59Z".into()));
+        let jan = crate::auditlog::parse_iso("2027-01-10T12:00:00Z").unwrap();
+        assert_eq!(iso(previous_month(jan)), ("2026-12-01T00:00:00Z".into(), "2026-12-31T23:59:59Z".into()), "janeiro: dezembro do ano anterior");
+        let mar = crate::auditlog::parse_iso("2028-03-01T00:00:00Z").unwrap();
+        assert_eq!(iso(previous_month(mar)).1, "2028-02-29T23:59:59Z", "fevereiro bissexto");
+    }
+
+    #[test]
+    fn keyvault_segredo_de_pedido_do_app_service_que_falhou_e_sobra() {
+        let vid = id("rg-app", "Microsoft.KeyVault/vaults", "cofre");
+        let mut s = snap(&[("vaults", json!([vault("rg-app", "cofre", true)]))]);
+        let order = |name: &str, state: &str, exp: u64| {
+            let mut v = kv_item(&vid, "segredo", name, Some(exp), json!({ "contentType": "application/x-pkcs12" }));
+            v["tags"] = json!({ "CertificateId": "/subscriptions/x/resourceGroups/rg-app/providers/Microsoft.CertificateRegistration/certificateOrders/c", "CertificateState": state });
+            v
+        };
+        s.vault_items.insert(
+            vid.clone(),
+            vec![
+                order("site-certificado1234", "CertificateOrderFailed", NOW - 30 * DAY),
+                order("site-novo5678", "Ready", NOW - DAY),
+                order("site-renovando", "Ready", NOW + 10 * DAY),
+            ],
+        );
+        let f = check_keyvault(&s, Options { now: NOW });
+        let got: Vec<(Severity, &str)> = f.iter().map(|x| (x.severidade, x.recurso.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Severity::P2, "KeyVaultCertificate rg-app/cofre/site-certificado1234"),
+                (Severity::P1, "KeyVaultCertificate rg-app/cofre/site-novo5678"),
+                (Severity::P1, "KeyVaultCertificate rg-app/cofre/site-renovando"),
+            ],
+            "pedido que falhou: sobra (P2); pedido pronto e vencido: P1"
+        );
+        assert!(f[0].evidencia.ends_with("estado do pedido: CertificateOrderFailed)") && f[0].recomendacao.starts_with("sobra"), "{:?}", f[0]);
+        assert!(f[2].evidencia.contains("estado do pedido: Ready"));
     }
 
     #[test]
@@ -1361,11 +1452,13 @@ mod tests {
         assert_eq!(by.get("rg-a"), Some(&100.75));
         assert_eq!(by.get("(sem grupo)"), Some(&3.0));
         assert!(sum_by(&["X".to_string()], &rows, "ResourceGroupName").1.is_empty(), "sem coluna de custo: nada");
-        let b = cost_body("Custom", Some((NOW - 30 * DAY, NOW)), "ResourceId", Some(&["/sub/x/disk".to_string()]));
+        let b = cost_body("Custom", Some((NOW - 30 * DAY, NOW)), &["ResourceId"], Some(&["/sub/x/disk".to_string()]));
         assert_eq!(b["type"], "ActualCost");
         assert_eq!(b["timePeriod"]["to"], "2026-10-16T00:00:00Z");
         assert_eq!(b["dataset"]["filter"]["dimensions"]["values"][0], "/sub/x/disk");
-        assert!(cost_body("MonthToDate", None, "ResourceGroupName", None).get("timePeriod").is_none());
+        assert!(cost_body("MonthToDate", None, &["ResourceGroupName"], None).get("timePeriod").is_none());
+        let two = cost_body("MonthToDate", None, &["ResourceGroupName", "ChargeType"], None);
+        assert_eq!(two["dataset"]["grouping"][1]["name"], "ChargeType");
     }
 
     #[test]
@@ -1383,9 +1476,12 @@ mod tests {
         let mut s = snap(&[("disks", json!([disk]))]);
         s.costs = Some(Costs {
             currency: "BRL".into(),
-            last_month: BTreeMap::from([("rg-cresce".into(), 1000.0), ("rg-estavel".into(), 1000.0), ("rg-pequeno".into(), 10.0)]),
+            last_month: BTreeMap::from([("rg-cresce".into(), 1000.0), ("rg-estavel".into(), 1000.0), ("rg-pequeno".into(), 10.0), ("(sem grupo)".into(), 5000.0)]),
             // Dia 16 de 31: 800 → projeção 1.550 (+55%); 500 → 968 (estável); 30 → 58 (pequeno demais).
-            month_to_date: BTreeMap::from([("rg-cresce".into(), 800.0), ("rg-estavel".into(), 500.0), ("rg-pequeno".into(), 30.0)]),
+            // "(sem grupo)": compra de 5.000 no dia 1, igual ao mês passado. Projetada pelos
+            // dias daria 9.687 (+94%); como compra, fica 5.000 (caso real que gerou o ajuste).
+            month_to_date: BTreeMap::from([("rg-cresce".into(), 800.0), ("rg-estavel".into(), 500.0), ("rg-pequeno".into(), 30.0), ("(sem grupo)".into(), 5000.0)]),
+            one_off: BTreeMap::from([("(sem grupo)".into(), 5000.0)]),
             idle: HashMap::from([(id("RG-X", "Microsoft.Compute/disks", "orfao").to_ascii_lowercase(), 87.4)]),
             reservations: vec![
                 reserva("vm-sobrando", json!({ "appliedScopeType": "Shared" }), 41.0, "2027-06-01T00:00:00Z", true),
@@ -1409,7 +1505,9 @@ mod tests {
         assert!(get("discos.nao-anexado").evidencia.ends_with("; custou BRL 87,40 nos últimos 30 dias"), "{}", get("discos.nao-anexado").evidencia);
         assert_eq!(get("custos.reserva-subutilizada").evidencia, "uso de 41% nos últimos 30 dias (VirtualMachines)");
         let resumo = r.observacoes.iter().find(|o| o.starts_with("custos:")).unwrap();
-        assert!(resumo.contains("mês passado BRL 2.010,00") && resumo.contains("maiores grupos: rg-cresce BRL 800,00, rg-estavel BRL 500,00"), "{resumo}");
+        assert!(resumo.contains("mês passado BRL 7.010,00") && resumo.contains("maiores grupos: (sem grupo) BRL 5.000,00, rg-cresce BRL 800,00"), "{resumo}");
+        // Projeção: 1.330 de consumo em 16 dias → 2.576,88 em 31, mais a compra de 5.000.
+        assert!(resumo.contains("projeção BRL 7.576,88") && resumo.ends_with("reservas que valem para a assinatura: 3"), "{resumo}");
         assert!(!r.observacoes.iter().any(|o| o.contains("não verificados")), "com custos pedidos, não diz que não verificou");
     }
 
@@ -1451,6 +1549,24 @@ mod tests {
         let reader = Az { program: "az".into(), config_dir: Some(PathBuf::from("/dados/azure-leitura")) };
         assert_eq!(reader.env(), [("AZURE_CONFIG_DIR".to_string(), PathBuf::from("/dados/azure-leitura").display().to_string())]);
         assert!(reader.login_note().contains("identidade só leitura"));
+    }
+
+    #[test]
+    fn compra_e_ajuste_nao_entram_no_ritmo_diario() {
+        let cols: Vec<String> = ["Cost", "ResourceGroupName", "ChargeType", "Currency"].iter().map(|c| c.to_string()).collect();
+        let rows = vec![
+            json!([5193.5, "", "Purchase", "BRL"]),
+            json!([4272.5, "rg-prod", "Usage", "BRL"]),
+            json!([100.0, "rg-prod", "purchase", "BRL"]),
+            json!([-20.0, "rg-prod", "Refund", "BRL"]),
+        ];
+        let one = one_off_by_group(&cols, &rows);
+        assert_eq!(one.get("(sem grupo)"), Some(&5193.5));
+        assert_eq!(one.get("rg-prod"), Some(&80.0), "compra e reembolso, sem o consumo; ChargeType sem diferenciar maiúsculas");
+        assert_eq!(projection(5193.5, 5193.5, 18, 31), 5193.5, "só compra: não cresce com os dias");
+        assert_eq!(projection(310.0, 0.0, 10, 31), 961.0);
+        assert_eq!(projection(310.0, 10.0, 10, 31), 940.0);
+        assert!(one_off_by_group(&cols[..2], &rows).is_empty(), "sem coluna ChargeType: nada é tratado como compra");
     }
 
     #[test]
