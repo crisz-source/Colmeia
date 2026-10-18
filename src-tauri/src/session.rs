@@ -85,7 +85,7 @@ fn default_dir() -> io::Result<PathBuf> {
 
 /// Cria a pasta só para o dono (0700 no Unix; no Windows o perfil do usuário
 /// já é privado).
-fn private_dir(d: &PathBuf) -> io::Result<()> {
+pub(crate) fn private_dir(d: &PathBuf) -> io::Result<()> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

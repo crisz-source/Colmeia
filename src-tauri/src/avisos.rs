@@ -448,8 +448,8 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64("ação".as_bytes()), "YcOnw6Nv");
         let m = Mensagem { titulo: "Colmeia · auditoria".into(), linhas: vec!["Achados: 1 P1".into()] };
-        let mail = email(&m, "conta@empresa.com.br", &["conta@empresa.com.br".into(), "conta@empresa.com.br".into()]);
-        assert!(mail.starts_with("From: conta@empresa.com.br\r\nTo: conta@empresa.com.br, conta@empresa.com.br\r\nSubject: =?UTF-8?B?"), "{mail}");
+        let mail = email(&m, "colmeia@empresa.com.br", &["a@empresa.com.br".into(), "b@empresa.com.br".into()]);
+        assert!(mail.starts_with("From: colmeia@empresa.com.br\r\nTo: a@empresa.com.br, b@empresa.com.br\r\nSubject: =?UTF-8?B?"), "{mail}");
         assert!(mail.contains("Content-Transfer-Encoding: base64") && mail.lines().all(|l| l.len() <= 998));
     }
 
@@ -465,9 +465,9 @@ mod tests {
         let c = Config::from_env(env(&[
             ("COLMEIA_TEAMS_WEBHOOK", "https://prod-00.westus.logic.azure.com/workflows/x"),
             ("COLMEIA_SMTP_URL", "smtp://smtp.office365.com:587"),
-            ("COLMEIA_EMAIL_DE", "conta@empresa.com.br"),
-            ("COLMEIA_EMAIL_PARA", "conta@empresa.com.br, conta@empresa.com.br"),
-            ("COLMEIA_SMTP_USUARIO", "conta@empresa.com.br"),
+            ("COLMEIA_EMAIL_DE", "colmeia@empresa.com.br"),
+            ("COLMEIA_EMAIL_PARA", "a@empresa.com.br, b@empresa.com.br"),
+            ("COLMEIA_SMTP_USUARIO", "colmeia@empresa.com.br"),
         ]));
         assert!(c.check(&[Canal::Teams, Canal::Email]).is_ok(), "{:?}", c.check(&[Canal::Teams, Canal::Email]));
         assert_eq!(c.smtp.as_ref().unwrap().para.len(), 2);

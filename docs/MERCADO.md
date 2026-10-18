@@ -78,10 +78,10 @@ trabalho com vários Claudes **visível, controlável e organizado**.
 2. **Linux e Windows nativos e leves** (~4 MB, Tauri, sem Electron).
 3. **Usuário no controle:** status por hooks, "precisa de você" com atalho, diálogo de confiança nunca respondido por ele.
 4. **Sessão restaurável** com a conversa de cada agente.
-5. **Em português**, para o contexto do APP e do setor público.
+5. **Em português**, para equipes brasileiras, inclusive do setor público.
 
 Conclusão: como produto genérico ("grid de agentes Claude") o mercado já
-está ocupado; como ferramenta para a operação do APP (auditoria,
+está ocupado; como ferramenta de operação de infraestrutura (auditoria,
 incidentes, comparação de ambientes), resolve um problema que as
 alternativas não priorizam. Se um dia for distribuído, o posicionamento mais
 promissor é **"agentes para operação de infraestrutura e Kubernetes"**.

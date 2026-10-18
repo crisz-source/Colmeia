@@ -70,16 +70,16 @@ garante: mesmo que um agente tente escrever, o API Server recusa.
 
 ```powershell
 # 1. Com um usuário administrador, cria (ou atualiza) a ServiceAccount de leitura:
-kubectl --context aks-app-hml apply -f docs/k8s/colmeia-leitura.yaml
+kubectl --context aks-hml apply -f docs/k8s/colmeia-leitura.yaml
 
 # 2. Token de 8 h e um contexto de leitura no seu kubeconfig:
-$TOKEN = kubectl --context aks-app-hml -n colmeia create token colmeia-leitura --duration=8h
+$TOKEN = kubectl --context aks-hml -n colmeia create token colmeia-leitura --duration=8h
 kubectl config set-credentials colmeia-leitura-hml --token="$TOKEN"
-kubectl config set-context aks-app-hml-leitura --cluster=aks-app-hml --user=colmeia-leitura-hml
+kubectl config set-context aks-hml-leitura --cluster=aks-hml --user=colmeia-leitura-hml
 
 # 3. Conferir (os dois devem responder "no"):
-kubectl --context aks-app-hml-leitura auth can-i delete pods -A
-kubectl --context aks-app-hml-leitura auth can-i get secrets -A
+kubectl --context aks-hml-leitura auth can-i delete pods -A
+kubectl --context aks-hml-leitura auth can-i get secrets -A
 ```
 
 O YAML dá o papel `view` do Kubernetes (lê quase tudo, **nunca Secrets**) e
@@ -97,8 +97,8 @@ criar o contexto de leitura, apague o de administrador, que é o que o
 `az aks get-credentials` traz quando o cluster não usa Entra ID:
 
 ```powershell
-kubectl config delete-context aks-app-prod
-kubectl config delete-user clusterUser_rg-exemplo-prd_aks-app-prod
+kubectl config delete-context aks-prod
+kubectl config delete-user clusterUser_rg-aks-prod_aks-prod
 ```
 
 Para renovar o token depois, traga o administrador só por um momento, use o
@@ -106,7 +106,7 @@ passo 2 e apague de novo. O `get-credentials` também troca o contexto atual
 para o de administrador: volte para um seguro em seguida.
 
 ```powershell
-az aks get-credentials -g rg-exemplo-prd -n aks-app-prod
+az aks get-credentials -g rg-aks-prod -n aks-prod
 kubectl config use-context rancher-desktop
 # passo 2 (token e set-credentials), depois os dois delete acima
 ```
@@ -126,14 +126,33 @@ az account show --query "{assinatura:name, id:id}" -o table
 ```
 
 Basta o papel **Reader** na assinatura. O Colmeia só faz leituras (GET) e
-nunca pede chaves, senhas ou connection strings. Na cliente, o acesso
-condicional derruba o login a cada **2 horas**: quando a auditoria disser
-"login do Azure vencido", rode `az login` de novo.
+nunca pede chaves, senhas ou connection strings. Se a sua organização usa
+acesso condicional com login curto (por exemplo, a cada **2 horas**), quando
+a auditoria disser "login do Azure vencido", rode `az login` de novo.
 
-Os agentes do playbook **Auditar Azure** usam esse mesmo login. O Colmeia
-só deixa passar leitura (seção 6), mas, se a sua conta pode alterar recursos,
-a guarda do Colmeia é a única trava: no cluster há também a ServiceAccount de
-leitura, no Azure não. O ideal é um login só com **Reader** para esse uso.
+Sem mais nada, a auditoria e os agentes do playbook **Auditar Azure** usam
+esse mesmo login. O Colmeia só deixa passar leitura (seção 6), mas, se a sua
+conta pode alterar recursos, a guarda do Colmeia é a única trava.
+
+**Login só leitura (recomendado).** Um login separado do seu, de uma conta ou
+*service principal* que só tenha o papel **Reader**. Com ele configurado, a
+auditoria e os agentes do Azure passam a usá-lo, e o seu `az login` não é
+tocado. É a mesma ideia da ServiceAccount de leitura do cluster: se tudo o
+mais falhar, o Azure recusa a escrita.
+
+```powershell
+$cli = "$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe"
+& $cli azure-leitura login        # abre o login do Azure (entre com a conta só Reader)
+# service principal: & $cli azure-leitura login -- --service-principal -u <appId> --certificate <arquivo.pem> --tenant <tenant>
+& $cli azure-leitura status       # quem é, e se os papéis dele só leem
+& $cli azure-leitura sair         # volta a usar o seu az login
+```
+
+O `status` confere os papéis da identidade na assinatura e avisa (código 1)
+se algum permite mais que ler, como Contributor ou ler o valor de segredos.
+A dica da seção **Operação** mostra qual login está em uso. Criar a conta ou
+a *service principal* com Reader é com quem administra o Azure; o Colmeia não
+cria nada.
 
 ## 4. A tela
 
@@ -256,8 +275,8 @@ pede para renovar o acesso, em vez de dizer que o cluster está bem.
 Exemplos:
 
 ```
-Usando o Colmeia, rode k8s_audit no contexto aks-app-hml-leitura. Depois abra
-um agente por achado P0/P1 (kube_context aks-app-hml-leitura, profile leitura)
+Usando o Colmeia, rode k8s_audit no contexto aks-hml-leitura. Depois abra
+um agente por achado P0/P1 (kube_context aks-hml-leitura, profile leitura)
 para investigar a causa, e junte tudo num resumo priorizado.
 ```
 
@@ -284,11 +303,11 @@ Sem janela e sem IA, em poucos segundos:
 $cli = "$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe"
 $pasta = "C:\Users\<você>\colmeia-auditorias"
 
-& $cli auditar --contexto aks-app-hml-leitura --pasta $pasta
-& $cli auditar --contexto aks-app-hml-leitura --verificacoes pods,eventos --sem-salvar
+& $cli auditar --contexto aks-hml-leitura --pasta $pasta
+& $cli auditar --contexto aks-hml-leitura --verificacoes pods,eventos --sem-salvar
 & $cli auditar-azure --pasta $pasta
-& $cli auditar-azure --assinatura Cliente --verificacoes nsg,postgres
-& $cli comparar aks-app-prod-leitura aks-app-hml-leitura --namespaces default,rabbitmq
+& $cli auditar-azure --assinatura Minha-Assinatura --verificacoes nsg,postgres
+& $cli comparar aks-prod-leitura aks-hml-leitura --namespaces default,rabbitmq
 ```
 
 | Opção | Efeito |
@@ -318,6 +337,7 @@ $pasta = "C:\Users\<você>\colmeia-auditorias"
 | `escala` | HPA no máximo ou sem métrica; KEDA com alvo inexistente, não pronto, pausado ou disputando com outro HPA |
 | `jobs` | CronJob com última execução falha, suspenso; Job avulso falho |
 | `rbac` | cluster-admin dado a quem não é do sistema; papel curinga em uso; permissão na ServiceAccount `default` |
+| `gitops` | Argo CD: app degradado ou com recursos faltando, erro de comparação/sync, última sincronização falha, fora de sincronia (P1 com sync automático, P2 sem), mesma revisão sincronizada 3+ vezes em 24 h (mudança manual sendo desfeita). Flux: Kustomization, HelmRelease ou fonte não pronta; objeto suspenso |
 
 **Verificações do Azure:**
 
@@ -328,6 +348,8 @@ $pasta = "C:\Users\<você>\colmeia-auditorias"
 | `nsg` | regra de entrada aberta para a Internet em porta de administração ou banco (22, 3389, 5432, 3306, 1433, 6379, 5672, 9200...) ou em todas as portas |
 | `postgres` | aberto para a Internet inteira, "Allow Azure services", backup < 7 dias, sem alta disponibilidade, fora do estado pronto |
 | `storage` | HTTP sem TLS, contêiner público permitido, TLS antigo, aceita qualquer rede |
+| `keyvault` | segredo, chave ou certificado vencido (P1) ou vencendo em 14 dias (P1) ou 30 dias (P2); cofre sem proteção contra exclusão definitiva. Só a data é lida, nunca o valor |
+| `custos` | resumo do custo (mês passado, este mês, projeção, maiores grupos); grupo com projeção 30% acima do mês passado; reserva com uso abaixo de 80% ou vencendo sem renovação; e o custo dos últimos 30 dias nos discos e IPs sem uso. Reservas pedem leitura de reservas no tenant: sem ela, viram só uma nota |
 
 **Código de saída:** `0` sem P0/P1 · `1` há P1 · `2` há P0 · `3` erro:
 leitura que falhou (token vencido, login do Azure vencido), configuração de
@@ -365,13 +387,13 @@ setx COLMEIA_SMTP_URL "smtp://smtp.office365.com:587"
 setx COLMEIA_SMTP_USUARIO "conta@empresa.com.br"
 setx COLMEIA_SMTP_SENHA "a senha ou senha de app"
 setx COLMEIA_EMAIL_DE "conta@empresa.com.br"
-setx COLMEIA_EMAIL_PARA "conta@empresa.com.br, conta@empresa.com.br"
+setx COLMEIA_EMAIL_PARA "voce@empresa.com.br, equipe@empresa.com.br"
 ```
 
 O `setx` vale para terminais abertos **depois** dele. Testar:
 
 ```powershell
-& $cli auditar --contexto aks-app-hml-leitura --pasta $pasta --avisar teams,email --avisar-quando sempre
+& $cli auditar --contexto aks-hml-leitura --pasta $pasta --avisar teams,email --avisar-quando sempre
 ```
 
 Deve imprimir `Aviso enviado por Teams` e `Aviso enviado por e-mail`. Se
@@ -384,7 +406,7 @@ linha de comando.
 
 ```powershell
 schtasks /Create /TN "Colmeia auditoria HML" /SC WEEKLY /D MON /ST 07:00 `
-  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-app-hml-leitura --pasta C:\colmeia-auditorias --avisar teams"
+  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-hml-leitura --pasta C:\colmeia-auditorias --avisar teams"
 ```
 
 Cuidados:
@@ -393,8 +415,8 @@ Cuidados:
   manhã, e a tarefa sairá com código 3 e aviso de "auditoria INCOMPLETA".
   Para agendar, use um token de duração maior (combine com quem administra o
   cluster) ou renove antes.
-- **Azure:** com o login de 2 h da cliente, a auditoria do Azure não roda
-  sozinha. Para agendar, é preciso uma identidade que não dependa de você
+- **Azure:** com acesso condicional de login curto, a auditoria do Azure não
+  roda sozinha com o seu login. Para agendar, é preciso uma identidade que não dependa de você
   logar (por exemplo, uma *service principal* com papel Reader), a combinar
   com quem administra o Azure.
 - As variáveis do aviso precisam existir para o usuário que roda a tarefa.
@@ -453,12 +475,11 @@ Get-Content "$env:APPDATA\Colmeia\auditoria\$(Get-Date -Format yyyy-MM-dd).jsonl
 
 ## 14. O que ainda não existe
 
-- Custos e reservas do Azure (Cost Management).
-- Avisos pela interface (hoje: linha de comando). A auditoria do Azure já
-  tem botão (**Auditar Azure**, desde 17/10).
-- Login do Azure só com **Reader** para os agentes (hoje usam o seu `az login`).
-- Teste no Linux da versão atual. (A PROD já tem o usuário somente leitura
-  desde 17/10: contexto `aks-app-prod-leitura`.)
+- Agendar e configurar avisos pela interface (hoje: linha de comando).
+- Validades de segredos das *app registrations* do Entra ID (pedem permissão
+  de leitura do diretório, que o papel Reader não dá).
+- Auditoria de nuvem fora do Azure (AWS, Google Cloud). A parte de
+  Kubernetes funciona em qualquer cluster, inclusive EKS e GKE.
 
 Ver [ROADMAP-DEVOPS.md](ROADMAP-DEVOPS.md) e
 [testar_oque_foi_feito_em_17-10-2026.md](testar_oque_foi_feito_em_17-10-2026.md).

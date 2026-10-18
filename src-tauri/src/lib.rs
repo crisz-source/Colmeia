@@ -136,7 +136,7 @@ async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, contex
     // Azure: a assinatura padrão do `az`, conferida agora (login vencido
     // aparece aqui, antes de abrir o orquestrador). Sem cluster.
     let (target, label, env, other) = if playbook == playbooks::Playbook::Azure {
-        let (id, name) = azure::subscription(&azure::az()?, None)?;
+        let (id, name) = azure::subscription(&azure::Az::find()?, None)?;
         (id, name, Env::Prod, None)
     } else {
         let program = kube::kubectl()?;
@@ -315,6 +315,13 @@ async fn mcp_connect() -> Result<connect::McpStatus, String> {
 #[tauri::command]
 async fn mcp_disconnect() -> Result<connect::McpStatus, String> {
     connect::disconnect(&exe_path())
+}
+
+/// Login que a auditoria e os agentes do Azure usam: o só leitura do
+/// Colmeia, se configurado. Só olha a pasta (não chama o `az`).
+#[tauri::command]
+fn azure_login() -> Value {
+    json!({ "dedicado": azure::reader_login().is_some() })
 }
 
 #[tauri::command]
@@ -633,6 +640,7 @@ pub fn run() {
             mcp_connect,
             mcp_disconnect,
             app_info,
+            azure_login,
             popout_pane,
             dock_pane,
             set_layout,

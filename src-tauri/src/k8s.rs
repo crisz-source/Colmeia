@@ -69,7 +69,7 @@ impl Finding {
 
 pub const CHECKS: &[&str] = &[
     "pods", "recursos", "seguranca", "rede", "trafego", "monitoracao", "disponibilidade", "certificados", "eventos", "armazenamento", "escala", "jobs",
-    "rbac",
+    "rbac", "gitops",
 ];
 
 /// IngressRoute do Traefik: `traefik.io` (v3) e `traefik.containo.us` (v2).
@@ -95,6 +95,13 @@ fn resources_for(check: &str) -> &'static [&'static str] {
         "escala" => &["horizontalpodautoscalers", "scaledobjects.keda.sh", "deployments", "statefulsets"],
         "jobs" => &["jobs", "cronjobs"],
         "rbac" => &["roles", "clusterroles", "rolebindings", "clusterrolebindings"],
+        "gitops" => &[
+            ARGO_APPS,
+            "kustomizations.kustomize.toolkit.fluxcd.io",
+            "helmreleases.helm.toolkit.fluxcd.io",
+            "gitrepositories.source.toolkit.fluxcd.io",
+            "helmrepositories.source.toolkit.fluxcd.io",
+        ],
         _ => &[],
     }
 }
@@ -115,6 +122,11 @@ const OPTIONAL: &[&str] = &[
     "rolebindings",
     "clusterrolebindings",
     "persistentvolumes",
+    ARGO_APPS,
+    "kustomizations.kustomize.toolkit.fluxcd.io",
+    "helmreleases.helm.toolkit.fluxcd.io",
+    "gitrepositories.source.toolkit.fluxcd.io",
+    "helmrepositories.source.toolkit.fluxcd.io",
 ];
 
 /// O que foi lido do cluster: `items` de cada `get -A -o json`, e o `top`.
@@ -234,9 +246,17 @@ pub fn collect(program: &Path, context: &str, checks: &[String]) -> (Snapshot, V
                 }
                 Err(e) => errors.push(format!("{r}: resposta inválida do kubectl: {e}")),
             },
+            // Lido sempre (origem dos achados); só deixa `gitops` parcial se
+            // ela foi pedida (`partial_checks`).
             (ARGO_APPS, Err(e)) => {
-                if !is_absent(&e) {
-                    notes.push(format!("Applications do Argo CD não lidas ({e}): a origem GitOps dos achados não é indicada"));
+                if is_absent(&e) {
+                    snap.absent.insert(r);
+                } else {
+                    // Com `gitops` pedida, a nota de verificação parcial já explica.
+                    if !checks.iter().any(|c| c == "gitops") {
+                        notes.push(format!("Applications do Argo CD não lidas ({e}): a origem GitOps dos achados não é indicada"));
+                    }
+                    snap.unread.insert(r, e);
                 }
             }
             (r, Err(e)) if OPTIONAL.contains(&r) => {
@@ -272,6 +292,7 @@ fn absent_notes(checks: &[String], snap: &Snapshot) -> Vec<String> {
                 "Prometheus Operator (ServiceMonitor/PodMonitor) não encontrado: a verificação monitoracao não se aplica"
             }
             "escala" if all_absent(&[SCALED_OBJECTS]) => "KEDA não encontrado: só os HPAs foram verificados",
+            "gitops" if all_absent(resources_for("gitops")) => "Argo CD e Flux não encontrados: a verificação gitops não se aplica",
             _ => continue,
         };
         out.push(note.to_string());
@@ -312,6 +333,7 @@ pub fn build_report(context: &str, env: &str, checks: &[String], snap: &Snapshot
             "trafego" => achados.extend(check_traffic(snap, opts)),
             "monitoracao" => achados.extend(check_monitoring(snap, opts)),
             "rbac" => achados.extend(check_rbac(snap, opts)),
+            "gitops" => achados.extend(check_gitops(snap, opts)),
             _ => {}
         }
     }
@@ -1723,6 +1745,123 @@ pub fn check_jobs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     out
 }
 
+/// Recursos do Flux lidos pela verificação `gitops` (o RBAC de leitura já
+/// libera os grupos `*.toolkit.fluxcd.io`).
+const FLUX: [(&str, &str); 4] = [
+    ("kustomizations.kustomize.toolkit.fluxcd.io", "Kustomization"),
+    ("helmreleases.helm.toolkit.fluxcd.io", "HelmRelease"),
+    ("gitrepositories.source.toolkit.fluxcd.io", "GitRepository"),
+    ("helmrepositories.source.toolkit.fluxcd.io", "HelmRepository"),
+];
+
+/// Mesma revisão do Git sincronizada de novo, por dia, a partir da qual é
+/// sinal de alguém mudando à mão e o selfHeal desfazendo.
+const REVERTS_PER_DAY: usize = 3;
+
+/// O cluster está igual ao Git? Applications do Argo CD (sincronia, saúde,
+/// erros de comparação e de sync, deriva desfeita repetidamente) e objetos
+/// do Flux (não prontos, suspensos).
+pub fn check_gitops(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for app in snap.list(ARGO_APPS) {
+        let r = res("Application", app);
+        let st = &app["status"];
+        let automated = app["spec"]["syncPolicy"]["automated"].is_object();
+        let health = s(st, &["health", "status"]);
+        if matches!(health, "Degraded" | "Missing") {
+            let msg = s(st, &["health", "message"]);
+            out.push(finding(
+                Severity::P1,
+                "gitops.argo-degradado",
+                if health == "Missing" { "App do Argo CD com recursos faltando" } else { "App do Argo CD degradado" },
+                r.clone(),
+                if msg.is_empty() { format!("health: {health}") } else { format!("health: {health}: {msg}") },
+                "ver no Argo CD qual recurso está fora (pods, PVC, Ingress): o que o Git descreve não está funcionando no cluster",
+            ));
+        }
+        for c in st["conditions"].as_array().into_iter().flatten() {
+            let kind = s(c, &["type"]);
+            if kind.ends_with("Error") {
+                out.push(finding(
+                    Severity::P1,
+                    "gitops.argo-erro",
+                    "App do Argo CD com erro",
+                    r.clone(),
+                    format!("{kind}: {}", s(c, &["message"])),
+                    "ComparisonError: o Argo não consegue gerar os manifestos (Helm/Kustomize quebrado, caminho errado, CRD faltando); SyncError: a aplicação falhou. Nada do Git chega ao cluster enquanto isso",
+                ));
+            }
+        }
+        let phase = s(st, &["operationState", "phase"]);
+        if matches!(phase, "Failed" | "Error") {
+            out.push(finding(
+                Severity::P1,
+                "gitops.argo-sync-falhou",
+                "Última sincronização do Argo CD falhou",
+                r.clone(),
+                format!("{phase}: {}", s(st, &["operationState", "message"])),
+                "ver o resultado por recurso (operationState.syncResult): um recurso recusado pelo cluster trava o resto da sincronização",
+            ));
+        }
+        if s(st, &["sync", "status"]) == "OutOfSync" {
+            let (sev, recomendacao) = if automated {
+                (Severity::P1, "com sync automático ligado, ficar fora de sincronia quer dizer que a aplicação está falhando ou que há recurso ignorado: ver os erros do app")
+            } else {
+                (Severity::P2, "sem sync automático: há mudança no Git ainda não aplicada, ou alguém mudou o cluster à mão. Ver a diferença no Argo CD antes de sincronizar")
+            };
+            out.push(finding(sev, "gitops.argo-fora-de-sincronia", "App do Argo CD fora de sincronia", r.clone(), format!("revisão {}", short_rev(s(st, &["sync", "revision"]))), recomendacao));
+        }
+        if let Some((rev, n)) = repeated_syncs(st, opts.now) {
+            out.push(finding(
+                Severity::P2,
+                "gitops.argo-deriva-desfeita",
+                "Mesma revisão sincronizada várias vezes",
+                r,
+                format!("{n} sincronizações da revisão {} nas últimas 24 h", short_rev(rev)),
+                "sinal de mudança manual no cluster sendo desfeita pelo selfHeal: achar quem muda (kubectl, operador, HPA sem ignoreDifferences) e levar a mudança para o Git",
+            ));
+        }
+    }
+    for (resource, kind) in FLUX {
+        for o in snap.list(resource) {
+            let r = res(kind, o);
+            if o["spec"]["suspend"] == true {
+                out.push(finding(Severity::P2, "gitops.flux-suspenso", "Objeto do Flux suspenso", r.clone(), "spec.suspend: true".into(), "suspenso, o Flux não aplica mais o Git: confirmar se a pausa ainda é intencional (flux resume)"));
+                continue;
+            }
+            let ready = o["status"]["conditions"].as_array().into_iter().flatten().find(|c| c["type"] == "Ready");
+            if let Some(c) = ready.filter(|c| c["status"] == "False") {
+                out.push(finding(
+                    Severity::P1,
+                    "gitops.flux-nao-pronto",
+                    "Objeto do Flux não pronto",
+                    r,
+                    format!("{}: {}", s(c, &["reason"]), s(c, &["message"])),
+                    "ver flux get/describe do objeto; com a fonte (GitRepository/HelmRepository) falhando, nada que depende dela é atualizado",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Revisão do Git sincronizada `REVERTS_PER_DAY` vezes ou mais nas últimas
+/// 24 h (pelo histórico do app), com o número de vezes.
+fn repeated_syncs(status: &Value, now: u64) -> Option<(&str, usize)> {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for h in status["history"].as_array().into_iter().flatten() {
+        let at = crate::auditlog::parse_iso(s(h, &["deployedAt"])).unwrap_or(0);
+        if now.saturating_sub(at) <= 86_400 {
+            *count.entry(s(h, &["revision"])).or_default() += 1;
+        }
+    }
+    count.into_iter().filter(|(rev, n)| !rev.is_empty() && *n >= REVERTS_PER_DAY).max_by_key(|(_, n)| *n)
+}
+
+fn short_rev(rev: &str) -> &str {
+    rev.get(..8).unwrap_or(rev)
+}
+
 // --- Comparação entre contextos ----------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
@@ -2071,7 +2210,7 @@ mod tests {
 
     #[test]
     fn certificados_por_prazo() {
-        let cert = |name: &str, after: &str| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "dnsNames": ["x.exemplo.org"] }, "status": { "notAfter": after, "conditions": [{ "type": "Ready", "status": "True" }] } });
+        let cert = |name: &str, after: &str| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "dnsNames": ["x.empresa.com.br"] }, "status": { "notAfter": after, "conditions": [{ "type": "Ready", "status": "True" }] } });
         let s = snap(&[("certificates.cert-manager.io", json!([
             cert("vencido", "2026-10-01T00:00:00Z"),
             cert("dez-dias", "2026-10-26T00:00:00Z"),
@@ -2242,28 +2381,28 @@ mod tests {
     #[test]
     fn achado_de_recurso_do_argo_cd_diz_onde_corrigir() {
         let s = snap(&[
-            ("applications.argoproj.io", json!([{ "metadata": { "name": "opensearch-app-hml" },
+            ("applications.argoproj.io", json!([{ "metadata": { "name": "opensearch-hml" },
                 "spec": { "source": { "repoURL": "https://github.com/org/deploy", "path": "kubernetes/helm/opensearch" },
                           "syncPolicy": { "automated": { "selfHeal": true, "prune": true } } } }])),
             ("services", json!([
                 { "kind": "Service", "metadata": { "namespace": "opensearch", "name": "opensearch-client",
-                    "annotations": { "argocd.argoproj.io/tracking-id": "opensearch-app-hml:/Service:opensearch/opensearch-client" } } },
+                    "annotations": { "argocd.argoproj.io/tracking-id": "opensearch-hml:/Service:opensearch/opensearch-client" } } },
                 { "kind": "Service", "metadata": { "namespace": "opensearch", "name": "manual" } },
-                { "kind": "Service", "metadata": { "namespace": "rabbitmq", "name": "rabbitmq-app-hml",
-                    "annotations": { "argocd.argoproj.io/tracking-id": "rabbitmq-app-hml:/Service:rabbitmq/rabbitmq-app-hml" } } },
+                { "kind": "Service", "metadata": { "namespace": "rabbitmq", "name": "rabbitmq-hml",
+                    "annotations": { "argocd.argoproj.io/tracking-id": "rabbitmq-hml:/Service:rabbitmq/rabbitmq-hml" } } },
             ])),
         ]);
         let mut f = vec![
             finding(Severity::P1, "rede.t", "t", "Service opensearch/opensearch-client".into(), "e".into(), "r"),
             finding(Severity::P1, "rede.t", "t", "Service opensearch/manual".into(), "e".into(), "r"),
-            finding(Severity::P1, "rede.t", "t", "Service rabbitmq/rabbitmq-app-hml".into(), "e".into(), "r"),
+            finding(Severity::P1, "rede.t", "t", "Service rabbitmq/rabbitmq-hml".into(), "e".into(), "r"),
         ];
         annotate_gitops(&mut f, &s);
         let o = f[0].origem.as_deref().unwrap();
-        assert!(o.contains("`opensearch-app-hml`") && o.contains("kubernetes/helm/opensearch") && o.contains("selfHeal ligado"), "{o}");
+        assert!(o.contains("`opensearch-hml`") && o.contains("kubernetes/helm/opensearch") && o.contains("selfHeal ligado"), "{o}");
         assert_eq!(f[1].origem, None);
         // Formato real do HML: marca de um app do Argo CD que foi apagado.
-        assert!(f[2].origem.as_deref().unwrap().contains("`rabbitmq-app-hml`, que não existe mais"), "{:?}", f[2].origem);
+        assert!(f[2].origem.as_deref().unwrap().contains("`rabbitmq-hml`, que não existe mais"), "{:?}", f[2].origem);
     }
 
     /// Formatos reais do HML (F11), com valores trocados: senha num script
@@ -2273,9 +2412,9 @@ mod tests {
         let cj = json!({ "metadata": { "namespace": "opensearch", "name": "limpeza" }, "spec": { "jobTemplate": { "spec": { "template": { "spec": {
             "containers": [{ "name": "curl", "image": "curl:8.10.1", "command": ["sh", "-c"],
                              "args": ["curl -k -u admin:SENHA-FALSA-123 -X DELETE https://opensearch:9200/logs-velhos"] }] } } } } } });
-        let mut dep = deploy("mercure-php", "mercure-php", 1, 1, good_container());
+        let mut dep = deploy("notificacoes", "notificacoes", 1, 1, good_container());
         dep["spec"]["template"]["spec"]["containers"][0]["env"] = json!([
-            { "name": "MERCURE_PUBLISHER_JWT_KEY", "value": "chave-falsa" },
+            { "name": "PUBLISHER_JWT_KEY", "value": "chave-falsa" },
             { "name": "DB_PASSWORD", "valueFrom": { "secretKeyRef": { "name": "db", "key": "senha" } } },
             { "name": "LOG_LEVEL", "value": "info" },
             { "name": "API_TOKEN", "value": "$(TOKEN_DO_SECRET)" },
@@ -2303,8 +2442,8 @@ curl -s -k -u \"$OPENSEARCH_AUTH\" \"$OPENSEARCH_URL/_cat/indices\""] }] } } } }
         assert!(!creds.iter().any(|x| x.recurso.contains("app-rabbitmq")), "yes/4000 não são segredos");
         let by = |r: &str| creds.iter().find(|x| x.recurso == r).unwrap_or_else(|| panic!("{r}"));
         assert!(by("CronJob opensearch/limpeza").evidencia.contains("curl -u"), "{:?}", by("CronJob opensearch/limpeza"));
-        let m = by("Deployment mercure-php/mercure-php");
-        assert!(m.evidencia.contains("env MERCURE_PUBLISHER_JWT_KEY") && !m.evidencia.contains("DB_PASSWORD") && !m.evidencia.contains("API_TOKEN"), "{}", m.evidencia);
+        let m = by("Deployment notificacoes/notificacoes");
+        assert!(m.evidencia.contains("env PUBLISHER_JWT_KEY") && !m.evidencia.contains("DB_PASSWORD") && !m.evidencia.contains("API_TOKEN"), "{}", m.evidencia);
         // O valor nunca aparece no achado.
         for x in &creds {
             assert!(!x.evidencia.contains("SENHA-FALSA") && !x.evidencia.contains("chave-falsa") && !x.evidencia.contains("SENHA-FALSA-9"), "{}", x.evidencia);
@@ -2424,7 +2563,7 @@ curl -s -k -u \"$OPENSEARCH_AUTH\" \"$OPENSEARCH_URL/_cat/indices\""] }] } } } }
 
     #[test]
     fn ingressroute_do_traefik_sem_service_ou_sem_pod_pronto() {
-        let route = |name: &str, services: Value| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "routes": [{ "match": "Host(`app.cliente`)", "services": services }] } });
+        let route = |name: &str, services: Value| json!({ "metadata": { "namespace": "app", "name": name }, "spec": { "routes": [{ "match": "Host(`app.empresa.com.br`)", "services": services }] } });
         let s = snap(&[
             ("services", json!([svc("app", "web", "web", "http"), svc("app", "api", "api", "http"), svc("outro", "docs", "docs", "http")])),
             ("endpointslices", json!([slice("app", "web", true), slice("app", "api", false), slice("outro", "docs", true)])),
@@ -2441,7 +2580,7 @@ curl -s -k -u \"$OPENSEARCH_AUTH\" \"$OPENSEARCH_URL/_cat/indices\""] }] } } } }
         assert!(t.contains(&(Severity::P1, "IngressRoute aponta para Service sem pod pronto", "IngressRoute app/quebrada")), "{t:?}");
         // v2 (containo.us) também é lida; `docs` sem namespace procura em app.
         assert!(f.iter().any(|x| x.recurso == "IngressRoute app/v2" && x.evidencia.contains("docs")), "{t:?}");
-        assert!(f.iter().find(|x| x.regra == "trafego.ingressroute-service-inexistente").unwrap().evidencia.contains("Host(`app.cliente`)"));
+        assert!(f.iter().find(|x| x.regra == "trafego.ingressroute-service-inexistente").unwrap().evidencia.contains("Host(`app.empresa.com.br`)"));
     }
 
     #[test]
@@ -2577,5 +2716,102 @@ curl -s -k -u \"$OPENSEARCH_AUTH\" \"$OPENSEARCH_URL/_cat/indices\""] }] } } } }
         // Job avulso (sem CronJob) continua sendo o próprio Job.
         let c = check_pods(&snap(&[("pods", json!([job_pod("migracao-manual")]))]), opts());
         assert_eq!(c[0].recurso, "Job app/migracao-manual");
+    }
+
+    fn argo_app(name: &str, automated: bool, status: Value) -> Value {
+        let policy = if automated { json!({ "automated": { "selfHeal": true } }) } else { json!({}) };
+        json!({ "metadata": { "namespace": "argocd", "name": name }, "spec": { "syncPolicy": policy }, "status": status })
+    }
+
+    #[test]
+    fn gitops_argo_degradado_erro_sync_falho_e_fora_de_sincronia() {
+        let ok = json!({ "sync": { "status": "Synced", "revision": "aaaa1111bbbb" }, "health": { "status": "Healthy" } });
+        let apps = json!([
+            argo_app("saudavel", true, ok),
+            argo_app("degradado", true, json!({ "sync": { "status": "Synced" }, "health": { "status": "Degraded", "message": "Deployment api: 0/2" } })),
+            argo_app("faltando", true, json!({ "sync": { "status": "Synced" }, "health": { "status": "Missing" } })),
+            argo_app("quebrado", true, json!({ "sync": { "status": "Unknown" }, "health": { "status": "Healthy" },
+                "conditions": [{ "type": "ComparisonError", "message": "helm template: values.yaml: line 3" }] })),
+            argo_app("sync-falhou", true, json!({ "sync": { "status": "Synced" }, "health": { "status": "Healthy" },
+                "operationState": { "phase": "Failed", "message": "one or more objects failed to apply" } })),
+            argo_app("auto-fora", true, json!({ "sync": { "status": "OutOfSync", "revision": "1234567890abcdef" }, "health": { "status": "Healthy" } })),
+            argo_app("manual-fora", false, json!({ "sync": { "status": "OutOfSync", "revision": "fedcba98" }, "health": { "status": "Healthy" } })),
+        ]);
+        let f = check_gitops(&snap(&[(ARGO_APPS, apps)]), opts());
+        let got: Vec<(Severity, &str, &str)> = f.iter().map(|x| (x.severidade, x.regra.as_str(), x.recurso.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Severity::P1, "gitops.argo-degradado", "Application argocd/degradado"),
+                (Severity::P1, "gitops.argo-degradado", "Application argocd/faltando"),
+                (Severity::P1, "gitops.argo-erro", "Application argocd/quebrado"),
+                (Severity::P1, "gitops.argo-sync-falhou", "Application argocd/sync-falhou"),
+                (Severity::P1, "gitops.argo-fora-de-sincronia", "Application argocd/auto-fora"),
+                (Severity::P2, "gitops.argo-fora-de-sincronia", "Application argocd/manual-fora"),
+            ]
+        );
+        assert_eq!(f[0].evidencia, "health: Degraded: Deployment api: 0/2");
+        assert_eq!(f[1].titulo, "App do Argo CD com recursos faltando");
+        assert_eq!(f[2].evidencia, "ComparisonError: helm template: values.yaml: line 3");
+        assert_eq!(f[4].evidencia, "revisão 12345678", "revisão encurtada");
+    }
+
+    #[test]
+    fn gitops_mesma_revisao_sincronizada_varias_vezes_no_dia() {
+        let at = |h: u64| crate::auditlog::iso(NOW - h * 3600);
+        let hist = |entries: &[(&str, u64)]| -> Value { entries.iter().map(|(rev, h)| json!({ "revision": rev, "deployedAt": at(*h) })).collect() };
+        let ok = |history: Value| json!({ "sync": { "status": "Synced" }, "health": { "status": "Healthy" }, "history": history });
+        let apps = json!([
+            argo_app("revertendo", true, ok(hist(&[("aaa", 1), ("aaa", 5), ("aaa", 20), ("bbb", 2)]))),
+            argo_app("deploys-normais", true, ok(hist(&[("r1", 1), ("r2", 3), ("r3", 5)]))),
+            argo_app("antigo", true, ok(hist(&[("ccc", 30), ("ccc", 40), ("ccc", 50)]))),
+        ]);
+        let f = check_gitops(&snap(&[(ARGO_APPS, apps)]), opts());
+        assert_eq!(titles(&f), [(Severity::P2, "Mesma revisão sincronizada várias vezes", "Application argocd/revertendo")]);
+        assert_eq!(f[0].evidencia, "3 sincronizações da revisão aaa nas últimas 24 h");
+    }
+
+    #[test]
+    fn gitops_flux_nao_pronto_e_suspenso() {
+        let ready = |status: &str, reason: &str| json!({ "conditions": [{ "type": "Ready", "status": status, "reason": reason, "message": "m" }] });
+        let s = snap(&[
+            ("kustomizations.kustomize.toolkit.fluxcd.io", json!([
+                { "metadata": { "namespace": "flux-system", "name": "apps" }, "spec": {}, "status": ready("False", "BuildFailed") },
+                { "metadata": { "namespace": "flux-system", "name": "infra" }, "spec": {}, "status": ready("True", "ReconciliationSucceeded") },
+                { "metadata": { "namespace": "flux-system", "name": "pausado" }, "spec": { "suspend": true }, "status": ready("False", "x") },
+            ])),
+            ("helmreleases.helm.toolkit.fluxcd.io", json!([{ "metadata": { "namespace": "web", "name": "site" }, "spec": {}, "status": ready("False", "InstallFailed") }])),
+            ("gitrepositories.source.toolkit.fluxcd.io", json!([{ "metadata": { "namespace": "flux-system", "name": "repo" }, "spec": {}, "status": ready("False", "GitOperationFailed") }])),
+        ]);
+        let f = check_gitops(&s, opts());
+        assert_eq!(
+            titles(&f),
+            [
+                (Severity::P1, "Objeto do Flux não pronto", "Kustomization flux-system/apps"),
+                (Severity::P2, "Objeto do Flux suspenso", "Kustomization flux-system/pausado"),
+                (Severity::P1, "Objeto do Flux não pronto", "HelmRelease web/site"),
+                (Severity::P1, "Objeto do Flux não pronto", "GitRepository flux-system/repo"),
+            ],
+            "suspenso não é cobrado também como não pronto"
+        );
+        assert_eq!(f[0].evidencia, "BuildFailed: m");
+    }
+
+    #[test]
+    fn gitops_sem_argo_nem_flux_nao_se_aplica_e_argo_sem_permissao_deixa_parcial() {
+        let checks = vec!["gitops".to_string()];
+        let mut s = Snapshot::default();
+        s.absent.extend(resources_for("gitops").iter().map(|r| r.to_string()));
+        let r = build_report("ctx", "DEV", &checks, &s, opts(), vec![], vec![]);
+        assert!(r.observacoes.iter().any(|o| o.contains("Argo CD e Flux não encontrados")), "{:?}", r.observacoes);
+        assert!(r.parciais.is_empty());
+
+        let mut s = Snapshot::default();
+        s.unread.insert(ARGO_APPS.into(), "Forbidden".into());
+        let r = build_report("ctx", "DEV", &checks, &s, opts(), vec![], vec![]);
+        assert_eq!(r.parciais, ["gitops"]);
+        // Sem pedir gitops, o Argo sem permissão não deixa nada parcial.
+        let r = build_report("ctx", "DEV", &["pods".to_string()], &s, opts(), vec![], vec![]);
+        assert!(r.parciais.is_empty());
     }
 }

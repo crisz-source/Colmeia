@@ -33,7 +33,7 @@ pub fn looks_sensitive(name: &str) -> bool {
     if let Some(rest) = n.strip_prefix(".env.") {
         return !matches!(rest, "example" | "sample" | "template" | "dist" | "defaults");
     }
-    // "app-manager-prod-key", "api_key.txt", "client_secret.json": nome
+    // "app-prod-key", "api_key.txt", "client_secret.json": nome
     // com key/secret em arquivo sem extensão ou de dado/texto (não código).
     let data_ext = matches!(ext, "" | "json" | "txt" | "yaml" | "yml" | "env" | "conf" | "cfg" | "ini");
     let stem = n.strip_suffix(&format!(".{ext}")).unwrap_or(&n);
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn reconhece_nomes_de_credencial() {
         for n in [
-            ".env", ".env.local", "id_rsa", "server.pem", "tls.key", "cert.pfx", "kubeconfig", "app-manager-prod-key",
+            ".env", ".env.local", "id_rsa", "server.pem", "tls.key", "cert.pfx", "kubeconfig", "app-prod-key",
             "api_key.txt", "client_secret.json", "keys.json", "senha-banco.txt",
         ] {
             assert!(looks_sensitive(n), "{n}");

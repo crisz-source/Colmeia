@@ -22,11 +22,15 @@ Colmeia: auditoria somente leitura de Kubernetes e Azure
   colmeia auditar --contexto <ctx> [--pasta <dir>] [--verificacoes a,b] [--incluir-sistema] [--sem-salvar] [aviso]
   colmeia auditar-azure [--assinatura <id|nome>] [--pasta <dir>] [--verificacoes a,b] [--sem-salvar] [aviso]
   colmeia comparar <ctx-a> <ctx-b> [--pasta <dir>] [--namespaces a,b] [--sem-salvar]
+  colmeia azure-leitura [status | login [-- <opções do az login>] | sair]
+                 login do Azure só leitura, separado do seu: a auditoria e os
+                 agentes do Azure passam a usá-lo, e o status confere os papéis
 
   --pasta        onde criar colmeia-relatorios/ (padrão: pasta atual)
   --verificacoes Kubernetes: pods, recursos, seguranca, rede, trafego, monitoracao,
-                 disponibilidade, certificados, eventos, armazenamento, escala, jobs, rbac
-                 Azure: discos, ips, nsg, postgres, storage (padrão: todas)
+                 disponibilidade, certificados, eventos, armazenamento, escala, jobs, rbac,
+                 gitops
+                 Azure: discos, ips, nsg, postgres, storage, keyvault, custos (padrão: todas)
   --assinatura   assinatura do Azure (padrão: a do `az account show`)
 
   aviso: --avisar teams|email|teams,email [--avisar-quando problemas|sempre]
@@ -57,7 +61,33 @@ pub enum Command {
     Audit { context: String, dir: PathBuf, checks: Vec<String>, include_system: bool, save: bool, aviso: Aviso },
     AuditAzure { subscription: Option<String>, dir: PathBuf, checks: Vec<String>, save: bool, aviso: Aviso },
     Compare { a: String, b: String, dir: PathBuf, namespaces: Vec<String>, save: bool },
+    /// `azure-leitura status|login|sair`: o login só leitura do Azure.
+    AzureReader(ReaderAction),
     Help,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ReaderAction {
+    Status,
+    /// Opções repassadas ao `az login` (depois de `--`).
+    Login(Vec<String>),
+    Logout,
+}
+
+fn parse_reader(args: &[String]) -> Result<Command, String> {
+    let (action, rest) = match args.split_first() {
+        None => ("status", &[][..]),
+        Some((a, rest)) => (a.as_str(), rest),
+    };
+    match (action, rest) {
+        ("-h" | "--help" | "--ajuda", _) => Ok(Command::Help),
+        ("status", []) => Ok(Command::AzureReader(ReaderAction::Status)),
+        ("sair", []) => Ok(Command::AzureReader(ReaderAction::Logout)),
+        ("login", []) => Ok(Command::AzureReader(ReaderAction::Login(vec![]))),
+        ("login", [sep, extra @ ..]) if sep == "--" => Ok(Command::AzureReader(ReaderAction::Login(extra.to_vec()))),
+        ("login", _) => Err("as opções do az login vão depois de --: colmeia azure-leitura login -- --service-principal ...".into()),
+        (a, _) => Err(format!("ação desconhecida de azure-leitura: {a} (use status, login ou sair)")),
+    }
 }
 
 fn list(v: &str) -> Vec<String> {
@@ -66,6 +96,9 @@ fn list(v: &str) -> Vec<String> {
 
 /// Lê os argumentos depois do nome do subcomando.
 pub fn parse(sub: &str, args: &[String], cwd: PathBuf) -> Result<Command, String> {
+    if sub == "azure-leitura" {
+        return parse_reader(args);
+    }
     let mut positional = Vec::new();
     let (mut context, mut dir, mut checks, mut namespaces) = (None, cwd, None, Vec::new());
     let (mut include_system, mut save) = (false, true);
@@ -237,6 +270,24 @@ fn execute(cmd: Command) -> Result<i32, String> {
             let r = azure::audit(subscription.as_deref(), &checks, azure::Options { now: crate::session::now() })?;
             finish(r, &dir, save, &aviso, &cfg)
         }
+        Command::AzureReader(action) => match action {
+            ReaderAction::Status => {
+                let (text, ok) = azure::reader_status()?;
+                print!("{text}");
+                // 0 = login só leitura confirmado; 1 = sem login dedicado ou com papel que escreve.
+                Ok(if ok { 0 } else { 1 })
+            }
+            ReaderAction::Login(extra) => {
+                azure::reader_login_interactive(&extra)?;
+                let (text, ok) = azure::reader_status()?;
+                print!("{text}");
+                Ok(if ok { 0 } else { 1 })
+            }
+            ReaderAction::Logout => {
+                println!("{}", azure::reader_logout()?);
+                Ok(0)
+            }
+        },
         Command::Compare { a, b, dir, namespaces, save } => {
             let c = k8s::compare(&a, &b, &namespaces)?;
             let at = crate::auditlog::iso(crate::session::now());
@@ -287,11 +338,11 @@ mod tests {
         );
         let Command::Audit { aviso, .. } = parse("auditar", &args(&["c", "--avisar", "teams,email", "--avisar-quando", "sempre"]), "/x".into()).unwrap() else { panic!() };
         assert_eq!(aviso, Aviso { canais: vec![Canal::Teams, Canal::Email], quando: Quando::Sempre });
-        let c = parse("auditar-azure", &args(&["--assinatura", "Cliente", "--verificacoes", "nsg,discos", "--avisar", "email"]), "/x".into()).unwrap();
+        let c = parse("auditar-azure", &args(&["--assinatura", "Assinatura-Prod", "--verificacoes", "nsg,discos", "--avisar", "email"]), "/x".into()).unwrap();
         assert_eq!(
             c,
             Command::AuditAzure {
-                subscription: Some("Cliente".into()),
+                subscription: Some("Assinatura-Prod".into()),
                 dir: "/x".into(),
                 checks: vec!["nsg".into(), "discos".into()],
                 save: true,
@@ -305,6 +356,22 @@ mod tests {
         let c = parse("comparar", &args(&["prod", "hml", "--namespaces", "app,db"]), "/x".into()).unwrap();
         assert_eq!(c, Command::Compare { a: "prod".into(), b: "hml".into(), dir: "/x".into(), namespaces: vec!["app".into(), "db".into()], save: true });
         assert_eq!(parse("auditar", &args(&["--help"]), "/x".into()).unwrap(), Command::Help);
+    }
+
+    #[test]
+    fn le_as_acoes_do_login_so_leitura() {
+        let p = |a: &[&str]| parse("azure-leitura", &args(a), "/x".into());
+        assert_eq!(p(&[]).unwrap(), Command::AzureReader(ReaderAction::Status));
+        assert_eq!(p(&["status"]).unwrap(), Command::AzureReader(ReaderAction::Status));
+        assert_eq!(p(&["sair"]).unwrap(), Command::AzureReader(ReaderAction::Logout));
+        assert_eq!(p(&["login"]).unwrap(), Command::AzureReader(ReaderAction::Login(vec![])));
+        assert_eq!(
+            p(&["login", "--", "--service-principal", "-u", "app", "--tenant", "t"]).unwrap(),
+            Command::AzureReader(ReaderAction::Login(args(&["--service-principal", "-u", "app", "--tenant", "t"])))
+        );
+        assert!(p(&["login", "--service-principal"]).unwrap_err().contains("depois de --"));
+        assert!(p(&["apagar"]).unwrap_err().contains("status, login ou sair"));
+        assert_eq!(p(&["--help"]).unwrap(), Command::Help);
     }
 
     #[test]

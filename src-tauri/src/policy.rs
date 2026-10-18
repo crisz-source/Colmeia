@@ -292,7 +292,11 @@ impl Guard {
             "Bash" | "PowerShell" => self.check_command(input["command"].as_str().unwrap_or_default()),
             "Read" | "Grep" | "Glob" | "Edit" | "Write" | "NotebookEdit" => {
                 let path = ["file_path", "path", "notebook_path"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
-                touches_kube_dir(path).then(|| Decision::Deny(kube_dir_reason()))
+                if touches_kube_dir(path) {
+                    return Some(Decision::Deny(kube_dir_reason()));
+                }
+                (self.subscription.is_some() && touches_dir(path, ".azure"))
+                    .then(|| Decision::Deny("a pasta .azure tem os tokens do seu login do Azure; este painel não a usa".into()))
             }
             _ => None,
         }
@@ -305,6 +309,11 @@ impl Guard {
         }
         if let Some(r) = sets_kubeconfig(&words) {
             return Some(Decision::Deny(r));
+        }
+        if self.subscription.is_some() {
+            if let Some(r) = azure_login_violation(&words) {
+                return Some(Decision::Deny(r));
+            }
         }
         let mut writes = Vec::new();
         let mut secrets = false;
@@ -476,19 +485,36 @@ fn kube_dir_reason() -> String {
 /// texto: `deployment\.kubernetes\.io/revision` (anotação com ponto
 /// escapado, num custom-columns) não é a pasta `.kube`.
 fn touches_kube_dir(s: &str) -> bool {
-    s.split(['/', '\\']).any(|seg| seg.eq_ignore_ascii_case(".kube"))
+    touches_dir(s, ".kube")
 }
 
 /// `KUBECONFIG=...`, `export KUBECONFIG=...`, `$env:KUBECONFIG = '...'`.
 fn sets_kubeconfig(words: &[String]) -> Option<String> {
-    for (i, w) in words.iter().enumerate() {
+    sets_var(words, "KUBECONFIG").then(|| "trocar o KUBECONFIG foi bloqueado: este painel usa um KUBECONFIG próprio com um só contexto".into())
+}
+
+/// `VAR=...`, `export VAR=...`, `$env:VAR = '...'` (sem diferenciar maiúsculas).
+fn sets_var(words: &[String], var: &str) -> bool {
+    words.iter().enumerate().any(|(i, w)| {
         let up = w.to_ascii_uppercase();
         let next_is_assign = words.get(i + 1).is_some_and(|n| n.starts_with('='));
-        if up.starts_with("KUBECONFIG=") || ((up == "ENV:KUBECONFIG" || up == "KUBECONFIG") && next_is_assign) {
-            return Some("trocar o KUBECONFIG foi bloqueado: este painel usa um KUBECONFIG próprio com um só contexto".into());
-        }
+        let up = up.trim_start_matches('$');
+        // `$env:VAR='x'` sem espaços chega como uma palavra só.
+        up.starts_with(&format!("{var}=")) || up.starts_with(&format!("ENV:{var}=")) || ((up == format!("ENV:{var}") || up == var) && next_is_assign)
+    })
+}
+
+/// A pasta `.azure` do usuário guarda os tokens do `az login` dele: lida ou
+/// trocada (`AZURE_CONFIG_DIR`), o agente sairia do login só leitura.
+fn azure_login_violation(words: &[String]) -> Option<String> {
+    if words.iter().any(|w| touches_dir(w, ".azure")) {
+        return Some("a pasta .azure tem os tokens do seu login do Azure; este painel não a usa".into());
     }
-    None
+    sets_var(words, "AZURE_CONFIG_DIR").then(|| "trocar o AZURE_CONFIG_DIR foi bloqueado: este painel usa o login do Azure que o Colmeia escolheu".into())
+}
+
+fn touches_dir(s: &str, dir: &str) -> bool {
+    s.split(['/', '\\']).any(|seg| seg.eq_ignore_ascii_case(dir))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -950,12 +976,35 @@ mod tests {
     }
 
     #[test]
+    fn painel_do_azure_nao_sai_do_login_que_o_colmeia_escolheu() {
+        let g = azure();
+        for cmd in [
+            format!("AZURE_CONFIG_DIR=/home/u/.config/x az vm list --subscription {SUB}"),
+            "export AZURE_CONFIG_DIR=/tmp/outro".into(),
+            "$env:AZURE_CONFIG_DIR = 'C:\\Users\\u\\x'".into(),
+            "$env:azure_config_dir='C:\\x'".into(),
+            "cat ~/.azure/msal_token_cache.json".into(),
+            "Get-Content C:\\Users\\u\\.azure\\azureProfile.json".into(),
+        ] {
+            let d = bash(&g, &cmd);
+            assert!(matches!(&d, Some(Decision::Deny(r)) if r.contains(".azure") || r.contains("AZURE_CONFIG_DIR")), "{cmd}: {d:?}");
+        }
+        for tool in ["Read", "Grep", "Glob"] {
+            assert!(denied(g.check(tool, &json!({ "file_path": "C:\\Users\\u\\.azure\\msal_token_cache.json", "path": "/home/u/.azure" }))), "{tool}");
+        }
+        // Ler a configuração de um recurso continua normal.
+        assert!(allowed(bash(&g, &format!("az vm list --subscription {SUB}"))));
+        // Num painel de cluster esta regra não se aplica (lá o az segue as regras do Claude Code).
+        assert_eq!(bash(&guard(Profile::Leitura), "cat ~/.azure/config"), None);
+    }
+
+    #[test]
     fn regras_de_leitura_reforcam_o_bloqueio_do_az() {
         let deny = settings_permissions(Profile::Leitura)["permissions"]["deny"].as_array().unwrap().clone();
         for r in ["Bash(az login)", "PowerShell(az account set *)", "Bash(az rest --method post *)", "Bash(az account get-access-token *)"] {
             assert!(deny.contains(&json!(r)), "{r}");
         }
-        let p = azure_system_prompt(&AzureBinding { subscription: SUB.into(), name: "Cliente".into() });
+        let p = azure_system_prompt(&AzureBinding { subscription: SUB.into(), name: "Assinatura".into() });
         assert!(p.contains(&format!("--subscription {SUB}")) && p.contains("kubectl e helm são negados"), "{p}");
     }
 
@@ -1059,6 +1108,7 @@ mod tests {
                 "KUBECONFIG=/tmp/x kubectl get pods",
                 "export KUBECONFIG=/tmp/x",
                 "$env:KUBECONFIG = 'C:\\x'",
+                "$env:KUBECONFIG='C:\\x'; kubectl get pods",
                 "cat ~/.kube/config",
                 "type C:\\Users\\u\\.kube\\config",
                 "helm list --kube-context aks-prod",

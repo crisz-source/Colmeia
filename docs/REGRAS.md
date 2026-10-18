@@ -70,11 +70,12 @@ Painel aberto com `azure_subscription` (pelo playbook **Auditar Azure** ou pelo 
 | **Chaves e segredos não são lidos:** palavra do comando como `keys`, `key`, `secret`, `appsettings`, `sas`, `token`, ou que contém `credential`, `password`, `connection-string`, `-key`. Ex.: `storage account keys list`, `keyvault secret show`, `webapp config appsettings list`, `acr credential show` | `AZ_SECRET_WORDS`, `AZ_SECRET_PARTS` (`policy.rs:233-234`) |
 | `az storage` só no plano de gerenciamento (`storage account ...`): os comandos de blob, fila e tabela buscam a chave da conta sozinhos. `az keyvault` só `list`/`show` do cofre | `parse_az` |
 | Opções bloqueadas: `--debug`, `--output-file`, `--resource`, `--skip-authorization-header`, `--body` | `AZ_FORBIDDEN_FLAGS` (`policy.rs:237`) |
+| **Login fixo:** ler a pasta `.azure` do usuário (tokens do `az login` dele) ou trocar o `AZURE_CONFIG_DIR` (`VAR=...`, `export`, `$env:VAR = ...` com ou sem espaços) é negado no painel do Azure, pelo comando e pelas ferramentas de arquivo | `azure_login_violation`, `sets_var` (`policy.rs`) |
 | **Sem cluster:** KUBECONFIG vazio, e `kubectl`/`helm` são negados | `kube::empty_kubeconfig` (`kube.rs:116`), `Guard::target_violation` (`policy.rs:367`) |
 | Reforço nas regras do Claude Code do perfil leitura: `az login`, `account set`, `get-access-token`, `rest --method post/put/patch/delete`... em `deny` | `AZ_WRITE` (`policy.rs:242`) |
 | Registro de auditoria leva a assinatura (`assinatura`) e o ambiente `AZURE` | `hook_cli::audit_entry` |
 
-**Limite que só o Azure resolve:** o agente usa o **seu** `az login`. Se a sua conta pode escrever, a guarda e as regras do Claude Code são as únicas travas (no cluster há a terceira, o RBAC de leitura). A proteção completa é um login só com papel **Reader** para o Colmeia (pendência).
+**Limite que só o Azure resolve:** sem o login só leitura configurado, o agente usa o **seu** `az login`, e se a sua conta pode escrever, a guarda e as regras do Claude Code são as únicas travas. Com `colmeia-cli azure-leitura login` (uma conta ou service principal só com **Reader**), o próprio Azure recusa a escrita, como o RBAC de leitura no cluster (seção 7b).
 
 ## 4. Cluster fixo e credenciais (vale em **todos** os perfis, inclusive livre)
 
@@ -145,13 +146,14 @@ Painel aberto com `azure_subscription` (pelo playbook **Auditar Azure** ou pelo 
 
 | Regra | Onde |
 |---|---|
-| Verificações: `pods`, `recursos`, `seguranca`, `rede`, `trafego`, `monitoracao`, `disponibilidade`, `certificados`, `eventos`, `armazenamento`, `escala`, `jobs`, `rbac` | `k8s::CHECKS` (`k8s.rs:70`) |
+| Verificações: `pods`, `recursos`, `seguranca`, `rede`, `trafego`, `monitoracao`, `disponibilidade`, `certificados`, `eventos`, `armazenamento`, `escala`, `jobs`, `rbac`, `gitops` | `k8s::CHECKS` (`k8s.rs:70`) |
 | **Cada achado tem uma regra fixa** (`pods.oomkilled`, `disponibilidade.replicas`...). A comparação entre rodadas usa regra + recurso; mudar o título não vira "resolvido + novo". Relatório antigo sem regra é comparado pela identidade antiga | `Finding::key` (`k8s.rs:55`), `report::diff` (`report.rs:37`) |
 | **Recurso estável:** pod aparece pelo workload dono; pod de Job de CronJob, pelo CronJob (o nome do Job muda a cada execução) | `pod_owner_label` (`k8s.rs:716`) |
-| **Recurso opcional sem permissão** (Traefik, ServiceMonitor/PodMonitor, KEDA, cert-manager, PVs, RBAC): só as verificações que dependem dele saem como **parciais** e ficam fora da comparação; a rodada continua válida. CRD que o cluster não tem vira nota "não se aplica" | `OPTIONAL` (`k8s.rs:106`), `partial_checks` (`k8s.rs:283`) |
+| **Recurso opcional sem permissão** (Traefik, ServiceMonitor/PodMonitor, KEDA, cert-manager, PVs, RBAC, Argo CD, Flux): só as verificações que dependem dele saem como **parciais** e ficam fora da comparação; a rodada continua válida. CRD que o cluster não tem vira nota "não se aplica" | `OPTIONAL` (`k8s.rs:106`), `partial_checks` (`k8s.rs:283`) |
 | Namespaces de sistema (`kube-*`, `cattle-*`, `calico-system`, `tigera-operator`, `gatekeeper-system`) ficam fora das verificações de boas práticas, a não ser com `--incluir-sistema` | `k8s::is_system_ns` (`k8s.rs:195`) |
 | **Exemplos de P0:** nó não pronto, nenhuma réplica disponível, volume perdido, certificado vencido ou vencendo em menos de 14 dias | `k8s.rs:820`, `1116`, `1352`, `1169` |
 | Certificados: < 14 dias → P0, < 30 → P1, < 60 → P2 | `k8s.rs:1169-1171` |
+| **GitOps:** app do Argo CD degradado/faltando, com `*Error` nas condições ou última sincronização `Failed`/`Error` → P1; fora de sincronia → P1 com sync automático, P2 sem; mesma revisão sincronizada 3 vezes ou mais em 24 h (histórico do app) → P2, sinal de mudança manual desfeita pelo selfHeal. Flux: `Ready=False` → P1; `spec.suspend` → P2 (e não é cobrado também como não pronto) | `check_gitops`, `REVERTS_PER_DAY` (`k8s.rs`) |
 | Credencial escrita no próprio spec do pod vira achado: variável de ambiente com nome de credencial (`password`, `token`, `secret`, `jwt`...) e valor literal, ou senha no `command`/`args`. O valor nunca sai no relatório, só o nome e o lugar | `plaintext_credentials`, `CREDENTIAL_WORDS` (`k8s.rs:618-641`) |
 | **Código de saída do CLI:** 0 sem P0/P1 · 1 há P1 · 2 há P0 · 3 erro, **inclusive leitura que falhou e aviso que não saiu** | `cli::exit_code` (`cli.rs:147`), `ERROR` (`cli.rs:17`) |
 | **Rodada incompleta** (leitura que falhou) é marcada como tal no terminal, no `.md` e no PDF, e não entra no histórico nem na comparação | `report.rs:171`, `201`, `380` |
@@ -163,12 +165,16 @@ Painel aberto com `azure_subscription` (pelo playbook **Auditar Azure** ou pelo 
 
 | Regra | Onde |
 |---|---|
-| Verificações: `discos`, `ips`, `nsg`, `postgres`, `storage` | `azure::CHECKS` (`azure.rs:23`) |
+| Verificações: `discos`, `ips`, `nsg`, `postgres`, `storage`, `keyvault`, `custos` | `azure::CHECKS` (`azure.rs:23`) |
 | **Só leitura:** `az account list` e `az rest --method get` em URLs montadas pelo Colmeia, com versão de API fixa. Nenhum `listKeys`: chaves, senhas e connection strings nunca são pedidas | `source_for` (`azure.rs:32`), `get_all` (`azure.rs:112`) |
 | A resposta do `az rest` é lida por `--output-file` (arquivo temporário privado, apagado depois), não pelo stdout: no Windows o `az` escreve o stdout em cp1252, e uma tag com acento quebrava o JSON | `get_all` (`azure.rs:112`), `avisos::TempBody` |
 | A assinatura pedida é conferida contra `az account list`, e só um GUID entra na URL; `nextLink` só é seguido se for do `management.azure.com` | `azure::subscription`, `get_all` |
 | Nome de servidor e grupo vindos do Azure só viram URL com caracteres seguros | `safe_segment` |
 | Login vencido em todas as leituras vira um erro só ("rode `az login`") e nada é gravado | `azure::audit`, `login_expired` |
+| **Key Vault:** segredos e chaves pelo plano de gerenciamento (ARM), que devolve nome e atributos, **nunca o valor**. Vencido → P1; < 14 dias → P1; < 30 → P2 (mesma regra `keyvault.vencendo`, para a identidade não mudar quando a data se aproxima). Certificado conta uma vez (o segredo e a chave dele têm o mesmo nome). Cofre sem `enablePurgeProtection` → P2 | `collect_vault_items`, `check_keyvault` |
+| **Custos: o único POST da auditoria.** A consulta do Cost Management só existe como POST, mas só lê. A URL (`/subscriptions/<id>/providers/Microsoft.CostManagement/query`) e o corpo são montados pelo Colmeia; os **agentes continuam sem POST** (seção 3b) | `cost_query`, `cost_body` |
+| Custos: grupo com projeção ≥ 30% acima do mês passado (a partir do dia 5 e de 50 na moeda da conta) → P2; reserva com uso < 80% em 30 dias → P2; reserva vencendo sem renovação → P2 (< 7 dias: P1); discos e IPs sem uso ganham o custo dos últimos 30 dias na evidência. Reservas sem permissão viram nota, não parcial | `check_costs`, `annotate_idle_cost`, `COST_GROWTH`, `MIN_RESERVATION_USE` |
+| **Login só leitura:** com `colmeia-cli azure-leitura login`, a auditoria e os painéis do Azure usam a pasta de login do Colmeia (`AZURE_CONFIG_DIR`), não a do usuário. O `status` lê os papéis da identidade na assinatura (id tirado do token, que nunca é mostrado) e reprova qualquer ação que não termine em `/read`, inclusive ações de dados | `Az`, `reader_login`, `reader_status`, `beyond_read` (`azure.rs`), `App::spawn` (`app.rs`) |
 
 ## 7c. Avisos (`--avisar`)
 

@@ -1,0 +1,136 @@
+# Build e testes a cada push no main (que mexa em código), a cada tag e à
+# mão. Na tag `v*`, depois dos testes, gera os instaladores do Windows e
+# publica na release da tag (cria a release com a mensagem da tag, se ainda
+# não existir). Repositório privado: minutos de Windows contam em dobro na
+# cota do GitHub Actions, por isso docs e diagramas não disparam.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["docs/**", "excalidraw/**", "**/*.md", "assets/**", "icons/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependências do sistema (Tauri e e2e)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+            webkit2gtk-driver xvfb dbus fuse3
+      - run: npm ci
+      - name: Frontend (tsc + vite)
+        run: npm run build
+      - name: Testes Rust
+        run: cargo test --workspace
+      - name: Ferramentas do e2e
+        # O Claude Code real só entra no teste de "Conectar" (registro do MCP);
+        # os agentes do e2e usam o Claude simulado (tests/e2e/fake-claude.py).
+        run: |
+          cargo install tauri-driver --locked
+          npm install -g @anthropic-ai/claude-code
+      - name: App com o frontend embutido
+        run: npx tauri build --debug --no-bundle
+      - name: e2e (Xvfb + WebKitWebDriver)
+        run: scripts/e2e-webdriver.sh target/debug/colmeia e2e-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-linux
+          path: e2e-out
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Frontend (tsc + vite)
+        run: npm run build
+      - name: Testes Rust (inclui ConPTY)
+        run: cargo test --workspace
+      - name: App com o frontend embutido
+        run: npx tauri build --debug --no-bundle
+      - name: Ferramentas do teste de interface
+        shell: pwsh
+        run: |
+          cargo install tauri-driver --locked
+          rustc -O tests/e2e/fake_trust.rs -o target/fake_trust.exe
+          # msedgedriver da mesma versão do WebView2 do runner.
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
+          if (-not $v) { $v = (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.ProductVersion }
+          "WebView2 $v"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
+          Expand-Archive edgedriver.zip -DestinationPath edgedriver
+      - name: Teste de interface (WebDriver)
+        shell: pwsh
+        env:
+          COLMEIA_BIN: ${{ github.workspace }}\target\debug\colmeia.exe
+          EDGE_DRIVER: ${{ github.workspace }}\edgedriver\msedgedriver.exe
+          FAKE_CLAUDE: ${{ github.workspace }}\target\fake_trust.exe
+          E2E_OUT: ${{ github.workspace }}\e2e-out
+        run: |
+          $env:TAURI_DRIVER = (Get-Command tauri-driver).Source
+          node tests/e2e/ui-windows.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-windows
+          path: e2e-out
+          if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      - name: Instaladores
+        run: npx tauri build
+      - name: Publicar na release da tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG }
+          $files = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe) + @(Get-ChildItem target/release/bundle/msi/*.msi)
+          gh release upload $env:TAG $files.FullName --clobber
+          Get-FileHash $files.FullName -Algorithm SHA256 | Format-Table Hash, Path -AutoSize

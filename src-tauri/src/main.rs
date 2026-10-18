@@ -9,7 +9,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("hook") => std::process::exit(colmeia_lib::hook_main()),
         Some("mcp") => std::process::exit(colmeia_lib::mcp_main()),
-        Some(sub @ ("auditar" | "auditar-azure" | "comparar")) => {
+        Some(sub @ ("auditar" | "auditar-azure" | "comparar" | "azure-leitura")) => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             std::process::exit(colmeia_lib::cli_main(sub, &rest))
         }

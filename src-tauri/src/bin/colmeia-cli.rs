@@ -11,7 +11,7 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
-        Some(sub @ ("auditar" | "auditar-azure" | "comparar")) => colmeia_lib::cli_main(sub, &args[1..]),
+        Some(sub @ ("auditar" | "auditar-azure" | "comparar" | "azure-leitura")) => colmeia_lib::cli_main(sub, &args[1..]),
         // Ajuda pedida (ou sem subcomando) não é erro: um agendador leria 3 como falha.
         None | Some("-h" | "--help" | "--ajuda") => colmeia_lib::cli_main("auditar", &["--help".to_string()]),
         Some(other) => {

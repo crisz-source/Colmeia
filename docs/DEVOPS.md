@@ -64,21 +64,21 @@ embute o token do contexto e fica na pasta de execução do Colmeia (privada);
 
 ```bash
 # 1. Uma vez por cluster, com um usuário administrador:
-kubectl --context aks-app-prod-admin apply -f docs/k8s/colmeia-leitura.yaml
+kubectl --context aks-prod-admin apply -f docs/k8s/colmeia-leitura.yaml
 
 # 2. Token curto (8 h) e um contexto só de leitura no seu kubeconfig:
-TOKEN=$(kubectl --context aks-app-prod-admin -n colmeia create token colmeia-leitura --duration=8h)
+TOKEN=$(kubectl --context aks-prod-admin -n colmeia create token colmeia-leitura --duration=8h)
 kubectl config set-credentials colmeia-leitura-prod --token="$TOKEN"
-kubectl config set-context aks-app-prod-leitura --cluster=<nome do cluster no kubeconfig> --user=colmeia-leitura-prod
+kubectl config set-context aks-prod-leitura --cluster=<nome do cluster no kubeconfig> --user=colmeia-leitura-prod
 
 # 3. Conferir:
-kubectl --context aks-app-prod-leitura auth can-i delete pods -A   # no
-kubectl --context aks-app-prod-leitura auth can-i get secrets -A   # no
+kubectl --context aks-prod-leitura auth can-i delete pods -A   # no
+kubectl --context aks-prod-leitura auth can-i get secrets -A   # no
 ```
 
-No Colmeia, escolha `aks-app-prod-leitura` (o nome tem "prod": já entra
+No Colmeia, escolha `aks-prod-leitura` (o nome tem "prod": já entra
 como PROD). O YAML também dá leitura nos objetos do Argo CD e do Flux (para a
-origem GitOps dos achados). Validado no cluster local e no HML do APP: com esse usuário, `scale` e listar
+origem GitOps dos achados). Validado num cluster local e num HML real: com esse usuário, `scale` e listar
 Secrets dão `Forbidden`, e a auditoria completa roda sem erro de permissão.
 
 ## Na interface
@@ -168,8 +168,8 @@ em anexo. O orquestrador grava pela ferramenta `save_investigation`.
 Exemplo de pedido:
 
 ```
-Usando o Colmeia, rode k8s_audit no contexto aks-app-hml-admin. Depois abra um
-agente por achado P0/P1 (kube_context aks-app-hml-admin, profile leitura) para
+Usando o Colmeia, rode k8s_audit no contexto aks-hml-admin. Depois abra um
+agente por achado P0/P1 (kube_context aks-hml-admin, profile leitura) para
 investigar a causa, e junte tudo num resumo priorizado.
 ```
 
@@ -190,6 +190,7 @@ investigar a causa, e junte tudo num resumo priorizado.
 | `escala` | HPA no máximo de réplicas; HPA que não consegue escalar (sem métrica); **KEDA**: ScaledObject com alvo inexistente, não pronto, pausado, ou disputando o workload com outro HPA | P1 / P2 |
 | `jobs` | CronJob cuja última execução falhou, CronJob suspenso, Job avulso falho | P1 / P2 |
 | `rbac` | **cluster-admin** dado a quem não é do sistema; papel curinga (`*` em `*`) em uso; permissão dada à ServiceAccount `default` | P1 / P2 |
+| `gitops` | Argo CD: app degradado ou com recursos faltando, erro de comparação/sync, última sincronização falha (P1); fora de sincronia (P1 com sync automático, P2 sem); mesma revisão sincronizada 3+ vezes em 24 h, sinal de mudança manual desfeita pelo selfHeal (P2). Flux: Kustomization, HelmRelease, GitRepository ou HelmRepository não pronto (P1) ou suspenso (P2). Sem Argo CD nem Flux, "não se aplica"; sem permissão de leitura, parcial | P1 / P2 |
 
 **Regra estável:** cada achado tem um `regra` (`pods.oomkilled`,
 `disponibilidade.replicas`, `trafego.ingressroute-service-inexistente`...). A
@@ -257,11 +258,22 @@ passou a exigir grupo de recursos).
 | `nsg` | regra de entrada `Allow` com origem Internet/`*` em porta de administração ou banco (22, 3389, 5432, 3306, 1433, 6379, 5672, 15672, 9200, 27017, 2375, 10250) ou em todas as portas | P1 |
 | `postgres` | Flexible Server com regra 0.0.0.0–255.255.255.255 (P1), "Allow Azure services" (P2), retenção de backup < 7 dias (P2), sem HA fora do tier Burstable (P2), estado diferente de pronto (P0) | P0 a P2 |
 | `storage` | HTTP sem TLS permitido (P1), contêiner público permitido, TLS < 1.2, aceita conexão de qualquer rede (P2) | P1 / P2 |
+| `keyvault` | segredo, chave ou certificado vencido (P1) ou vencendo (< 14 dias P1, < 30 dias P2), lidos pelo plano de gerenciamento, que devolve só nome e atributos; cofre sem proteção contra exclusão definitiva (P2) | P1 / P2 |
+| `custos` | resumo do custo (mês passado, este mês, projeção, maiores grupos); grupo com projeção ≥ 30% acima do mês passado (P2); reserva com uso < 80% em 30 dias (P2) ou vencendo sem renovação (P2; < 7 dias P1); custo dos últimos 30 dias nos discos e IPs sem uso | P1 / P2 |
 
 Relatório `colmeia-relatorios/azure-<assinatura>.md`/`.pdf`, com histórico e
-comparação entre rodadas como no Kubernetes. Custos (Cost Management) e
-reservas não são verificados. **Login vencido** (a cliente derruba o token a cada
-2 h) dá um erro só: "rode `az login`".
+comparação entre rodadas como no Kubernetes. A consulta de custo é o único
+POST da auditoria (a API do Cost Management só existe assim, mas só lê); URL e
+corpo são montados pelo Colmeia, e os agentes continuam sem POST. **Login vencido** (acesso condicional pode derrubar
+o token a cada 2 h) dá um erro só: "rode `az login`".
+
+**Login só leitura.** `colmeia-cli azure-leitura login` guarda um login
+separado (pasta própria, `AZURE_CONFIG_DIR`), de uma conta ou *service
+principal* só com **Reader**. A auditoria e os painéis do Azure passam a usá-lo;
+o relatório diz qual login foi usado. `azure-leitura status` lê os papéis da
+identidade na assinatura e sai com 1 se algum permite mais que ler. No painel do
+Azure, a guarda nega ler a pasta `.azure` do usuário e trocar o
+`AZURE_CONFIG_DIR`.
 
 ## Linha de comando e agendamento
 
@@ -290,12 +302,12 @@ Agendar toda segunda às 7h:
 ```powershell
 # Windows (Agendador de Tarefas)
 schtasks /Create /TN "Colmeia auditoria HML" /SC WEEKLY /D MON /ST 07:00 `
-  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-app-hml-leitura --pasta C:\auditorias"
+  /TR "\"$env:LOCALAPPDATA\Colmeia\colmeia-cli.exe\" auditar --contexto aks-hml-leitura --pasta C:\auditorias"
 ```
 
 ```bash
 # Linux (crontab -e)
-0 7 * * 1  colmeia auditar --contexto aks-app-hml-leitura --pasta ~/auditorias >> ~/auditorias/cron.log 2>&1
+0 7 * * 1  colmeia auditar --contexto aks-hml-leitura --pasta ~/auditorias >> ~/auditorias/cron.log 2>&1
 ```
 
 Use um contexto com o usuário somente leitura (seção acima): a tarefa
@@ -355,8 +367,6 @@ target\debug\colmeia.exe
 
 ## O que ainda não existe
 
-Custos e reservas do Azure (Cost Management); avisos pela interface (hoje só
-pela linha de comando); login só com Reader para os agentes do Azure (hoje
-usam o seu `az login`); playbooks rodados contra a PROD (o usuário somente
-leitura de lá existe desde 2026-10-17, `aks-app-prod-leitura`, e a primeira
-auditoria pura já rodou). Ver [roteiro](ROADMAP-DEVOPS.md).
+Agendar e configurar avisos pela interface (hoje só pela linha de comando);
+validades das *app registrations* do Entra ID (pedem leitura do diretório);
+auditoria de nuvem fora do Azure. Ver [roteiro](ROADMAP-DEVOPS.md).

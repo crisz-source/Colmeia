@@ -11,7 +11,7 @@
 //! - As verificações são funções puras sobre o JSON: testáveis sem Azure.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::k8s::{finding, Alvo, Finding, Report, Severity};
 use crate::kube;
 
-pub const CHECKS: &[&str] = &["discos", "ips", "nsg", "postgres", "storage"];
+pub const CHECKS: &[&str] = &["discos", "ips", "nsg", "postgres", "storage", "keyvault", "custos"];
 
 /// Tempo máximo de uma chamada ao `az` (ele mesmo demora ~2 s para subir).
 const TIMEOUT: Duration = Duration::from_secs(90);
@@ -28,26 +28,54 @@ const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_PAGES: usize = 20;
 
 /// Lista do Resource Manager lida por cada verificação: (chave, caminho
-/// depois de `/subscriptions/<id>`, versão da API).
-fn source_for(check: &str) -> (&'static str, &'static str, &'static str) {
-    match check {
+/// depois de `/subscriptions/<id>`, versão da API). `custos` não tem lista:
+/// usa a consulta do Cost Management (`collect_costs`).
+fn source_for(check: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match check {
         "discos" => ("disks", "/providers/Microsoft.Compute/disks", "2023-10-02"),
         "ips" => ("publicips", "/providers/Microsoft.Network/publicIPAddresses", "2023-09-01"),
         "nsg" => ("nsgs", "/providers/Microsoft.Network/networkSecurityGroups", "2023-09-01"),
         "postgres" => ("postgres", "/providers/Microsoft.DBforPostgreSQL/flexibleServers", POSTGRES_API),
         "storage" => ("storage", "/providers/Microsoft.Storage/storageAccounts", "2023-01-01"),
+        "keyvault" => ("vaults", "/providers/Microsoft.KeyVault/vaults", KEYVAULT_API),
+        "custos" => return None,
         other => unreachable!("verificação do Azure desconhecida: {other}"),
-    }
+    })
 }
 
 const POSTGRES_API: &str = "2022-12-01";
+const KEYVAULT_API: &str = "2023-07-01";
+const COST_API: &str = "2023-11-01";
+const RESERVATIONS_API: &str = "2022-11-01";
 
-/// O que foi lido: a lista de cada fonte e as regras de firewall de cada
-/// Postgres com acesso público (id do servidor → regras).
+/// O que foi lido: a lista de cada fonte, as regras de firewall de cada
+/// Postgres com acesso público (id do servidor → regras), os segredos e as
+/// chaves de cada cofre (id do cofre → itens, **sem valor**: o plano de
+/// gerenciamento só devolve nome e atributos) e os custos.
 #[derive(Debug, Default)]
 pub struct Snapshot {
     pub items: HashMap<String, Vec<Value>>,
     pub firewall: HashMap<String, Vec<Value>>,
+    pub vault_items: HashMap<String, Vec<Value>>,
+    pub costs: Option<Costs>,
+    /// Limites do que foi lido que não deixam a verificação parcial (ex.:
+    /// reservas sem permissão de leitura).
+    pub notes: Vec<String>,
+}
+
+/// Custos da assinatura, do Cost Management (custo real, na moeda da conta).
+#[derive(Debug, Default, Clone)]
+pub struct Costs {
+    pub currency: String,
+    /// Grupo de recursos → custo do mês passado inteiro.
+    pub last_month: BTreeMap<String, f64>,
+    /// Grupo de recursos → custo deste mês até hoje.
+    pub month_to_date: BTreeMap<String, f64>,
+    /// Id do recurso (minúsculo) → custo dos últimos 30 dias; só dos
+    /// recursos sem uso achados por `discos` e `ips`.
+    pub idle: HashMap<String, f64>,
+    /// Reservas que valem para esta assinatura (ou compartilhadas).
+    pub reservations: Vec<Value>,
 }
 
 impl Snapshot {
@@ -62,16 +90,65 @@ pub struct Options {
     pub now: u64,
 }
 
-pub fn az() -> Result<PathBuf, String> {
+fn az_program() -> Result<PathBuf, String> {
     let path = std::env::var("PATH").ok();
     colmeia_core::resolve_program("az", path.as_deref(), crate::app::home().as_deref())
         .map_err(|_| "az (Azure CLI) não encontrado no PATH; instale o Azure CLI e rode az login".to_string())
 }
 
+/// O `az` e a pasta de login que ele usa: a do Colmeia, de uma identidade
+/// só leitura, quando configurada (`colmeia-cli azure-leitura login`); senão,
+/// o `az login` do próprio usuário.
+#[derive(Debug, Clone)]
+pub struct Az {
+    pub program: PathBuf,
+    /// `AZURE_CONFIG_DIR` do login só leitura; None = login do usuário.
+    pub config_dir: Option<PathBuf>,
+}
+
+impl Az {
+    pub fn find() -> Result<Az, String> {
+        Ok(Az { program: az_program()?, config_dir: reader_login() })
+    }
+
+    /// Variáveis para o `az` (e para os painéis do Azure) usarem o login certo.
+    pub fn env(&self) -> Vec<(String, String)> {
+        self.config_dir.iter().map(|d| ("AZURE_CONFIG_DIR".to_string(), d.display().to_string())).collect()
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        kube::run_env(&self.program, args, &self.env(), TIMEOUT)
+    }
+
+    /// De quem é o login usado, para o relatório.
+    pub fn login_note(&self) -> String {
+        match &self.config_dir {
+            Some(_) => "login do Azure: a identidade só leitura do Colmeia (colmeia-cli azure-leitura status)".into(),
+            None => "login do Azure: o seu `az login`; se a sua conta pode escrever, só a guarda do Colmeia segura os agentes (configure um login só leitura: colmeia-cli azure-leitura login)".into(),
+        }
+    }
+}
+
+/// Pasta do login só leitura do Colmeia (`AZURE_CONFIG_DIR`), na pasta de
+/// dados do app.
+pub fn reader_dir() -> std::io::Result<PathBuf> {
+    Ok(crate::session::dir()?.join("azure-leitura"))
+}
+
+/// A pasta do login só leitura, se houver um login nela (o `az` grava as
+/// assinaturas em `azureProfile.json`, com BOM).
+pub fn reader_login() -> Option<PathBuf> {
+    let dir = reader_dir().ok()?;
+    let raw = std::fs::read(dir.join("azureProfile.json")).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    v["subscriptions"].as_array().is_some_and(|s| !s.is_empty()).then_some(dir)
+}
+
 /// Assinatura a auditar: a pedida (id ou nome, conferida contra as que o
 /// login enxerga) ou a padrão do `az`. Devolve (id, nome).
-/// Erro de login vencido ou ausente (o acesso condicional da cliente derruba o
-/// token a cada 2 h: `AADSTS70043`).
+/// Erro de login vencido ou ausente (um acesso condicional do Entra ID pode
+/// derrubar o token a cada 2 h: `AADSTS70043`).
 fn login_expired(e: &str) -> bool {
     e.contains("az login") || e.contains("AADSTS") || e.contains("refresh token has expired")
 }
@@ -85,8 +162,8 @@ fn login_hint(e: String) -> String {
     }
 }
 
-pub fn subscription(program: &Path, wanted: Option<&str>) -> Result<(String, String), String> {
-    let out = kube::run(program, &["account", "list", "-o", "json", "--only-show-errors"], TIMEOUT).map_err(login_hint)?;
+pub fn subscription(az: &Az, wanted: Option<&str>) -> Result<(String, String), String> {
+    let out = az.run(&["account", "list", "-o", "json", "--only-show-errors"]).map_err(login_hint)?;
     // Sem `--output-file` aqui: um nome com acento chega em cp1252 no
     // Windows (ver `get_all`). O id é ASCII; o nome só é exibido.
     let all: Vec<Value> = serde_json::from_str(&String::from_utf8_lossy(&out)).map_err(|e| format!("resposta inválida do az account list: {e}"))?;
@@ -111,7 +188,7 @@ pub fn subscription(program: &Path, wanted: Option<&str>) -> Result<(String, Str
 
 /// GET numa URL do Resource Manager, seguindo `nextLink`. Só aceita o
 /// caminho relativo montado aqui ou um `nextLink` do próprio ARM.
-fn get_all(program: &Path, first: &str) -> Result<Vec<Value>, String> {
+fn get_all(az: &Az, first: &str) -> Result<Vec<Value>, String> {
     let mut url = first.to_string();
     let mut out = Vec::new();
     for _ in 0..MAX_PAGES {
@@ -121,7 +198,7 @@ fn get_all(program: &Path, first: &str) -> Result<Vec<Value>, String> {
         // `--output-file` grava os bytes da resposta do ARM, em UTF-8.
         let file = crate::avisos::TempBody::new("az-rest", b"")?;
         let target = file.0.to_string_lossy().into_owned();
-        kube::run(program, &["rest", "--method", "get", "--url", &url, "--output-file", &target, "--only-show-errors"], TIMEOUT)?;
+        az.run(&["rest", "--method", "get", "--url", &url, "--output-file", &target, "--only-show-errors"])?;
         let bytes = std::fs::read(&file.0).map_err(|e| format!("não foi possível ler a resposta do az rest: {e}"))?;
         let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("resposta inválida do az rest: {e}"))?;
         out.extend(v["value"].as_array().cloned().unwrap_or_default());
@@ -142,17 +219,17 @@ fn safe_segment(s: &str) -> bool {
 /// Lê, em paralelo, as listas das verificações pedidas; depois as regras de
 /// firewall dos Postgres com acesso público. Devolve (snapshot, erros,
 /// parciais): firewall não lido deixa só `postgres` parcial.
-pub fn collect(program: &Path, sub: &str, checks: &[String]) -> (Snapshot, Vec<String>, BTreeMap<String, String>) {
+pub fn collect(az: &Az, sub: &str, checks: &[String], now: u64) -> (Snapshot, Vec<String>, BTreeMap<String, String>) {
     let mut snap = Snapshot::default();
     let mut errors = Vec::new();
     let mut partial = BTreeMap::new();
     let handles: Vec<_> = checks
         .iter()
-        .map(|c| {
-            let (key, path, api) = source_for(c);
+        .filter_map(|c| source_for(c))
+        .map(|(key, path, api)| {
             let url = format!("/subscriptions/{sub}{path}?api-version={api}");
-            let program = program.to_path_buf();
-            thread::spawn(move || (key, get_all(&program, &url)))
+            let az = az.clone();
+            thread::spawn(move || (key, get_all(&az, &url)))
         })
         .collect();
     for h in handles {
@@ -172,7 +249,7 @@ pub fn collect(program: &Path, sub: &str, checks: &[String]) -> (Snapshot, Vec<S
             continue;
         }
         let url = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.DBforPostgreSQL/flexibleServers/{name}/firewallRules?api-version={POSTGRES_API}");
-        match get_all(program, &url) {
+        match get_all(az, &url) {
             Ok(rules) => {
                 snap.firewall.insert(server["id"].as_str().unwrap_or_default().to_string(), rules);
             }
@@ -181,19 +258,187 @@ pub fn collect(program: &Path, sub: &str, checks: &[String]) -> (Snapshot, Vec<S
             }
         }
     }
+    collect_vault_items(az, sub, &mut snap, &mut partial);
+    if checks.iter().any(|c| c == "custos") {
+        match collect_costs(az, sub, &snap, now) {
+            Ok((costs, notes)) => {
+                snap.costs = Some(costs);
+                snap.notes.extend(notes);
+            }
+            // Login vencido conta como erro (vira a dica de `az login`).
+            Err(e) if login_expired(&e) => errors.push(format!("custos: {e}")),
+            Err(e) => {
+                partial.insert("custos".into(), format!("Cost Management não respondeu: {e}"));
+            }
+        }
+    }
     (snap, errors, partial)
 }
 
+/// Segredos e chaves de cada cofre, pelo plano de gerenciamento (ARM): ele
+/// devolve nome e atributos (validade, ativo), nunca o valor.
+fn collect_vault_items(az: &Az, sub: &str, snap: &mut Snapshot, partial: &mut BTreeMap<String, String>) {
+    let vaults: Vec<Value> = snap.list("vaults").to_vec();
+    for vault in &vaults {
+        let (Some(rg), Some(name)) = (resource_group(vault), vault["name"].as_str()) else { continue };
+        if !safe_segment(&rg) || !safe_segment(name) {
+            partial.insert("keyvault".into(), format!("nome inesperado de cofre: {rg}/{name}"));
+            continue;
+        }
+        let base = format!("/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.KeyVault/vaults/{name}");
+        let mut items = Vec::new();
+        for (path, tipo) in [("secrets", "segredo"), ("keys", "chave")] {
+            match get_all(az, &format!("{base}/{path}?api-version={KEYVAULT_API}")) {
+                Ok(list) => items.extend(list.into_iter().map(|mut v| {
+                    v["_tipo"] = tipo.into();
+                    v
+                })),
+                Err(e) => {
+                    partial.insert("keyvault".into(), format!("{path} do cofre {name} não lidos: {e}"));
+                }
+            }
+        }
+        snap.vault_items.insert(vault["id"].as_str().unwrap_or_default().to_string(), items);
+    }
+}
+
+/// Consulta do Cost Management. É o único POST da auditoria: a API de
+/// consulta de custo só existe assim, mas só lê. A URL é montada aqui (com a
+/// assinatura conferida) e o corpo também; os agentes continuam sem POST
+/// (guarda do `az`, `REGRAS.md` 3b). Devolve (colunas, linhas).
+fn cost_query(az: &Az, sub: &str, body: &Value) -> Result<(Vec<String>, Vec<Value>), String> {
+    let file = crate::avisos::TempBody::new("az-cost", body.to_string().as_bytes())?;
+    let mut url = format!("/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version={COST_API}");
+    let mut columns = Vec::new();
+    let mut rows = Vec::new();
+    for _ in 0..MAX_PAGES {
+        let out = crate::avisos::TempBody::new("az-rest", b"")?;
+        let target = out.0.to_string_lossy().into_owned();
+        let body_arg = format!("@{}", file.0.display());
+        az.run(&["rest", "--method", "post", "--url", &url, "--body", &body_arg, "--output-file", &target, "--only-show-errors"])
+            .map_err(login_hint)?;
+        let bytes = std::fs::read(&out.0).map_err(|e| format!("não foi possível ler a resposta do az rest: {e}"))?;
+        let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("resposta inválida do Cost Management: {e}"))?;
+        let p = &v["properties"];
+        if columns.is_empty() {
+            columns = p["columns"].as_array().into_iter().flatten().map(|c| s(c, &["name"]).to_string()).collect();
+        }
+        rows.extend(p["rows"].as_array().cloned().unwrap_or_default());
+        match p["nextLink"].as_str().filter(|n| !n.is_empty()) {
+            Some(next) if next.starts_with("https://management.azure.com/") => url = next.to_string(),
+            Some(next) => return Err(format!("nextLink fora do Resource Manager recusado: {next}")),
+            None => return Ok((columns, rows)),
+        }
+    }
+    Err(format!("mais de {MAX_PAGES} páginas na consulta de custo: resultado cortado"))
+}
+
+/// Soma o custo das linhas por `key` (nome de coluna). Devolve (moeda, mapa).
+fn sum_by(columns: &[String], rows: &[Value], key: &str) -> (String, BTreeMap<String, f64>) {
+    let col = |names: &[&str]| columns.iter().position(|c| names.iter().any(|n| c.eq_ignore_ascii_case(n)));
+    let (Some(cost), Some(k)) = (col(&["Cost", "PreTaxCost", "CostUSD", "totalCost"]), col(&[key])) else {
+        return (String::new(), BTreeMap::new());
+    };
+    let currency = col(&["Currency"]);
+    let mut out: BTreeMap<String, f64> = BTreeMap::new();
+    let mut cur = String::new();
+    for r in rows {
+        let name = r[k].as_str().unwrap_or_default();
+        *out.entry(if name.is_empty() { "(sem grupo)".to_string() } else { name.to_string() }).or_default() += r[cost].as_f64().unwrap_or(0.0);
+        if let Some(c) = currency.and_then(|i| r[i].as_str()) {
+            cur = c.to_string();
+        }
+    }
+    (cur, out)
+}
+
+fn cost_body(timeframe: &str, period: Option<(u64, u64)>, group: &str, filter_ids: Option<&[String]>) -> Value {
+    let mut body = serde_json::json!({
+        "type": "ActualCost",
+        "timeframe": timeframe,
+        "dataset": {
+            "granularity": "None",
+            "aggregation": { "totalCost": { "name": "Cost", "function": "Sum" } },
+            "grouping": [{ "type": "Dimension", "name": group }],
+        },
+    });
+    if let Some((from, to)) = period {
+        body["timePeriod"] = serde_json::json!({ "from": crate::auditlog::iso(from), "to": crate::auditlog::iso(to) });
+    }
+    if let Some(ids) = filter_ids {
+        body["dataset"]["filter"] = serde_json::json!({ "dimensions": { "name": "ResourceId", "operator": "In", "values": ids } });
+    }
+    body
+}
+
+/// Custo deste mês e do anterior por grupo, custo dos recursos sem uso nos
+/// últimos 30 dias e reservas. Reservas sem permissão só viram nota.
+fn collect_costs(az: &Az, sub: &str, snap: &Snapshot, now: u64) -> Result<(Costs, Vec<String>), String> {
+    let mut costs = Costs::default();
+    let mut notes = Vec::new();
+    let (cols, rows) = cost_query(az, sub, &cost_body("MonthToDate", None, "ResourceGroupName", None))?;
+    let (cur, mtd) = sum_by(&cols, &rows, "ResourceGroupName");
+    costs.currency = cur;
+    costs.month_to_date = mtd;
+    let (cols, rows) = cost_query(az, sub, &cost_body("TheLastMonth", None, "ResourceGroupName", None))?;
+    let (cur, last) = sum_by(&cols, &rows, "ResourceGroupName");
+    if costs.currency.is_empty() {
+        costs.currency = cur;
+    }
+    costs.last_month = last;
+    let idle = idle_ids(snap);
+    if !idle.is_empty() {
+        let body = cost_body("Custom", Some((now.saturating_sub(30 * 86_400), now)), "ResourceId", Some(&idle));
+        match cost_query(az, sub, &body) {
+            Ok((cols, rows)) => costs.idle = sum_by(&cols, &rows, "ResourceId").1.into_iter().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect(),
+            Err(e) => notes.push(format!("custo dos recursos sem uso não lido: {e}")),
+        }
+    }
+    match get_all(az, &format!("/providers/Microsoft.Capacity/reservations?api-version={RESERVATIONS_API}")) {
+        Ok(list) => costs.reservations = list.into_iter().filter(|r| applies_to(r, sub)).collect(),
+        Err(e) => notes.push(format!("reservas não lidas (pedem leitura de reservas no tenant): {}", e.chars().take(160).collect::<String>())),
+    }
+    Ok((costs, notes))
+}
+
+/// Ids (minúsculos) dos discos e IPs sem uso: os mesmos que `discos` e
+/// `ips` apontam.
+fn idle_ids(snap: &Snapshot) -> Vec<String> {
+    let disks = snap.list("disks").iter().filter(|d| idle_disk(d));
+    let ips = snap.list("publicips").iter().filter(|ip| idle_ip(ip));
+    disks.chain(ips).filter_map(|v| v["id"].as_str()).map(|id| id.to_ascii_lowercase()).collect()
+}
+
+fn idle_disk(d: &Value) -> bool {
+    d["managedBy"].is_null() && s(&d["properties"], &["diskState"]) == "Unattached"
+}
+
+fn idle_ip(ip: &Value) -> bool {
+    ip["properties"]["ipConfiguration"].is_null() && ip["properties"]["natGateway"].is_null()
+}
+
+/// Reserva que vale para a assinatura: escopo compartilhado ou com ela
+/// entre os escopos aplicados.
+fn applies_to(r: &Value, sub: &str) -> bool {
+    let p = &r["properties"];
+    let mine = format!("/subscriptions/{}", sub.to_ascii_lowercase());
+    s(p, &["appliedScopeType"]) == "Shared"
+        || p["appliedScopes"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|a| a.to_ascii_lowercase().starts_with(&mine))
+        || s(p, &["appliedScopeProperties", "subscriptionId"]).eq_ignore_ascii_case(&mine)
+}
+
 pub fn audit(wanted: Option<&str>, checks: &[String], opts: Options) -> Result<Report, String> {
-    let program = az()?;
-    let (id, name) = subscription(&program, wanted)?;
-    let (snap, erros, partial) = collect(&program, &id, checks);
+    let az = Az::find()?;
+    let (id, name) = subscription(&az, wanted)?;
+    let (snap, erros, partial) = collect(&az, &id, checks, opts.now);
     // `az account list` responde do cache mesmo com o token vencido; aí
     // toda leitura falha igual. Um erro só, que diz o que fazer.
     if !erros.is_empty() && erros.len() == checks.len() && erros.iter().all(|e| login_expired(e)) {
         return Err(login_hint(erros[0].clone()));
     }
-    Ok(build_report(&name, checks, &snap, opts, erros, partial))
+    let mut r = build_report(&name, checks, &snap, opts, erros, partial);
+    r.observacoes.insert(0, az.login_note());
+    Ok(r)
 }
 
 pub fn build_report(sub_name: &str, checks: &[String], snap: &Snapshot, opts: Options, erros: Vec<String>, partial: BTreeMap<String, String>) -> Report {
@@ -205,18 +450,29 @@ pub fn build_report(sub_name: &str, checks: &[String], snap: &Snapshot, opts: Op
             "nsg" => achados.extend(check_nsgs(snap)),
             "postgres" => achados.extend(check_postgres(snap)),
             "storage" => achados.extend(check_storage(snap)),
+            "keyvault" => achados.extend(check_keyvault(snap, opts)),
+            "custos" => achados.extend(check_costs(snap, opts)),
             _ => {}
         }
+    }
+    if let Some(costs) = &snap.costs {
+        annotate_idle_cost(&mut achados, snap, costs);
     }
     achados.sort_by(|a, b| (a.severidade, &a.verificacao, &a.recurso).cmp(&(b.severidade, &b.verificacao, &b.recurso)));
     let mut resumo = BTreeMap::from([("P0".to_string(), 0), ("P1".to_string(), 0), ("P2".to_string(), 0)]);
     for f in &achados {
         *resumo.entry(format!("{:?}", f.severidade)).or_default() += 1;
     }
-    let mut observacoes = vec![
-        "custos (Cost Management) e reservas não verificados: só a configuração dos recursos".to_string(),
-        "o \"P0\" aqui fica para recurso fora do ar; exposição à Internet sai como P1".to_string(),
-    ];
+    let mut observacoes = Vec::new();
+    match &snap.costs {
+        Some(c) => observacoes.push(cost_summary(c, opts.now)),
+        None if !checks.iter().any(|c| c == "custos") => {
+            observacoes.push("custos (Cost Management) e reservas não verificados: só a configuração dos recursos (verificação custos)".to_string())
+        }
+        None => {}
+    }
+    observacoes.push("o \"P0\" aqui fica para recurso fora do ar; exposição à Internet sai como P1".to_string());
+    observacoes.extend(snap.notes.iter().cloned());
     observacoes.extend(partial.iter().map(|(c, why)| format!("verificação {c} parcial e fora da comparação entre rodadas: {why}")));
     Report {
         alvo: Alvo::Azure,
@@ -275,11 +531,8 @@ fn res(kind: &str, v: &Value) -> String {
 
 pub fn check_disks(snap: &Snapshot, opts: Options) -> Vec<Finding> {
     let mut out = Vec::new();
-    for d in snap.list("disks") {
+    for d in snap.list("disks").iter().filter(|d| idle_disk(d)) {
         let p = &d["properties"];
-        if !d["managedBy"].is_null() || s(p, &["diskState"]) != "Unattached" {
-            continue;
-        }
         let days = crate::auditlog::parse_iso(s(p, &["timeCreated"])).map(|t| opts.now.saturating_sub(t) / 86_400);
         out.push(finding(
             Severity::P2,
@@ -300,11 +553,8 @@ pub fn check_disks(snap: &Snapshot, opts: Options) -> Vec<Finding> {
 
 pub fn check_public_ips(snap: &Snapshot) -> Vec<Finding> {
     let mut out = Vec::new();
-    for ip in snap.list("publicips") {
+    for ip in snap.list("publicips").iter().filter(|ip| idle_ip(ip)) {
         let p = &ip["properties"];
-        if !p["ipConfiguration"].is_null() || !p["natGateway"].is_null() {
-            continue;
-        }
         out.push(finding(
             Severity::P2,
             "ips.sem-uso",
@@ -500,6 +750,375 @@ pub fn check_storage(snap: &Snapshot) -> Vec<Finding> {
     out
 }
 
+// --- Login só leitura ----------------------------------------------------------
+
+const AUTHZ_API: &str = "2022-04-01";
+
+/// Um papel atribuído à identidade: (nome, escopo, ações, ações de dados).
+pub type Role = (String, String, Vec<String>, Vec<String>);
+
+/// O que um papel permite além de ler: ações que não terminam em `/read`
+/// (`*`, `*/write`, `listKeys/action`...) e qualquer ação de dados que não
+/// seja leitura (ex.: ler o valor de um segredo). Vazio = só leitura.
+pub fn beyond_read(actions: &[String], data_actions: &[String]) -> Vec<String> {
+    let is_read = |a: &String| a.to_ascii_lowercase().ends_with("/read");
+    actions.iter().chain(data_actions).filter(|a| !is_read(a)).cloned().collect()
+}
+
+/// Veredito sobre os papéis: (só lê?, linhas para mostrar).
+pub fn assess_roles(roles: &[Role]) -> (bool, Vec<String>) {
+    let mut only_read = !roles.is_empty();
+    let mut lines = Vec::new();
+    for (name, scope, actions, data) in roles {
+        let extra = beyond_read(actions, data);
+        if extra.is_empty() {
+            lines.push(format!("  ok   {name} em {scope}: só leitura"));
+        } else {
+            only_read = false;
+            let shown: Vec<&str> = extra.iter().take(4).map(String::as_str).collect();
+            lines.push(format!("  NÃO  {name} em {scope}: permite {}{}", shown.join(", "), if extra.len() > 4 { ", ..." } else { "" }));
+        }
+    }
+    if roles.is_empty() {
+        lines.push("  nenhum papel encontrado nesta assinatura para a identidade".into());
+    }
+    (only_read, lines)
+}
+
+/// Decodifica o trecho do meio de um JWT (base64url, sem preenchimento).
+fn jwt_claims(token: &str) -> Option<Value> {
+    let payload = token.trim().split('.').nth(1)?;
+    let mut bits: u32 = 0;
+    let mut n = 0;
+    let mut out = Vec::new();
+    for c in payload.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(v);
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    serde_json::from_slice(&out).ok()
+}
+
+/// Papéis da identidade do login na assinatura, com o que cada um permite.
+/// O token só é lido aqui para saber o id (`oid`) da identidade: nunca é
+/// mostrado nem gravado.
+fn roles_of_login(az: &Az, sub: &str) -> Result<(String, Vec<Role>), String> {
+    let token = az.run(&["account", "get-access-token", "--query", "accessToken", "-o", "tsv", "--only-show-errors"]).map_err(login_hint)?;
+    let claims = jwt_claims(&String::from_utf8_lossy(&token)).ok_or("token do login em formato inesperado")?;
+    let oid = s(&claims, &["oid"]).to_string();
+    if oid.len() != 36 || !oid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("o token do login não traz o id da identidade (oid)".into());
+    }
+    let who = [&["upn"][..], &["unique_name"], &["appid"]].iter().map(|p| s(&claims, p)).find(|v| !v.is_empty()).unwrap_or(&oid).to_string();
+    let assignments = get_all(az, &format!("/subscriptions/{sub}/providers/Microsoft.Authorization/roleAssignments?api-version={AUTHZ_API}&$filter=assignedTo('{oid}')"))?;
+    let mut roles = Vec::new();
+    for a in &assignments {
+        let def = s(a, &["properties", "roleDefinitionId"]);
+        // O id vem do próprio ARM; só um caminho de definição de papel vira URL.
+        if !def.to_ascii_lowercase().contains("/providers/microsoft.authorization/roledefinitions/") || def.contains("..") {
+            continue;
+        }
+        let url = format!("{def}?api-version={AUTHZ_API}");
+        let out = az.run(&["rest", "--method", "get", "--url", &url, "--only-show-errors"])?;
+        let d: Value = serde_json::from_slice(&out).map_err(|e| format!("definição de papel inválida: {e}"))?;
+        let list = |key: &str| -> Vec<String> {
+            d["properties"]["permissions"].as_array().into_iter().flatten().flat_map(|p| p[key].as_array().cloned().unwrap_or_default()).filter_map(|v| v.as_str().map(String::from)).collect()
+        };
+        roles.push((s(&d, &["properties", "roleName"]).to_string(), s(a, &["properties", "scope"]).to_string(), list("actions"), list("dataActions")));
+    }
+    Ok((who, roles))
+}
+
+/// `colmeia-cli azure-leitura status`: há login só leitura? De quem? Os
+/// papéis dele só leem? Devolve (texto, tudo certo).
+pub fn reader_status() -> Result<(String, bool), String> {
+    let dir = reader_dir().map_err(|e| e.to_string())?;
+    let Some(config_dir) = reader_login() else {
+        return Ok((
+            format!(
+                "Login só leitura do Colmeia: não configurado ({}).\nA auditoria e os agentes do Azure usam o seu `az login`.\nPara configurar: colmeia-cli azure-leitura login (entre com uma conta ou service principal que só tenha o papel Reader)\n",
+                dir.display()
+            ),
+            false,
+        ));
+    };
+    let az = Az { program: az_program()?, config_dir: Some(config_dir) };
+    let (id, name) = subscription(&az, None)?;
+    let (who, roles) = roles_of_login(&az, &id)?;
+    let (ok, lines) = assess_roles(&roles);
+    let verdict = if ok {
+        "Só leitura: a auditoria e os agentes do Azure usam este login."
+    } else {
+        "ATENÇÃO: esta identidade pode fazer mais do que ler. Troque por uma só com o papel Reader (colmeia-cli azure-leitura sair e login de novo)."
+    };
+    Ok((
+        format!(
+            "Login só leitura do Colmeia: {who}\nAssinatura: {name} ({id})\nPapéis na assinatura (atribuição direta ou por grupo):\n{}\n{verdict}\n",
+            lines.join("\n")
+        ),
+        ok,
+    ))
+}
+
+/// `colmeia-cli azure-leitura login [-- <opções do az login>]`: roda o
+/// `az login` interativo com a pasta do Colmeia.
+pub fn reader_login_interactive(extra: &[String]) -> Result<(), String> {
+    let dir = reader_dir().map_err(|e| e.to_string())?;
+    crate::session::private_dir(&dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
+    let status = std::process::Command::new(az_program()?)
+        .arg("login")
+        .args(extra)
+        .env("AZURE_CONFIG_DIR", &dir)
+        .status()
+        .map_err(|e| format!("não foi possível executar o az login: {e}"))?;
+    if !status.success() {
+        return Err(format!("az login terminou com {status}"));
+    }
+    Ok(())
+}
+
+/// `colmeia-cli azure-leitura sair`: desfaz o login e apaga a pasta dele.
+pub fn reader_logout() -> Result<String, String> {
+    let dir = reader_dir().map_err(|e| e.to_string())?;
+    if !dir.exists() {
+        return Ok("Não há login só leitura configurado.".into());
+    }
+    // Só apaga a pasta que é dele (nome fixo dentro da pasta de dados).
+    if dir.file_name().and_then(|n| n.to_str()) != Some("azure-leitura") {
+        return Err(format!("pasta inesperada: {}", dir.display()));
+    }
+    if let Ok(program) = az_program() {
+        let _ = kube::run_env(&program, &["logout", "--only-show-errors"], &[("AZURE_CONFIG_DIR".into(), dir.display().to_string())], TIMEOUT);
+    }
+    std::fs::remove_dir_all(&dir).map_err(|e| format!("não foi possível apagar {}: {e}", dir.display()))?;
+    Ok("Login só leitura removido: a auditoria e os agentes do Azure voltam a usar o seu `az login`.".into())
+}
+
+/// Validade de um item do Key Vault: o ARM devolve `exp` em segundos Unix
+/// (às vezes como texto ISO). None: sem validade.
+fn expiry(attrs: &Value) -> Option<u64> {
+    attrs["exp"].as_u64().or_else(|| attrs["exp"].as_str().and_then(crate::auditlog::parse_iso))
+}
+
+/// Cofres sem proteção contra exclusão definitiva e segredos, chaves e
+/// certificados vencidos ou vencendo. Só a data é lida, nunca o valor.
+pub fn check_keyvault(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for vault in snap.list("vaults") {
+        let vname = s(vault, &["name"]);
+        let rg = resource_group(vault).unwrap_or_else(|| "?".into());
+        if vault["properties"]["enablePurgeProtection"] != true {
+            out.push(finding(
+                Severity::P2,
+                "keyvault.sem-protecao-purga",
+                "Key Vault sem proteção contra exclusão definitiva",
+                res("KeyVault", vault),
+                "enablePurgeProtection: desligado".into(),
+                "ligar a proteção (não dá para desligar depois): sem ela, um segredo apagado por engano ou por um invasor pode ser purgado antes de ser recuperado",
+            ));
+        }
+        let items = snap.vault_items.get(s(vault, &["id"])).map(Vec::as_slice).unwrap_or(&[]);
+        // Certificado cria um segredo e uma chave com o mesmo nome: conta uma vez só.
+        let certs: BTreeSet<&str> = items.iter().filter(|i| is_cert(i)).map(item_name).collect();
+        for item in items {
+            let attrs = &item["properties"]["attributes"];
+            let name = item_name(item);
+            if attrs["enabled"] == false || (item["_tipo"] == "chave" && certs.contains(name)) {
+                continue;
+            }
+            let Some(exp) = expiry(attrs) else { continue };
+            let (kind, label, vencido) = match (item["_tipo"].as_str(), is_cert(item)) {
+                (_, true) => ("KeyVaultCertificate", "Certificado", "vencido"),
+                (Some("chave"), _) => ("KeyVaultKey", "Chave", "vencida"),
+                _ => ("KeyVaultSecret", "Segredo", "vencido"),
+            };
+            let recurso = format!("{kind} {rg}/{vname}/{name}");
+            let quando = crate::auditlog::iso(exp);
+            if exp <= opts.now {
+                out.push(finding(
+                    Severity::P1,
+                    "keyvault.vencido",
+                    &format!("{label} do Key Vault {vencido}"),
+                    recurso,
+                    format!("venceu em {}", &quando[..10]),
+                    "se ainda é usado, o sistema que depende dele já falha ou vai falhar ao renovar a sessão: renovar; se não é usado, desativar",
+                ));
+                continue;
+            }
+            let days = (exp - opts.now) / 86_400;
+            let sev = match days {
+                d if d < 14 => Severity::P1,
+                d if d < 30 => Severity::P2,
+                _ => continue,
+            };
+            out.push(finding(
+                sev,
+                "keyvault.vencendo",
+                &format!("{label} do Key Vault vence em {days} dias"),
+                recurso,
+                format!("vence em {}", &quando[..10]),
+                "renovar antes do vencimento e conferir quem o usa (app registration, conexão, TLS): o vencimento derruba o serviço sem aviso",
+            ));
+        }
+    }
+    out
+}
+
+fn is_cert(item: &Value) -> bool {
+    item["_tipo"] == "segredo" && matches!(s(item, &["properties", "contentType"]), "application/x-pkcs12" | "application/x-pem-file")
+}
+
+/// Nome do item: último trecho do id (o `name` do ARM pode vir como `cofre/item`).
+fn item_name(item: &Value) -> &str {
+    s(item, &["id"]).rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or_else(|| s(item, &["name"]))
+}
+
+/// Dias decorridos no mês (contando hoje) e dias do mês, em UTC.
+fn month_progress(now: u64) -> (u32, u32) {
+    let (y, m, d, ..) = crate::auditlog::utc(now);
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    let first = |y: i64, m: u32| crate::auditlog::parse_iso(&format!("{y:04}-{m:02}-01T00:00:00Z")).unwrap_or(0);
+    (d, ((first(ny, nm) - first(y, m)) / 86_400) as u32)
+}
+
+/// A partir de quantos dias do mês a projeção do custo vale alguma coisa.
+const MIN_DAYS_FOR_PROJECTION: u32 = 5;
+/// Aumento projetado (sobre o mês passado) que vira achado.
+const COST_GROWTH: f64 = 1.3;
+/// Custo mensal abaixo do qual o aumento de um grupo não interessa.
+const MIN_GROUP_COST: f64 = 50.0;
+/// Uso de reserva (30 dias, %) abaixo do qual se paga por capacidade parada.
+const MIN_RESERVATION_USE: f64 = 80.0;
+
+/// Grupos com custo projetado bem acima do mês passado e reservas
+/// subutilizadas ou vencendo sem renovação.
+pub fn check_costs(snap: &Snapshot, opts: Options) -> Vec<Finding> {
+    let Some(c) = &snap.costs else { return vec![] };
+    let mut out = Vec::new();
+    let (day, days) = month_progress(opts.now);
+    if day >= MIN_DAYS_FOR_PROJECTION {
+        for (rg, mtd) in &c.month_to_date {
+            let last = c.last_month.get(rg).copied().unwrap_or(0.0);
+            let projected = mtd / f64::from(day) * f64::from(days);
+            if last >= MIN_GROUP_COST && projected >= last * COST_GROWTH {
+                out.push(finding(
+                    Severity::P2,
+                    "custos.aumento",
+                    "Custo do grupo subindo",
+                    format!("ResourceGroup {rg}"),
+                    format!(
+                        "mês passado {}; este mês até o dia {day}: {}, projeção {} (+{:.0}%)",
+                        money(last, &c.currency),
+                        money(*mtd, &c.currency),
+                        money(projected, &c.currency),
+                        (projected / last - 1.0) * 100.0
+                    ),
+                    "ver no Cost Management (análise de custo por recurso) o que entrou ou cresceu neste mês",
+                ));
+            }
+        }
+    }
+    for r in &c.reservations {
+        let p = &r["properties"];
+        let name = Some(s(p, &["displayName"])).filter(|n| !n.is_empty()).unwrap_or_else(|| s(r, &["name"]));
+        let recurso = format!("Reservation {name}");
+        if s(p, &["provisioningState"]).eq_ignore_ascii_case("Expired") {
+            continue;
+        }
+        let use30 = p["utilization"]["aggregates"].as_array().into_iter().flatten().find(|a| a["grain"].as_f64() == Some(30.0)).and_then(|a| a["value"].as_f64());
+        if let Some(u) = use30.filter(|u| *u < MIN_RESERVATION_USE) {
+            out.push(finding(
+                Severity::P2,
+                "custos.reserva-subutilizada",
+                "Reserva subutilizada",
+                recurso.clone(),
+                format!("uso de {u:.0}% nos últimos 30 dias ({})", s(p, &["reservedResourceType"])),
+                "a reserva é paga cheia: trocar o escopo, o tamanho (exchange) ou deixar de renovar",
+            ));
+        }
+        let expiry = crate::auditlog::parse_iso(s(p, &["expiryDateTime"]))
+            .or_else(|| crate::auditlog::parse_iso(&format!("{}T00:00:00Z", s(p, &["expiryDate"]))));
+        if let Some(exp) = expiry.filter(|e| *e > opts.now) {
+            let days = (exp - opts.now) / 86_400;
+            if days < 30 && p["renew"] != true {
+                out.push(finding(
+                    if days < 7 { Severity::P1 } else { Severity::P2 },
+                    "custos.reserva-vencendo",
+                    &format!("Reserva vence em {days} dias sem renovação"),
+                    recurso,
+                    format!("vence em {}, renovação automática desligada", &crate::auditlog::iso(exp)[..10]),
+                    "ao vencer, o recurso passa a ser cobrado pelo preço cheio: renovar ou ligar a renovação automática, se ainda for usado",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Acrescenta, nos achados de disco e IP sem uso, quanto custaram nos
+/// últimos 30 dias (mesmo recurso, mesma regra: a identidade não muda).
+fn annotate_idle_cost(achados: &mut [Finding], snap: &Snapshot, costs: &Costs) {
+    let by_res: HashMap<String, &str> = snap
+        .list("disks")
+        .iter()
+        .map(|d| (res("Disk", d), d))
+        .chain(snap.list("publicips").iter().map(|ip| (res("PublicIP", ip), ip)))
+        .map(|(r, v)| (r, s(v, &["id"])))
+        .collect();
+    for f in achados.iter_mut().filter(|f| matches!(f.regra.as_str(), "discos.nao-anexado" | "ips.sem-uso")) {
+        let Some(cost) = by_res.get(&f.recurso).and_then(|id| costs.idle.get(&id.to_ascii_lowercase())) else { continue };
+        f.evidencia = format!("{}; custou {} nos últimos 30 dias", f.evidencia, money(*cost, &costs.currency));
+    }
+}
+
+/// Resumo de custo do relatório: total do mês passado, deste mês até hoje,
+/// projeção e os maiores grupos.
+fn cost_summary(c: &Costs, now: u64) -> String {
+    let total = |m: &BTreeMap<String, f64>| m.values().sum::<f64>();
+    let (day, days) = month_progress(now);
+    let mtd = total(&c.month_to_date);
+    let mut top: Vec<(&String, &f64)> = c.month_to_date.iter().collect();
+    top.sort_by(|a, b| b.1.total_cmp(a.1));
+    let top: Vec<String> = top.iter().take(5).map(|(rg, v)| format!("{rg} {}", money(**v, &c.currency))).collect();
+    format!(
+        "custos: mês passado {}; este mês até o dia {day}: {} (projeção {}); maiores grupos: {}",
+        money(total(&c.last_month), &c.currency),
+        money(mtd, &c.currency),
+        money(if day > 0 { mtd / f64::from(day) * f64::from(days) } else { 0.0 }, &c.currency),
+        if top.is_empty() { "nenhum".to_string() } else { top.join(", ") }
+    )
+}
+
+/// `BRL 1.234,56`: separador de milhar e vírgula decimal, como no Brasil.
+fn money(v: f64, currency: &str) -> String {
+    let cents = (v * 100.0).round() as i64;
+    let (int, frac) = (cents.abs() / 100, cents.abs() % 100);
+    let digits = int.to_string();
+    let mut grouped = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(ch);
+    }
+    let sign = if cents < 0 { "-" } else { "" };
+    let cur = if currency.is_empty() { "" } else { " " };
+    format!("{currency}{cur}{sign}{grouped},{frac:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,20 +1244,21 @@ mod tests {
     fn relatorio_do_azure_tem_alvo_regras_e_parcial() {
         let s = snap(&[("disks", json!([])), ("postgres", json!([]))]);
         let partial = BTreeMap::from([("postgres".to_string(), "regras de firewall de pg não lidas: Forbidden".to_string())]);
-        let r = build_report("Cliente", &["discos".into(), "postgres".into()], &s, Options { now: NOW }, vec![], partial);
-        assert_eq!((r.alvo, r.contexto.as_str(), r.ambiente.as_str()), (Alvo::Azure, "Cliente", "Azure"));
+        let r = build_report("Assinatura-Prod", &["discos".into(), "postgres".into()], &s, Options { now: NOW }, vec![], partial);
+        assert_eq!((r.alvo, r.contexto.as_str(), r.ambiente.as_str()), (Alvo::Azure, "Assinatura-Prod", "Azure"));
         assert_eq!(r.parciais, ["postgres"]);
         assert!(r.observacoes.iter().any(|o| o.contains("custos")));
-        assert_eq!(crate::report::report_name(r.alvo, &r.contexto), "azure-cliente");
+        assert_eq!(crate::report::report_name(r.alvo, &r.contexto), "azure-assinatura-prod");
         let md = crate::report::markdown(&r);
-        assert!(md.starts_with("# Auditoria Azure: Cliente (Azure)"), "{md}");
+        assert!(md.starts_with("# Auditoria Azure: Assinatura-Prod (Azure)"), "{md}");
         assert!(crate::report::html(&r).contains("nenhum recurso do Azure foi alterado"));
         assert!(parse_checks(&json!(["discos", "nsg"])).is_ok());
         assert!(parse_checks(&json!(["chaves"])).unwrap_err().contains("não existe"));
-        for c in CHECKS {
-            let (_, path, api) = source_for(c);
+        for c in CHECKS.iter().filter(|c| **c != "custos") {
+            let (_, path, api) = source_for(c).unwrap();
             assert!(path.starts_with("/providers/Microsoft.") && api.len() == 10, "{c}");
         }
+        assert!(source_for("custos").is_none(), "custos usa a consulta do Cost Management, não uma lista");
     }
 
     #[test]
@@ -656,5 +1276,190 @@ mod tests {
         assert_eq!(resource_group(&json!({ "id": "/subscriptions/x/resourcegroups/rg2/providers/a" })).as_deref(), Some("rg2"));
         assert!(safe_segment("pg-app_01.(x)"));
         assert!(!safe_segment("a/../b") && !safe_segment("a&b") && !safe_segment(""));
+    }
+
+    const DAY: u64 = 86_400;
+
+    fn vault(rg: &str, name: &str, purge: bool) -> Value {
+        json!({ "id": id(rg, "Microsoft.KeyVault/vaults", name), "name": name, "properties": { "enablePurgeProtection": purge } })
+    }
+
+    fn kv_item(vault_id: &str, tipo: &str, name: &str, exp: Option<u64>, extra: Value) -> Value {
+        let path = if tipo == "chave" { "keys" } else { "secrets" };
+        let mut v = json!({ "id": format!("{vault_id}/{path}/{name}"), "name": name, "_tipo": tipo,
+                            "properties": { "attributes": { "enabled": true } } });
+        if let Some(e) = exp {
+            v["properties"]["attributes"]["exp"] = e.into();
+        }
+        if let Value::Object(m) = extra {
+            for (k, val) in m {
+                v["properties"][k] = val;
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn keyvault_vencido_vencendo_certificado_e_protecao_contra_purga() {
+        let cofre = vault("rg-app", "cofre-app", false);
+        let protegido = vault("rg-app", "cofre-seguro", true);
+        let vid = id("rg-app", "Microsoft.KeyVault/vaults", "cofre-app");
+        let pkcs = json!({ "contentType": "application/x-pkcs12" });
+        let mut s = snap(&[("vaults", json!([cofre, protegido]))]);
+        s.vault_items.insert(
+            vid.clone(),
+            vec![
+                kv_item(&vid, "segredo", "senha-banco", Some(NOW - DAY), json!({})),
+                kv_item(&vid, "segredo", "token-api", Some(NOW + 5 * DAY), json!({})),
+                kv_item(&vid, "segredo", "client-secret", Some(NOW + 20 * DAY), json!({})),
+                kv_item(&vid, "segredo", "longe", Some(NOW + 200 * DAY), json!({})),
+                kv_item(&vid, "segredo", "sem-validade", None, json!({})),
+                kv_item(&vid, "segredo", "tls-site", Some(NOW + 10 * DAY), pkcs),
+                // A chave do certificado tem o mesmo nome: não conta de novo.
+                kv_item(&vid, "chave", "tls-site", Some(NOW + 10 * DAY), json!({})),
+                kv_item(&vid, "chave", "assinatura", Some(NOW - 3 * DAY), json!({})),
+            ],
+        );
+        let mut desligado = kv_item(&vid, "segredo", "desligado", Some(NOW - DAY), json!({}));
+        desligado["properties"]["attributes"]["enabled"] = false.into();
+        s.vault_items.get_mut(&vid).unwrap().push(desligado);
+        let f = check_keyvault(&s, Options { now: NOW });
+        assert_eq!(
+            titles(&f),
+            [
+                (Severity::P2, "Key Vault sem proteção contra exclusão definitiva", "KeyVault rg-app/cofre-app"),
+                (Severity::P1, "Segredo do Key Vault vencido", "KeyVaultSecret rg-app/cofre-app/senha-banco"),
+                (Severity::P1, "Segredo do Key Vault vence em 5 dias", "KeyVaultSecret rg-app/cofre-app/token-api"),
+                (Severity::P2, "Segredo do Key Vault vence em 20 dias", "KeyVaultSecret rg-app/cofre-app/client-secret"),
+                (Severity::P1, "Certificado do Key Vault vence em 10 dias", "KeyVaultCertificate rg-app/cofre-app/tls-site"),
+                (Severity::P1, "Chave do Key Vault vencida", "KeyVaultKey rg-app/cofre-app/assinatura"),
+            ]
+        );
+        assert_eq!(f[1].evidencia, "venceu em 2026-10-15");
+        assert_eq!(f[1].regra, "keyvault.vencido");
+        assert_eq!(f[2].regra, f[3].regra, "P1 e P2 de validade: mesma regra, a identidade não muda quando a data se aproxima");
+        assert!(f.iter().all(|x| !x.evidencia.contains("value")), "nenhum valor de segredo no relatório");
+    }
+
+    #[test]
+    fn dinheiro_e_progresso_do_mes() {
+        assert_eq!(money(1234.567, "BRL"), "BRL 1.234,57");
+        assert_eq!(money(0.5, "USD"), "USD 0,50");
+        assert_eq!(money(1_000_000.0, "BRL"), "BRL 1.000.000,00");
+        assert_eq!(money(-12.3, ""), "-12,30");
+        assert_eq!(month_progress(NOW), (16, 31), "16 de outubro");
+        assert_eq!(month_progress(crate::auditlog::parse_iso("2028-02-29T10:00:00Z").unwrap()), (29, 29), "fevereiro bissexto");
+        assert_eq!(month_progress(crate::auditlog::parse_iso("2026-12-01T00:00:00Z").unwrap()), (1, 31), "dezembro vira o ano");
+    }
+
+    #[test]
+    fn consulta_de_custo_soma_por_coluna_e_monta_o_corpo() {
+        let cols: Vec<String> = ["Cost", "ResourceGroupName", "Currency"].iter().map(|c| c.to_string()).collect();
+        let rows = vec![json!([100.5, "rg-a", "BRL"]), json!([20.0, "rg-b", "BRL"]), json!([0.25, "rg-a", "BRL"]), json!([3.0, "", "BRL"])];
+        let (cur, by) = sum_by(&cols, &rows, "ResourceGroupName");
+        assert_eq!(cur, "BRL");
+        assert_eq!(by.get("rg-a"), Some(&100.75));
+        assert_eq!(by.get("(sem grupo)"), Some(&3.0));
+        assert!(sum_by(&["X".to_string()], &rows, "ResourceGroupName").1.is_empty(), "sem coluna de custo: nada");
+        let b = cost_body("Custom", Some((NOW - 30 * DAY, NOW)), "ResourceId", Some(&["/sub/x/disk".to_string()]));
+        assert_eq!(b["type"], "ActualCost");
+        assert_eq!(b["timePeriod"]["to"], "2026-10-16T00:00:00Z");
+        assert_eq!(b["dataset"]["filter"]["dimensions"]["values"][0], "/sub/x/disk");
+        assert!(cost_body("MonthToDate", None, "ResourceGroupName", None).get("timePeriod").is_none());
+    }
+
+    #[test]
+    fn custos_aumento_reservas_e_custo_dos_recursos_sem_uso() {
+        let disk = json!({ "id": id("RG-X", "Microsoft.Compute/disks", "orfao"), "name": "orfao", "managedBy": null, "sku": { "name": "Premium_LRS" },
+                           "properties": { "diskState": "Unattached", "diskSizeGB": 128, "timeCreated": "2026-01-01T00:00:00Z" } });
+        let reserva = |name: &str, scope: Value, use30: f64, expiry: &str, renew: bool| {
+            let mut r = json!({ "name": name, "properties": { "displayName": name, "reservedResourceType": "VirtualMachines", "expiryDateTime": expiry, "renew": renew,
+                    "utilization": { "aggregates": [{ "grain": 7.0, "grainUnit": "days", "value": 99.0 }, { "grain": 30.0, "grainUnit": "days", "value": use30 }] } } });
+            for (k, v) in scope.as_object().unwrap() {
+                r["properties"][k] = v.clone();
+            }
+            r
+        };
+        let mut s = snap(&[("disks", json!([disk]))]);
+        s.costs = Some(Costs {
+            currency: "BRL".into(),
+            last_month: BTreeMap::from([("rg-cresce".into(), 1000.0), ("rg-estavel".into(), 1000.0), ("rg-pequeno".into(), 10.0)]),
+            // Dia 16 de 31: 800 → projeção 1.550 (+55%); 500 → 968 (estável); 30 → 58 (pequeno demais).
+            month_to_date: BTreeMap::from([("rg-cresce".into(), 800.0), ("rg-estavel".into(), 500.0), ("rg-pequeno".into(), 30.0)]),
+            idle: HashMap::from([(id("RG-X", "Microsoft.Compute/disks", "orfao").to_ascii_lowercase(), 87.4)]),
+            reservations: vec![
+                reserva("vm-sobrando", json!({ "appliedScopeType": "Shared" }), 41.0, "2027-06-01T00:00:00Z", true),
+                reserva("vm-vencendo", json!({ "appliedScopeType": "Shared" }), 95.0, "2026-10-20T00:00:00Z", false),
+                reserva("vm-ok", json!({ "appliedScopeType": "Shared" }), 97.0, "2026-10-25T00:00:00Z", true),
+            ],
+        });
+        let r = build_report("Assinatura", &["discos".into(), "custos".into()], &s, Options { now: NOW }, vec![], BTreeMap::new());
+        let got: Vec<(Severity, &str, &str)> = r.achados.iter().map(|x| (x.severidade, x.regra.as_str(), x.recurso.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Severity::P1, "custos.reserva-vencendo", "Reservation vm-vencendo"),
+                (Severity::P2, "custos.reserva-subutilizada", "Reservation vm-sobrando"),
+                (Severity::P2, "custos.aumento", "ResourceGroup rg-cresce"),
+                (Severity::P2, "discos.nao-anexado", "Disk RG-X/orfao"),
+            ]
+        );
+        let get = |regra: &str| r.achados.iter().find(|x| x.regra == regra).unwrap();
+        assert_eq!(get("custos.aumento").evidencia, "mês passado BRL 1.000,00; este mês até o dia 16: BRL 800,00, projeção BRL 1.550,00 (+55%)");
+        assert!(get("discos.nao-anexado").evidencia.ends_with("; custou BRL 87,40 nos últimos 30 dias"), "{}", get("discos.nao-anexado").evidencia);
+        assert_eq!(get("custos.reserva-subutilizada").evidencia, "uso de 41% nos últimos 30 dias (VirtualMachines)");
+        let resumo = r.observacoes.iter().find(|o| o.starts_with("custos:")).unwrap();
+        assert!(resumo.contains("mês passado BRL 2.010,00") && resumo.contains("maiores grupos: rg-cresce BRL 800,00, rg-estavel BRL 500,00"), "{resumo}");
+        assert!(!r.observacoes.iter().any(|o| o.contains("não verificados")), "com custos pedidos, não diz que não verificou");
+    }
+
+    #[test]
+    fn papeis_que_so_leem_e_papeis_que_escrevem() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let reader: Role = ("Reader".into(), "/subscriptions/x".into(), v(&["*/read"]), vec![]);
+        let monitoring: Role = ("Monitoring Reader".into(), "/subscriptions/x".into(), v(&["*/read", "Microsoft.Support/*/Read"]), vec![]);
+        let contributor: Role = ("Contributor".into(), "/subscriptions/x".into(), v(&["*"]), vec![]);
+        let kv: Role = ("Key Vault Secrets User".into(), "/subscriptions/x/resourceGroups/rg".into(), vec![], v(&["Microsoft.KeyVault/vaults/secrets/getSecret/action"]));
+        let storage_keys: Role = ("Custom".into(), "/subscriptions/x".into(), v(&["Microsoft.Storage/storageAccounts/listKeys/action"]), vec![]);
+        assert!(beyond_read(&reader.2, &reader.3).is_empty());
+        assert!(assess_roles(&[reader.clone(), monitoring]).0, "várias leituras: só leitura");
+        for bad in [contributor, kv, storage_keys] {
+            let (ok, lines) = assess_roles(&[reader.clone(), bad.clone()]);
+            assert!(!ok, "{} deveria reprovar", bad.0);
+            assert!(lines.iter().any(|l| l.contains("NÃO") && l.contains(&bad.0)), "{lines:?}");
+        }
+        let (ok, lines) = assess_roles(&[]);
+        assert!(!ok && lines[0].contains("nenhum papel"), "sem papel não é 'só leitura' confirmado");
+    }
+
+    #[test]
+    fn id_da_identidade_vem_do_token_sem_mostrar_o_token() {
+        let payload = "eyJvaWQiOiIxMTExMTExMS0yMjIyLTMzMzMtNDQ0NC01NTU1NTU1NTU1NTUiLCJ1cG4iOiJsZWl0b3JAZW1wcmVzYS5jb20iLCJuYW1lIjoiQcOnw6NvIn0";
+        let c = jwt_claims(&format!("cabecalho.{payload}.assinatura\n")).unwrap();
+        assert_eq!(c["oid"], "11111111-2222-3333-4444-555555555555");
+        assert_eq!(c["upn"], "leitor@empresa.com");
+        assert_eq!(c["name"], "Ação", "UTF-8 do token");
+        assert!(jwt_claims("sem-pontos").is_none());
+        assert!(jwt_claims("a.!!!.c").is_none());
+    }
+
+    #[test]
+    fn login_so_leitura_entra_no_ambiente_do_az() {
+        let user = Az { program: "az".into(), config_dir: None };
+        assert!(user.env().is_empty());
+        assert!(user.login_note().contains("o seu `az login`"));
+        let reader = Az { program: "az".into(), config_dir: Some(PathBuf::from("/dados/azure-leitura")) };
+        assert_eq!(reader.env(), [("AZURE_CONFIG_DIR".to_string(), PathBuf::from("/dados/azure-leitura").display().to_string())]);
+        assert!(reader.login_note().contains("identidade só leitura"));
+    }
+
+    #[test]
+    fn reserva_vale_para_a_assinatura_pelo_escopo() {
+        let sub = "f01fd13a-0000-0000-0000-000000000000";
+        let r = |p: Value| json!({ "properties": p });
+        assert!(applies_to(&r(json!({ "appliedScopeType": "Shared" })), sub));
+        assert!(applies_to(&r(json!({ "appliedScopeType": "Single", "appliedScopes": [format!("/subscriptions/{}", sub.to_uppercase())] })), sub));
+        assert!(applies_to(&r(json!({ "appliedScopeType": "Single", "appliedScopes": [format!("/subscriptions/{sub}/resourceGroups/rg")] })), sub));
+        assert!(!applies_to(&r(json!({ "appliedScopeType": "Single", "appliedScopes": ["/subscriptions/outra"] })), sub));
     }
 }

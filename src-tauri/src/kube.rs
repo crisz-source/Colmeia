@@ -28,9 +28,16 @@ pub fn kubectl() -> Result<PathBuf, String> {
 /// Roda `program args` e devolve o stdout. Erro traz o stderr do programa
 /// (ex.: "Forbidden", "connection refused"). Serve ao kubectl e ao `az`.
 pub fn run(program: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
+    run_env(program, args, &[], timeout)
+}
+
+/// `run` com variáveis de ambiente a mais (ex.: o `AZURE_CONFIG_DIR` do
+/// login só leitura do Colmeia).
+pub fn run_env(program: &Path, args: &[&str], env: &[(String, String)], timeout: Duration) -> Result<Vec<u8>, String> {
     let tool = program.file_stem().and_then(|s| s.to_str()).unwrap_or("programa");
     let mut child = crate::app::no_console(&mut Command::new(program))
         .args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

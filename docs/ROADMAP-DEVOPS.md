@@ -9,8 +9,7 @@
 > Mudança em relação ao texto abaixo, pela documentação oficial do Claude
 > Code: o modo `plan` **não** é um perfil de leitura (comandos que não são
 > da lista interna pedem aprovação ou vão ao classificador); o perfil
-> leitura usa o modo `dontAsk`. A seção "Cuidados no APP" continua valendo
-> até o usuário somente leitura existir em cada cluster.
+> leitura usa o modo `dontAsk`.
 
 > **Situação (2026-10-17, F13):** fechadas as lacunas que tiravam o
 > diferencial: regra estável nos achados, verificações de Traefik,
@@ -20,6 +19,12 @@
 > [DEVOPS.md](DEVOPS.md) e `docs/worklog/2026-10-17-f13-diferencial-infra.md`.
 > Faltam: custos do Azure, validação no HML com a permissão nova e os
 > playbooks na PROD (o acesso só leitura da PROD existe desde 2026-10-17).
+
+> **Situação (2026-10-18, v0.5.0):** verificação `gitops` (Argo CD e Flux)
+> no Kubernetes; `keyvault` (validades, sem ler valores) e `custos` (Cost
+> Management e reservas) no Azure; login do Azure só leitura e separado do
+> usuário (`colmeia-cli azure-leitura`), com conferência dos papéis; build e
+> testes automáticos no GitHub Actions. Ver `docs/worklog/2026-10-18-v0.5.0.md`.
 
 O texto abaixo é o plano original (2026-10-16). Na época, o Colmeia era
 genérico: abria agentes e mostrava o trabalho deles. Para virar uma
@@ -40,7 +45,7 @@ Para infraestrutura isso não basta.
 | ✅ Usuário somente leitura no cluster (recomendação; YAML em `docs/k8s/colmeia-leitura.yaml`) | ServiceAccount com RBAC só de leitura, usada no kubeconfig dos agentes | a proteção mais forte: mesmo que tudo falhe, o cluster recusa a escrita |
 | ✅ Ambiente visível | aba e cabeçalho do painel vermelhos com "PROD" e verdes com "HML" | evita confundir ambientes no grid |
 | ✅ Registro de auditoria dos agentes | log de cada comando que cada agente executou (o hook PreToolUse já traz isso) | rastreabilidade: quem fez o quê, quando e onde. Importante no setor público |
-| ✅ Alerta de credenciais na pasta | antes de abrir agentes, avisa se a pasta tem chaves (\*key\*, \*.pem, id_rsa, .env) | o caso do app-manager-prod-key em chave_azure |
+| ✅ Alerta de credenciais na pasta | antes de abrir agentes, avisa se a pasta tem chaves (\*key\*, \*.pem, id_rsa, .env) | ex.: uma chave privada de produção esquecida na pasta de trabalho |
 
 ## 2. Ferramentas de infraestrutura
 
@@ -48,14 +53,14 @@ Para infraestrutura isso não basta.
 |---|---|
 | ✅ Auditoria de Kubernetes no MCP | verificações prontas e somente leitura: pods com problema, requests contra uso real, segurança dos pods, certificados, rede, disponibilidade (PDB, réplica única, concentração num nó), comparação entre contextos |
 | ✅ Playbooks prontos | botões na barra lateral que montam a orquestração inteira: "Auditar cluster", "Investigar incidente", "Comparar PROD × HML", "Certificados que vencem". Você escolhe o contexto e o Colmeia abre os agentes certos |
-| ✅ Azure (2026-10-17; `colmeia auditar-azure` e `azure_audit`; custos e reservas ainda não) | discos órfãos, IPs sem uso, NSGs abertos, Postgres e storage expostos |
+| ✅ Azure (2026-10-17; `colmeia auditar-azure` e `azure_audit`; Key Vault, custos e reservas em 2026-10-18) | discos órfãos, IPs sem uso, NSGs abertos, Postgres e storage expostos, segredos e chaves vencendo, custo subindo, reservas subutilizadas ou vencendo |
 | ✅ Playbook "Auditar Azure" (2026-10-17, F14) | botão sem cluster; até 3 agentes de `az` só leitura presos à assinatura (guarda: `list`/`show`/`rest` GET com `--subscription`; sem escrita, chaves, segredos nem `kubectl`) |
 
 Decisões já tomadas para a auditoria de Kubernetes:
 - Escopo: **só Kubernetes**.
 - Fica **dentro do `colmeia mcp`** (mesmo executável, mesmo "Conectar"), ao lado das ferramentas de orquestração; as de auditoria rodam no próprio `colmeia mcp` (funcionam com o app fechado).
 - Somente leitura (lista fixa de `get/describe/top`), `--context` obrigatório, conteúdo de Secrets nunca lido, timeout e limite de tamanho, achados estruturados (severidade, recurso, evidência, recomendação).
-- Validação: decidida em 2026-10-16 pelo cluster local do Rancher Desktop (Windows). Falta rodar contra o HML somente leitura (`aks-app-hml-admin`).
+- Validação: decidida em 2026-10-16 pelo cluster local do Rancher Desktop (Windows). Depois rodada contra clusters reais com o usuário somente leitura.
 
 ## 3. Resultados que viram relatório e histórico
 
@@ -74,31 +79,22 @@ Decisões já tomadas para a auditoria de Kubernetes:
 
 Cada etapa é do tamanho das fases já feitas (F2, F3...), com testes e worklog.
 
-## Onde ajudaria no APP
+## Exemplos de uso
 
 | Uso | Como |
 |---|---|
-| **Auditorias periódicas em paralelo** | um agente por área, em modo somente leitura: `aks` (versões, upgrade travado pelo lock no MC RG, nós, requests × uso), `opensearch` (co-locação, discos P20 sobrando, certificados que vencem juntos em 09/2027, audit flood), `rabbitmq` (1.027 filas, consumers sem tráfego, polling dos 183 tribunais, filas mortas), `postgres` (firewall exposto, storage P15, reserva, backups), `custos` (Cost API, discos órfãos, IPs ociosos, reservas), `seguranca` (TLS `*.exemplo.org` vence em 22/04/2027, segredos, PAT em `.git/config`, Alertmanager sem receiver). O orquestrador junta num relatório P0/P1/P2 |
-| **Incidentes: várias hipóteses ao mesmo tempo** | um agente nos logs (OpenSearch/Logstash), um na fila (RabbitMQ, consumers do SIATU), um no banco (conexões, Resource Health), um nos pods/nós, um nos deploys recentes. Tempo até a causa = a frente mais lenta, não a soma |
-| **PROD × HML** | um agente por componente (php-workers, filas, ConfigMaps, imagens, HPA, NetworkPolicy) compara os dois clusters |
-| **Integrações com tribunais** | um agente por tribunal/integração (eproc, PJe TJMG) confere cron, fila, consumer e últimas mensagens |
-| **Mudanças em vários charts (HML, com worktree)** | requests/limits nos 42 pods sem request, anti-affinity/PDB no OpenSearch, ajuste do `messenger.yaml` (polling dos 183 tribunais); um agente por chart, cada um num branch |
-| **Documentação** | atualizar `DOCUMENTACAO_INFRA_AZURE.md` / `DOCUMENTACAO_INFRA_APP.md`, um agente por seção, coletando ao vivo |
+| **Auditorias periódicas** | `colmeia auditar` agendado toda semana, com aviso no Teams só do que é novo ou piorou; no Azure, `auditar-azure` com custos e validades |
+| **Incidentes: várias hipóteses ao mesmo tempo** | o playbook Investigar incidente abre um agente por hipótese (logs, fila, banco, pods e nós, deploys recentes), todos só leitura. Tempo até a causa = a frente mais lenta, não a soma |
+| **PROD × HML** | o playbook Comparar ambientes: um agente por componente (workloads, ConfigMaps, imagens, HPA, NetworkPolicy) explica as diferenças que importam |
+| **Integrações externas** | um agente por integração confere cron, fila, consumer e as últimas mensagens |
+| **Mudanças em vários charts (HML, com worktree)** | requests/limits, PDB e anti-affinity: um agente por chart, cada um num branch, e a correção vai para o Git |
+| **Documentação da infraestrutura** | um agente por seção, coletando ao vivo e só lendo |
 
-### Cuidados no APP (até a etapa 1 existir)
-- PROD sempre em modo `plan` (somente leitura), com `kubectl --context <nome>` explícito e proibição de `use-context` (o kubeconfig é compartilhado entre os agentes).
-- Nenhuma credencial na pasta onde os agentes rodam.
-- Desligar o "auto mode" (Shift+Tab) quando os agentes puderem tocar em algo da PROD.
-- Cota: 6 agentes consomem bem mais que uma sessão; no plano Pro, 3–4 por rodada.
-
-### Prompt de exemplo (HML, somente leitura)
+### Prompt de exemplo (pelo MCP, só leitura)
 ```
-Usando o Colmeia, abra 4 agentes em permission_mode "plan" para auditar o cluster
-de HML (contexto aks-app-hml-admin). Regras para todos: sempre
-"kubectl --context aks-app-hml-admin", nunca "config use-context", e só leitura.
-1. "workloads": pods com problema, restarts, OOM, pods sem requests.
-2. "opensearch": distribuição dos pods por nó, PDB/anti-affinity, uso de disco, certificados.
-3. "rabbitmq": filas sem consumer, consumers sem tráfego, filas com mensagens paradas.
-4. "rede": Services sem endpoints, Ingress, NetworkPolicies (lembre que o HML não tem engine de policy).
-Cada um termina com: problema | evidência | sugestão. Depois junte num relatório priorizado.
+Usando o Colmeia, rode k8s_audit no contexto aks-hml-leitura. Depois abra um
+agente por grupo de achados P0/P1 (kube_context aks-hml-leitura, profile leitura),
+no máximo 4, para confirmar a causa com evidência. Cada um termina com:
+problema | evidência | correção sugerida (no Git, se o recurso é do Argo CD).
+Junte num relatório priorizado.
 ```

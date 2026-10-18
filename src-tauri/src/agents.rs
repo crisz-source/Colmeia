@@ -125,7 +125,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
     let envs = policy::load_environments();
     let default_profile = parse_profile(args.profile.as_deref())?;
     let mut known_contexts: Option<Vec<String>> = None;
-    let mut az_program: Option<PathBuf> = None;
+    let mut az: Option<crate::azure::Az> = None;
 
     // Resolve tudo antes de abrir qualquer painel: um erro no 4º agente não
     // pode deixar 3 abertos pela metade.
@@ -155,10 +155,10 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, orchestrator: Option<&str
                 if requested.is_some_and(|p| p != Profile::Leitura) {
                     return Err(format!("agente {}: agentes do Azure só existem no perfil leitura", i + 1));
                 }
-                if az_program.is_none() {
-                    az_program = Some(crate::azure::az()?);
+                if az.is_none() {
+                    az = Some(crate::azure::Az::find()?);
                 }
-                let (id, name) = crate::azure::subscription(az_program.as_deref().unwrap_or(Path::new("az")), Some(sub))
+                let (id, name) = crate::azure::subscription(az.as_ref().expect("az acabou de ser lido"), Some(sub))
                     .map_err(|e| format!("agente {}: {e}", i + 1))?;
                 Some(AzureBinding { subscription: id, name })
             }

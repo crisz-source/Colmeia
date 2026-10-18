@@ -259,6 +259,11 @@ impl App {
                         ("COLMEIA_PROFILE".to_string(), Profile::Leitura.as_str().to_string()),
                         ("COLMEIA_ENV".to_string(), "AZURE".to_string()),
                     ]);
+                    // Login só leitura do Colmeia, se configurado: o agente
+                    // não usa o `az login` do usuário (que pode escrever).
+                    if let Some(dir) = crate::azure::reader_login() {
+                        env.push(("AZURE_CONFIG_DIR".to_string(), dir.display().to_string()));
+                    }
                     Some(file)
                 }
                 None => None,

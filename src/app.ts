@@ -61,6 +61,8 @@ const state = {
   kubeError: null as string | null,
   /** Cluster dos terminais abertos pela interface (null: nenhum). */
   kube: null as { context: string; profile: Profile } | null,
+  /** O Azure usa o login só leitura do Colmeia (null: ainda não lido). */
+  azureDedicated: null as boolean | null,
 };
 
 let msgTimer = 0;
@@ -292,11 +294,15 @@ function renderOps(): void {
   document.querySelectorAll<HTMLButtonElement>("#playbooks [data-pb]").forEach((b) => (b.disabled = !ctx && !("semCluster" in b.dataset)));
   const others = state.contexts.filter((c) => c.name !== ctx);
   $<HTMLSelectElement>("#pb-outro").replaceChildren(...others.map((c) => new Option(`${c.name} · ${c.env.toUpperCase()}`, c.name)));
+  const azureLogin =
+    state.azureDedicated === true
+      ? "Auditar Azure usa o login só leitura do Colmeia."
+      : "Auditar Azure usa o seu az login (para um login só leitura: colmeia-cli azure-leitura login).";
   $("#ops-hint").textContent = ctx
     ? `Abre um Claude que coordena agentes só de leitura em ${ctx}; ele mesmo não toca no cluster.`
     : state.contexts.length
-      ? "Escolha um cluster acima para usar os playbooks. Auditar Azure usa a assinatura do az login."
-      : "Nenhum contexto do kubectl encontrado. Auditar Azure usa a assinatura do az login.";
+      ? `Escolha um cluster acima para usar os playbooks. ${azureLogin}`
+      : `Nenhum contexto do kubectl encontrado. ${azureLogin}`;
   if (!ctx) {
     $("#pb-incidente").hidden = true;
     $("#pb-comparar").hidden = true;
@@ -658,6 +664,12 @@ export async function runMain(): Promise<void> {
   onChange();
   void refreshMcp();
   void loadContexts();
+  void invoke<{ dedicado: boolean }>("azure_login")
+    .then((r) => {
+      state.azureDedicated = r.dedicado;
+      renderOps();
+    })
+    .catch(() => undefined);
   if (workspace.count === 0) void offerRestore();
 }
 
