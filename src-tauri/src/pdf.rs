@@ -92,10 +92,13 @@ fn print(program: &Path, page: &Path, profile: &Path, out: &Path) -> Result<(), 
     let tail = |errors: thread::JoinHandle<Vec<u8>>| -> String {
         let text = String::from_utf8_lossy(&errors.join().unwrap_or_default()).to_string();
         let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        if lines.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", lines[lines.len().saturating_sub(2)..].join(" | "))
+        // A linha FATAL/ERROR do Chromium diz o motivo; quando ele trava, o fim
+        // do stderr é só o rodapé do despejo de pilha ("[end of stack trace]").
+        let cause = lines.iter().find(|l| l.contains("FATAL")).or_else(|| lines.iter().find(|l| l.contains("ERROR")));
+        match cause {
+            Some(l) => format!(": {}", l.chars().take(300).collect::<String>()),
+            None if lines.is_empty() => String::new(),
+            None => format!(": {}", lines[lines.len().saturating_sub(2)..].join(" | ")),
         }
     };
     let deadline = Instant::now() + TIMEOUT;

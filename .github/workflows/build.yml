@@ -95,38 +95,6 @@ jobs:
           "WebView2 Runtime $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
-      - name: "Diagnóstico: o app abre sozinho com a porta de depuração?"
-        # O teste via driver falhava com "DevToolsActivePort file doesn't
-        # exist" e o driver não registra nada: isto mostra se o problema é o
-        # app (não abre, morre) ou a ligação com o driver.
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $env:COLMEIA_INSTANCE = 'diag'
-          $env:COLMEIA_DATA_DIR = "$env:RUNNER_TEMP\diag-data"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
-          $p = Start-Process target\debug\colmeia.exe -PassThru -RedirectStandardOutput diag-out.txt -RedirectStandardError diag-err.txt
-          Start-Sleep -Seconds 20
-          "vivo depois de 20 s: $(-not $p.HasExited)  código: $($p.ExitCode)"
-          try { (Invoke-WebRequest http://127.0.0.1:9333/json/version -UseBasicParsing -TimeoutSec 5).Content } catch { "porta 9333 sem resposta: $_" }
-          # A opção chega ao WebView2? (linha de comando do processo principal)
-          $wv = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
-          $wv | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object {
-            "webview2 principal pid $($_.ProcessId): remote-debugging-port na linha de comando = $($_.CommandLine -match 'remote-debugging-port')"
-            ($_.CommandLine -split ' --') | Where-Object { $_ -match 'remote|user-data-dir|enable-features|disable-features' } | ForEach-Object { "  --$_" }
-          }
-          # O arquivo que o driver diz não existir, e as portas em que o WebView2 escuta
-          Get-ChildItem "$env:LOCALAPPDATA\dev.colmeia.app\EBWebView" -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object { "DevToolsActivePort: $(Get-Content $_.FullName -Raw)" }
-          $pids = @($wv.ProcessId)
-          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } | Format-Table LocalAddress, LocalPort, OwningProcess -AutoSize | Out-String
-          # Política do Edge/WebView2 que possa bloquear a depuração remota
-          foreach ($k in 'HKLM:\SOFTWARE\Policies\Microsoft\Edge', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge', 'HKCU:\SOFTWARE\Policies\Microsoft\Edge\WebView2') {
-            if (Test-Path $k) { "politica $k"; Get-ItemProperty $k | Select-Object * -ExcludeProperty PS* | Format-List | Out-String }
-          }
-          Get-ChildItem env: | Where-Object Name -like 'WEBVIEW2*' | Format-Table Name, Value -AutoSize | Out-String
-          "--- stdout"; Get-Content diag-out.txt -ErrorAction SilentlyContinue | Select-Object -Last 30
-          "--- stderr"; Get-Content diag-err.txt -ErrorAction SilentlyContinue | Select-Object -Last 30
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
       - name: Teste de interface (WebDriver)
         shell: pwsh
         env:
