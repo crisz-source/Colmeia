@@ -77,7 +77,14 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
   e do **Azure** (`azure_audit`), pelo MCP ou por `colmeia-cli auditar` /
   `auditar-azure`. Relatório em Markdown e PDF em `colmeia-relatorios/`,
   comparado à rodada anterior por uma regra fixa por problema; recurso sem
-  permissão de leitura deixa só aquela verificação parcial.
+  permissão de leitura deixa só aquela verificação parcial. No cluster,
+  inclusive **GitOps** (Argo CD e Flux fora de sincronia, com erro ou
+  desfazendo mudança manual); no Azure, **Key Vault** (validades, sem ler
+  valores) e **custos** (custo subindo, reservas paradas ou vencendo,
+  quanto custam os recursos sem uso).
+- **Login do Azure só leitura** (`colmeia-cli azure-leitura login`),
+  separado do seu: a auditoria e os agentes do Azure passam a usá-lo, e o
+  Colmeia confere se os papéis da identidade só leem.
 - **Aviso por Teams ou e-mail** da auditoria agendada, só quando aparece
   P0/P1 novo ou que piorou.
 - **Playbooks** (Auditar, Incidente, Comparar, Certificados, **Auditar Azure**)

@@ -793,7 +793,11 @@ pub type Role = (String, String, Vec<String>, Vec<String>);
 /// (`*`, `*/write`, `listKeys/action`...) e qualquer ação de dados que não
 /// seja leitura (ex.: ler o valor de um segredo). Vazio = só leitura.
 pub fn beyond_read(actions: &[String], data_actions: &[String]) -> Vec<String> {
-    let is_read = |a: &String| a.to_ascii_lowercase().ends_with("/read");
+    // `readMetadata/action` (Key Vault) lê só nome e atributos, como um GET.
+    let is_read = |a: &String| {
+        let a = a.to_ascii_lowercase();
+        a.ends_with("/read") || a.ends_with("/readmetadata/action")
+    };
     actions.iter().chain(data_actions).filter(|a| !is_read(a)).cloned().collect()
 }
 
@@ -1528,6 +1532,15 @@ mod tests {
         }
         let (ok, lines) = assess_roles(&[]);
         assert!(!ok && lines[0].contains("nenhum papel"), "sem papel não é 'só leitura' confirmado");
+        // Definição real do "Key Vault Reader" (az role definition list): o
+        // readMetadata é leitura, mas o papel também cria alertas e chamados.
+        let kv_reader: Role = (
+            "Key Vault Reader".into(),
+            "/subscriptions/x".into(),
+            v(&["Microsoft.Authorization/*/read", "Microsoft.Insights/alertRules/*", "Microsoft.Resources/subscriptions/resourceGroups/read", "Microsoft.Support/*", "Microsoft.KeyVault/vaults/*/read"]),
+            v(&["Microsoft.KeyVault/vaults/*/read", "Microsoft.KeyVault/vaults/secrets/readMetadata/action"]),
+        );
+        assert_eq!(beyond_read(&kv_reader.2, &kv_reader.3), ["Microsoft.Insights/alertRules/*", "Microsoft.Support/*"]);
     }
 
     #[test]
