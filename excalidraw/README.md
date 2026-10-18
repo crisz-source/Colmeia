@@ -23,3 +23,4 @@ fazer um novo: edite a seção DIAGRAMA do `gerar_NN_*.py` correspondente e rode
 | `14-azure-acento.excalidraw` | `gerar_14_azure_acento.py` | Bug na primeira auditoria Azure real: tag com acento chegava em cp1252 pelo stdout do `az`; correção com `--output-file` |
 | `15-auditar-azure.excalidraw` | `gerar_15_auditar_azure.py` | O que o `auditar-azure` faz: quem chama (CLI/MCP), só leitura pelo `az`, as 5 verificações (discos, IPs, NSG, Postgres, storage) e uma rodada |
 | `16-playbook-azure.excalidraw` | `gerar_16_playbook_azure.py` | F14: playbook Auditar Azure: você clica, o orquestrador audita, até 3 agentes investigam só lendo, o porteiro (guarda do az) confere cada comando, resumo com a correção sugerida |
+| `17-interface-nova.excalidraw` | `gerar_17_interface_nova.py` | Tela nova: operar à esquerda, grid com barra de ferramentas (layouts, esconder barras, tema) e + nas abas no meio, projetos à direita; aviso do Windows quando um agente precisa de você |

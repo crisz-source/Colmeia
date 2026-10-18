@@ -72,6 +72,10 @@ const tabIds = () => js("return [...new Set([...document.querySelectorAll('[data
 const textOf = (id) => js(`return document.querySelector('[data-pane-host="${id}"] .xterm-rows')?.textContent ?? ''`);
 const badgeOf = (id) => js(`return document.querySelector('[data-pane-tab="${id}"] .badge')?.dataset.state ?? null`);
 const msg = () => js("return document.querySelector('#msg').textContent");
+/** A mesma linha em todos os painéis do grid, pelo comando do backend. */
+const sendLineToAll = async (text) => {
+  for (const id of await tabIds()) await js(`return window.__TAURI_INTERNALS__.invoke("send_line", { id: ${id}, text: ${JSON.stringify(text)} }).then(() => true)`);
+};
 const typeInPane = async (id, text) => {
   await click(`[data-pane-host="${id}"] .xterm-screen`);
   await wd("POST", s(`/element/${await find(`[data-pane-host="${id}"] .xterm-helper-textarea`)}/value`), { text });
@@ -140,7 +144,7 @@ let userShell, userClaude, agents;
 try {
   await check("abre vazio, com shells e 'não conectado'", async () => {
     await until("estado vazio", () => js("return !!document.querySelector('.empty-state button')"));
-    await until("shells", () => js("return document.querySelectorAll('#shells button').length > 0"));
+    await until("shells", () => js("return document.querySelectorAll('#launch [data-kind=shell]').length > 0"));
     await until("status da conexão", async () => (await js("return document.querySelector('#connect-sub').textContent")) === "não conectado");
     await shot("01-vazio");
   });
@@ -159,7 +163,7 @@ try {
   });
 
   await check("preset 2×2 completa até 4, em grid de tamanhos iguais", async () => {
-    await click('#layouts [data-n="2"]');
+    await click('#layouts [data-layout="2x2"]');
     await until("4 abas", async () => (await tabIds()).length === 4);
     await sleep(400);
     const rects = await js(
@@ -174,9 +178,10 @@ try {
     return `grupos ${JSON.stringify(rects)}`;
   });
 
-  await check("enviar a todos chega aos shells e aos Claudes", async () => {
-    await type("#broadcast input", "echo eco-$COLMEIA_PANE_ID");
-    await click('#broadcast button[type="submit"]');
+  // "Enviar a todos" saiu da interface (2026-10-18); o envio de linha
+  // (send_line, que o MCP usa) continua e é testado direto.
+  await check("send_line chega aos shells e aos Claudes", async () => {
+    await sendLineToAll("echo eco-$COLMEIA_PANE_ID");
     await until("eco no shell", async () => (await textOf(userShell)).includes(`eco-${userShell}`));
     await until("Claude concluiu a linha", async () => (await badgeOf(userClaude)) === "done");
   });
@@ -323,7 +328,7 @@ try {
     // poderia ser satisfeita pela página antiga.
     await until("aba nova na página antiga", async () => (await tabIds()).includes(r.agents[0].id));
     await js("window.__antiga = true; setTimeout(() => location.reload(), 0); return true");
-    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#shells button')"), 20000);
+    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#launch [data-kind=shell]')"), 20000);
     await until("grid de volta", async () => (await tabIds()).length === before.length + 1, 20000);
     const after = (await tabIds()).sort();
     if (!after.includes(r.agents[0].id)) throw new Error(`agente sumiu: ${after}`);
@@ -344,7 +349,7 @@ try {
     await js(`localStorage.setItem("colmeia.projects", JSON.stringify([${JSON.stringify(repo)}]));
       localStorage.setItem("colmeia.activeProject", JSON.stringify(${JSON.stringify(repo)}));
       window.__antiga = true; setTimeout(() => location.reload(), 0); return true`);
-    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#shells button')"), 20000);
+    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#launch [data-kind=shell]')"), 20000);
     await until("árvore", () => js("return document.querySelectorAll('#explorer-tree .tree-row').length > 0"));
     const top = await js("return [...document.querySelectorAll('#explorer-tree .tree > li > .tree-row')].map(b => b.dataset.path)");
     if (JSON.stringify(top) !== JSON.stringify(["docs", "src", "README.md"])) throw new Error(`raiz: ${JSON.stringify(top)} (.git deveria estar escondido)`);
@@ -388,7 +393,7 @@ try {
   await check("preset menor nunca fecha painel", async () => {
     while ((await tabIds()).length < 5) await click('#launch [data-kind="shell"]').then(() => sleep(300));
     const n = (await tabIds()).length;
-    await click('#layouts [data-n="2"]');
+    await click('#layouts [data-layout="2x2"]');
     await sleep(300);
     if ((await tabIds()).length !== n) throw new Error("fechou painel");
     return `"${await msg()}"`;
@@ -422,10 +427,9 @@ try {
   });
 
   await check("fechar salva a sessão (layout, painéis, tela dos shells, sessão do Claude)", async () => {
-    await type("#broadcast input", "echo antes-de-fechar-$((40+2))");
-    await click('#broadcast button[type="submit"]');
+    await sendLineToAll("echo antes-de-fechar-$((40+2))");
     await until("eco no shell", async () => (await textOf(userShell)).includes("antes-de-fechar-42"));
-    // O envio a todos também chega aos Claudes: espera terminarem, senão o
+    // A linha também chega aos Claudes: espera terminarem, senão o
     // fechamento pede confirmação (comportamento certo, testado acima).
     // O Enter chega aos Claudes 150 ms depois do texto: espera cada um
     // responder àquela linha, não só "não estar trabalhando" agora.

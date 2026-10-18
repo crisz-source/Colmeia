@@ -1,3 +1,5 @@
+/* Tema: escuro por padrão; `data-theme` vem de src/theme.ts (preferência
+   salva ou a do sistema). */
 :root {
   --bg: #0f0d0a;
   --side: #17140f;
@@ -16,8 +18,53 @@
   --env-prod: #e5634d;
   --env-hml: #7bbf6a;
   --env-dev: #6aa4d8;
+  /* Texto sobre a etiqueta colorida do ambiente. */
+  --on-env: #14110d;
+  --term-bg: #14110d;
+  --accent-line: #f5a52466;
+  --accent-strong: #f5a52433;
+  --accent-drag: #f5a52426;
+  --danger-soft: #e5634d1a;
+  --danger-line: #e5634d66;
+  --danger-ring: #e5634d33;
+  --danger-bg: #e5634d26;
+  --danger-bg-hover: #e5634d40;
+  --backdrop: #0008;
   --radius: 7px;
   color-scheme: dark;
+}
+
+/* Claro: mesmas famílias de cor, mais escuras onde viram texto ou traço
+   sobre fundo claro (o âmbar puro some no branco). */
+:root[data-theme="light"] {
+  --bg: #f7f3ec;
+  --side: #efe9df;
+  --raised: #fffdf9;
+  --hover: #e6ded1;
+  --border: #ddd3c4;
+  --border-strong: #c4b59f;
+  --text: #2a231b;
+  --muted: #645849;
+  --faint: #857867;
+  --accent: #b06f08;
+  --accent-soft: #b06f081a;
+  --danger: #c0392b;
+  --ok: #2f7d32;
+  --env-prod: #c0392b;
+  --env-hml: #2f7d32;
+  --env-dev: #1f63a8;
+  --on-env: #ffffff;
+  --term-bg: #fffdf9;
+  --accent-line: #b06f0866;
+  --accent-strong: #b06f0833;
+  --accent-drag: #b06f0826;
+  --danger-soft: #c0392b14;
+  --danger-line: #c0392b59;
+  --danger-ring: #c0392b2e;
+  --danger-bg: #c0392b1f;
+  --danger-bg-hover: #c0392b33;
+  --backdrop: #2a231b55;
+  color-scheme: light;
 }
 
 * {
@@ -59,7 +106,7 @@ button {
   color: var(--accent);
 }
 
-/* ---------- Barra lateral ---------- */
+/* ---------- Barras laterais ---------- */
 
 .sidebar {
   display: flex;
@@ -67,8 +114,25 @@ button {
   width: 236px;
   flex: none;
   background: var(--side);
-  border-right: 1px solid var(--border);
   overflow-y: auto;
+}
+
+.sidebar-left {
+  border-right: 1px solid var(--border);
+}
+
+/* O rodapé desce até o fim; as seções ficam em cima. */
+.sidebar-left .foot {
+  margin-top: auto;
+}
+
+.sidebar-right {
+  width: 252px;
+  border-left: 1px solid var(--border);
+}
+
+.sidebar-right .group-grow {
+  padding-top: 12px;
 }
 
 .brand {
@@ -101,6 +165,43 @@ button {
   text-transform: uppercase;
 }
 
+.h-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: -3px;
+  padding: 1px 3px 1px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.h-title:hover {
+  color: var(--text);
+}
+
+.h-chev {
+  display: inline-flex;
+  transition: transform 0.12s ease;
+}
+
+.group.folded .h-chev {
+  transform: rotate(-90deg);
+}
+
+.group.folded > .group-body {
+  display: none;
+}
+
+.group.folded h2 {
+  margin-bottom: 2px;
+}
+
 .h-action {
   display: inline-flex;
   padding: 2px;
@@ -111,41 +212,6 @@ button {
 }
 
 .h-action:hover .ico {
-  color: var(--text);
-}
-
-/* Segmentado: shells e layouts */
-.seg {
-  display: flex;
-  gap: 6px;
-}
-
-.seg-4 > * {
-  flex: 1;
-}
-
-.seg button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--raised);
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.seg button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.seg button[aria-checked="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
   color: var(--text);
 }
 
@@ -235,8 +301,8 @@ button:focus-visible {
 }
 
 /* Explorador de arquivos do projeto ativo */
-/* A seção ocupa o espaço que sobra, sem transbordar sobre o rodapé: a
-   árvore rola dentro dela. Se nem o mínimo couber, a barra lateral rola. */
+/* Projetos ocupa a barra da direita inteira: a árvore rola dentro dela. Se
+   nem o mínimo couber, a barra rola. */
 .group-grow {
   display: flex;
   flex: 1 0 260px;
@@ -473,20 +539,86 @@ li[aria-expanded] > .tree-row .tree-icon {
 
 /* ---------- Área de trabalho ---------- */
 
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--side);
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tool .ico {
+  color: inherit;
+}
+
+.tool:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Barra visível: o botão fica aceso. */
+.tool[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.tool[aria-pressed="false"] {
+  color: var(--faint);
+}
+
+.tool-seg {
+  display: flex;
+  gap: 2px;
+}
+
+.tool-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.tool-fill {
+  flex: 1;
+}
+
 .workspace {
   position: relative;
   flex: 1;
-  min-width: 0;
+  min-height: 0;
 }
 
 /* Tema do dockview nas cores do Colmeia. :root aumenta a especificidade
    sobre o CSS que o dockview injeta. */
 :root .dockview-theme-dark {
-  --dv-group-view-background-color: #14110d;
+  --dv-group-view-background-color: var(--term-bg);
   --dv-tabs-and-actions-container-background-color: var(--side);
-  --dv-activegroup-visiblepanel-tab-background-color: #14110d;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--term-bg);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--side);
-  --dv-inactivegroup-visiblepanel-tab-background-color: #14110d;
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--term-bg);
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--side);
   --dv-activegroup-visiblepanel-tab-color: var(--text);
   --dv-activegroup-hiddenpanel-tab-color: var(--muted);
@@ -497,7 +629,7 @@ li[aria-expanded] > .tree-row .tree-icon {
   --dv-paneview-header-border-color: var(--border);
   --dv-tabs-and-actions-container-height: 30px;
   --dv-tabs-and-actions-container-font-size: 12px;
-  --dv-drag-over-background-color: #f5a52426;
+  --dv-drag-over-background-color: var(--accent-drag);
   --dv-drag-over-border-color: var(--accent);
   --dv-active-sash-color: var(--accent);
   --dv-sash-color: transparent;
@@ -510,7 +642,7 @@ li[aria-expanded] > .tree-row .tree-icon {
   height: 100%;
   padding: 4px 0 0 6px;
   box-sizing: border-box;
-  background: #14110d;
+  background: var(--term-bg);
 }
 
 /* Aba de painel */
@@ -540,6 +672,29 @@ li[aria-expanded] > .tree-row .tree-icon {
 }
 
 .ctab-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* "+" depois das abas: terminal novo como aba deste grupo. */
+.tab-new {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 4px;
+}
+
+.tab-new-btn {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.tab-new-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -574,7 +729,7 @@ li[aria-expanded] > .tree-row .tree-icon {
 
 .badge[data-state="needs_you"] {
   background: var(--danger);
-  box-shadow: 0 0 0 3px #e5634d33;
+  box-shadow: 0 0 0 3px var(--danger-ring);
 }
 
 .badge[data-state="exited"] {
@@ -722,11 +877,11 @@ li[aria-expanded] > .tree-row .tree-icon {
 
 .btn-danger {
   border-color: var(--danger);
-  background: #e5634d26;
+  background: var(--danger-bg);
 }
 
 .btn-danger:hover {
-  background: #e5634d40;
+  background: var(--danger-bg-hover);
 }
 
 /* ---------- Agentes ---------- */
@@ -802,9 +957,9 @@ li[aria-expanded] > .tree-row .tree-icon {
   gap: 8px;
   width: 100%;
   padding: 7px 9px;
-  border: 1px solid #e5634d66;
+  border: 1px solid var(--danger-line);
   border-radius: var(--radius);
-  background: #e5634d1a;
+  background: var(--danger-soft);
   text-align: left;
   cursor: pointer;
 }
@@ -853,7 +1008,7 @@ li[aria-expanded] > .tree-row .tree-icon {
 }
 
 .btn-accent:hover {
-  background: #f5a52433;
+  background: var(--accent-strong);
 }
 
 .btn:disabled {
@@ -894,7 +1049,7 @@ li[aria-expanded] > .tree-row .tree-icon {
 }
 
 .about::backdrop {
-  background: #0008;
+  background: var(--backdrop);
 }
 
 .about h1 {
@@ -1010,7 +1165,7 @@ body.popout {
   flex: none;
   padding: 1px 5px;
   border-radius: 3px;
-  color: #14110d;
+  color: var(--on-env);
   font: 700 10px/1.4 system-ui, sans-serif;
   letter-spacing: 0.04em;
 }
@@ -1047,7 +1202,7 @@ body.popout {
 
 .alert-warn {
   padding: 7px 9px;
-  border: 1px solid #f5a52466;
+  border: 1px solid var(--accent-line);
   border-radius: var(--radius);
   background: var(--accent-soft);
   font-size: 11.5px;

@@ -1,11 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { DockviewGroupPanel } from "dockview-core";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
 import { Explorer } from "./explorer";
 import { icons } from "./icons";
+import { Notifier } from "./notify";
 import type { Env, Kind, PaneView, Profile, Status } from "./pane";
 import { basename, Projects } from "./projects";
 import { paintEnv, progress, statusLabel } from "./status";
+import { currentTheme, onThemeChange, setTheme, type Theme } from "./theme";
 import { MAX_PANES, Workspace } from "./workspace";
 
 interface ShellInfo {
@@ -71,15 +74,17 @@ function say(text: string): void {
 let workspace: Workspace;
 let projects: Projects;
 let explorer: Explorer;
+let notifier: Notifier;
 
-async function openPanes(n: number): Promise<number> {
+/** Abre `n` terminais do tipo escolhido; com `group`, como abas dele. */
+async function openPanes(n: number, group?: DockviewGroupPanel): Promise<number> {
   const cwd = projects.active ?? state.home;
   let opened = 0;
   for (let i = 0; i < n; i++) {
     if (workspace.count >= MAX_PANES) break;
     try {
       const view = await invoke<PaneView>("spawn_pane", { kind: state.kind, shell: state.shell, cwd, kube: state.kube });
-      await workspace.add(view);
+      await workspace.add(view, group);
       opened++;
     } catch (e) {
       say(`Não foi possível abrir: ${e}`);
@@ -92,63 +97,120 @@ async function openPanes(n: number): Promise<number> {
   return opened;
 }
 
-// --- Shell -------------------------------------------------------------
-function renderShells(): void {
-  $("#shells").replaceChildren(
-    ...state.shells.map((s) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.setAttribute("role", "radio");
-      b.setAttribute("aria-checked", String(s.path === state.shell));
-      b.title = s.path;
-      b.textContent = s.name;
-      // Clicar escolhe o shell e já abre um terminal dele.
-      b.addEventListener("click", () => {
-        state.shell = s.path;
-        state.kind = "shell";
-        prefs.set("shell", s.path);
-        prefs.set("kind", "shell");
-        renderShells();
-        renderLaunch();
-        void openPanes(1);
-      });
-      return b;
-    }),
-  );
-}
-
-// --- Abrir e layout ------------------------------------------------------
+// --- Novo terminal e layout ----------------------------------------------
+/** Claude e cada shell instalado, numa lista só. O marcado é o último
+ * escolhido: é o que os layouts e o "+" das abas abrem. */
 function renderLaunch(): void {
-  document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) => {
-    b.setAttribute("aria-checked", String(b.dataset.kind === state.kind));
-  });
-}
-
-function wireLaunchAndLayout(): void {
-  // Clicar escolhe o tipo (usado pelos presets) e já abre um terminal dele.
-  document.querySelectorAll<HTMLButtonElement>("#launch [data-kind]").forEach((b) =>
+  const item = (kind: Kind, label: string, icon: string, shell?: ShellInfo) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.kind = kind;
+    if (shell) {
+      b.dataset.shell = shell.path;
+      b.title = shell.path;
+    }
+    const checked = kind === state.kind && (kind === "claude" || shell?.path === state.shell);
+    b.setAttribute("aria-checked", String(checked));
+    b.innerHTML = `<span class="ico${kind === "claude" ? " ico-accent" : ""}">${icon}</span><span></span>`;
+    b.querySelector("span:last-child")!.textContent = label;
+    // Clicar escolhe o tipo e já abre um terminal dele.
     b.addEventListener("click", () => {
-      state.kind = b.dataset.kind as Kind;
-      prefs.set("kind", state.kind);
+      state.kind = kind;
+      prefs.set("kind", kind);
+      if (shell) {
+        state.shell = shell.path;
+        prefs.set("shell", shell.path);
+      }
       renderLaunch();
       void openPanes(1);
-    }),
+    });
+    return b;
+  };
+  $("#launch").replaceChildren(
+    item("claude", "Claude", icons.hexFilled),
+    ...state.shells.map((s) => item("shell", s.name, icons.prompt, s)),
   );
+  workspace.setNewTabLabel(`Nova aba: ${launchLabel()}`);
+}
 
-  document.querySelectorAll<HTMLButtonElement>("#layouts [data-n]").forEach((b) => {
-    const n = Number(b.dataset.n);
-    b.innerHTML = icons.grid(n);
+function launchLabel(): string {
+  if (state.kind === "claude") return "Claude";
+  return state.shells.find((s) => s.path === state.shell)?.name ?? "shell";
+}
+
+function wireLayout(): void {
+  document.querySelectorAll<HTMLButtonElement>("#layouts [data-layout]").forEach((b) => {
+    const [rows, cols] = b.dataset.layout!.split("x").map(Number);
+    b.innerHTML = icons.grid(rows, cols);
     b.addEventListener("click", async () => {
-      const target = n * n;
+      const target = rows * cols;
       // Preset completa e reorganiza; nunca fecha painel aberto.
       if (workspace.count > target) {
         say(`Já há ${workspace.count} painéis abertos. Feche alguns para usar um grid menor.`);
         return;
       }
       await openPanes(target - workspace.count);
-      workspace.arrange(n);
+      workspace.arrange(cols);
     });
   });
+}
+
+// --- Barras laterais, seções recolhíveis e tema --------------------------
+function wireSidebars(): void {
+  for (const side of ["left", "right"] as const) {
+    const bar = $(`#sidebar-${side}`);
+    const btn = $(`#toggle-${side}`);
+    const where = side === "left" ? "da esquerda" : "da direita";
+    const show = (visible: boolean) => {
+      bar.hidden = !visible;
+      btn.setAttribute("aria-pressed", String(visible));
+      btn.title = `${visible ? "Ocultar" : "Mostrar"} a barra ${where}`;
+      prefs.set(`sidebar.${side}`, visible ? "" : "hidden");
+    };
+    show(prefs.get(`sidebar.${side}`) !== "hidden");
+    btn.addEventListener("click", () => show(bar.hidden !== false));
+  }
+}
+
+function wireFolds(): void {
+  let saved: unknown = [];
+  try {
+    saved = JSON.parse(prefs.get("folded") ?? "[]");
+  } catch {
+    /* valor estragado: tudo aberto */
+  }
+  const folded = new Set<string>(Array.isArray(saved) ? saved.filter((k) => typeof k === "string") : []);
+  document.querySelectorAll<HTMLElement>(".group[data-fold]").forEach((group) => {
+    const key = group.dataset.fold!;
+    const btn = group.querySelector<HTMLButtonElement>(".h-title")!;
+    const paint = () => {
+      const open = !folded.has(key);
+      group.classList.toggle("folded", !open);
+      btn.setAttribute("aria-expanded", String(open));
+    };
+    paint();
+    btn.addEventListener("click", () => {
+      if (folded.has(key)) folded.delete(key);
+      else folded.add(key);
+      prefs.set("folded", JSON.stringify([...folded]));
+      paint();
+    });
+  });
+}
+
+function wireTheme(): void {
+  const btn = $("#theme-toggle");
+  const paint = (t: Theme) => {
+    // O ícone mostra o tema para onde o clique leva.
+    const next = t === "dark" ? "claro" : "escuro";
+    btn.innerHTML = `<span class="ico">${t === "dark" ? icons.sun : icons.moon}</span>`;
+    btn.title = `Usar o tema ${next}`;
+    btn.setAttribute("aria-label", `Usar o tema ${next}`);
+  };
+  paint(currentTheme());
+  onThemeChange(paint);
+  btn.addEventListener("click", () => setTheme(currentTheme() === "dark" ? "light" : "dark"));
 }
 
 // --- Cluster -----------------------------------------------------------
@@ -371,19 +433,6 @@ function renderCredentials(): void {
   );
 }
 
-// --- Central -----------------------------------------------------------
-function wireBroadcast(): void {
-  $<HTMLFormElement>("#broadcast").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const input = (e.target as HTMLFormElement).elements.namedItem("text") as HTMLInputElement;
-    const text = input.value;
-    if (!text.trim()) return;
-    const n = workspace.broadcast(text);
-    say(n ? `Enviado a ${n} painel(is).` : "Nenhum painel ativo.");
-    if (n) input.value = "";
-  });
-}
-
 // --- Agentes -----------------------------------------------------------
 function renderAgents(): void {
   const views = workspace.views().filter((v) => v.kind === "claude");
@@ -546,6 +595,7 @@ function onChange(): void {
   renderCredentials();
   renderConnect();
   renderFooter();
+  notifier.count(progress(workspace.views()).needsYou);
 }
 
 export async function runMain(): Promise<void> {
@@ -553,6 +603,7 @@ export async function runMain(): Promise<void> {
   $("#agent-mark").innerHTML = icons.hex;
   paintIcons();
 
+  notifier = new Notifier(say);
   explorer = new Explorer($("#explorer-tree"), say);
   $("#explorer-refresh").addEventListener("click", () => void explorer.refresh());
   $("#explorer-editor").addEventListener("click", () => void explorer.openInEditor());
@@ -562,18 +613,28 @@ export async function runMain(): Promise<void> {
     renderEmpty,
     onPopout: (id) => void invoke("popout_pane", { id }).catch((e) => say(String(e))),
     onLayout: (layout) => void invoke("set_layout", { layout }).catch(() => undefined),
+    onNewTab: (group) => void openPanes(1, group),
   });
   wireConfirmClose();
-  wireLaunchAndLayout();
+  wireSidebars();
+  wireFolds();
+  wireTheme();
+  wireLayout();
   wireKube();
   wireOps();
-  wireBroadcast();
   wireAbout();
   $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
 
-  await listen<{ id: number; status: Status }>("pane-status", (e) => workspace.setStatus(e.payload.id, e.payload.status));
+  await listen<{ id: number; status: Status }>("pane-status", (e) => {
+    workspace.setStatus(e.payload.id, e.payload.status);
+    const view = workspace.view(e.payload.id);
+    if (view) notifier.status(view);
+  });
   await listen<PaneView>("pane-created", (e) => void workspace.add(e.payload));
-  await listen<number>("pane-closed", (e) => workspace.forget(e.payload));
+  await listen<number>("pane-closed", (e) => {
+    workspace.forget(e.payload);
+    notifier.forget(e.payload);
+  });
   await listen<number>("pane-popped", (e) => workspace.detach(e.payload));
   await listen<number>("pane-docked", (e) => void workspace.dock(e.payload));
   // Depois dos ouvintes: painéis criados antes desta janela carregar (ex.:
@@ -592,7 +653,6 @@ export async function runMain(): Promise<void> {
   const saved = prefs.get("shell");
   state.shell = shells.shells.some((s) => s.path === saved) ? saved! : (shells.default ?? "");
   if (!state.shell) say("Nenhum shell interativo (bash, zsh, fish…) encontrado em /etc/shells.");
-  renderShells();
   renderLaunch();
   renderProjects();
   onChange();

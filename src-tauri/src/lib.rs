@@ -570,6 +570,7 @@ pub fn run() {
     let socket_cleanup = socket.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(move |tauri_app| {
             let handle = tauri_app.handle().clone();
             let emitter = handle.clone();

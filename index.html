@@ -6,7 +6,7 @@
     <title>Colmeia</title>
   </head>
   <body>
-    <aside class="sidebar" id="sidebar">
+    <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Operação">
       <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
 
       <section class="restore" id="restore" hidden>
@@ -18,97 +18,65 @@
         </div>
       </section>
 
-      <section class="group" id="kube-group">
-        <h2>Cluster <button type="button" class="h-action" id="audit-log" aria-label="Abrir registro de auditoria" title="Registro de auditoria dos agentes"><span class="ico" data-icon="log"></span></button></h2>
-        <select class="field" id="kube-context" aria-label="Contexto do Kubernetes">
-          <option value="">Nenhum (sem cluster)</option>
-        </select>
-        <div class="kube-row" id="kube-row" hidden>
-          <label class="kube-label">Ambiente
-            <select class="field field-sm" id="kube-env" aria-label="Ambiente do contexto">
-              <option value="prod">PROD</option>
-              <option value="hml">HML</option>
-              <option value="dev">DEV</option>
-            </select>
-          </label>
-          <label class="kube-label">Perfil
-            <select class="field field-sm" id="kube-profile" aria-label="Perfil de segurança"></select>
-          </label>
+      <section class="group" id="kube-group" data-fold="cluster">
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Cluster</button><button type="button" class="h-action" id="audit-log" aria-label="Abrir registro de auditoria" title="Registro de auditoria dos agentes"><span class="ico" data-icon="log"></span></button></h2>
+        <div class="group-body">
+          <select class="field" id="kube-context" aria-label="Contexto do Kubernetes">
+            <option value="">Nenhum (sem cluster)</option>
+          </select>
+          <div class="kube-row" id="kube-row" hidden>
+            <label class="kube-label">Ambiente
+              <select class="field field-sm" id="kube-env" aria-label="Ambiente do contexto">
+                <option value="prod">PROD</option>
+                <option value="hml">HML</option>
+                <option value="dev">DEV</option>
+              </select>
+            </label>
+            <label class="kube-label">Perfil
+              <select class="field field-sm" id="kube-profile" aria-label="Perfil de segurança"></select>
+            </label>
+          </div>
+          <div class="kube-hint" id="kube-hint"></div>
         </div>
-        <div class="kube-hint" id="kube-hint"></div>
       </section>
 
       <div class="alert alert-warn" id="cred-alert" hidden></div>
 
-      <section class="group" id="ops-group">
-        <h2>Operação</h2>
-        <div class="list" id="playbooks">
-          <button type="button" data-pb="auditar"><span class="ico" data-icon="shield"></span>Auditar cluster</button>
-          <button type="button" data-pb="incidente"><span class="ico" data-icon="search"></span>Investigar incidente</button>
-          <button type="button" data-pb="comparar"><span class="ico" data-icon="compare"></span>Comparar ambientes</button>
-          <button type="button" data-pb="certificados"><span class="ico" data-icon="cert"></span>Certificados</button>
-          <button type="button" data-pb="azure" data-sem-cluster><span class="ico" data-icon="cloud"></span>Auditar Azure</button>
-        </div>
-        <form class="send" id="pb-incidente" hidden>
-          <input class="field" name="sintoma" type="text" placeholder="O que está acontecendo?" autocomplete="off" />
-          <button type="submit" class="btn btn-icon" aria-label="Investigar"><span class="ico" data-icon="send"></span></button>
-        </form>
-        <form class="send" id="pb-comparar" hidden>
-          <select class="field" name="outro" id="pb-outro" aria-label="Comparar com"></select>
-          <button type="submit" class="btn btn-icon" aria-label="Comparar"><span class="ico" data-icon="send"></span></button>
-        </form>
-        <div class="kube-hint" id="ops-hint"></div>
-      </section>
-
-      <section class="group">
-        <h2>Shell</h2>
-        <div class="seg" id="shells" role="radiogroup" aria-label="Shell"></div>
-      </section>
-
-      <section class="group">
-        <h2>Abrir</h2>
-        <div class="list" id="launch" role="radiogroup" aria-label="O que abrir">
-          <button type="button" role="radio" data-kind="shell"><span class="ico" data-icon="prompt"></span>Shell</button>
-          <button type="button" role="radio" data-kind="claude"><span class="ico ico-accent" data-icon="hexFilled"></span>Claude</button>
-        </div>
-      </section>
-
-
-      <section class="group">
-        <h2>Layout</h2>
-        <div class="seg seg-4" id="layouts">
-          <button type="button" data-n="1" title="1 terminal" aria-label="1 terminal"></button>
-          <button type="button" data-n="2" title="Grade 2×2" aria-label="Grade 2 por 2"></button>
-          <button type="button" data-n="3" title="Grade 3×3" aria-label="Grade 3 por 3"></button>
-          <button type="button" data-n="4" title="Grade 4×4" aria-label="Grade 4 por 4"></button>
-        </div>
-      </section>
-
-      <section class="group">
-        <h2>Central</h2>
-        <form class="send" id="broadcast">
-          <input class="field" name="text" type="text" placeholder="Enviar a todos os painéis…" spellcheck="false" autocomplete="off" />
-          <button type="submit" class="btn btn-icon" aria-label="Enviar a todos"><span class="ico" data-icon="send"></span></button>
-        </form>
-      </section>
-
-      <section class="group" id="agents-group" hidden>
-        <h2>Agentes</h2>
-        <div class="agents-summary" id="agents-summary"></div>
-        <div class="alert" id="needs-you" hidden></div>
-        <ul class="agents" id="agents"></ul>
-      </section>
-
-      <section class="group group-grow">
-        <h2>Projetos <button type="button" class="h-action" id="add-project" aria-label="Abrir projeto" title="Abrir projeto"><span class="ico" data-icon="plus"></span></button></h2>
-        <ul class="projects" id="projects"></ul>
-        <div class="explorer" id="explorer" hidden>
-          <div class="explorer-head">
-            <span class="explorer-title" id="explorer-title"></span>
-            <button type="button" class="h-action" id="explorer-refresh" aria-label="Atualizar arquivos" title="Atualizar arquivos"><span class="ico" data-icon="refresh"></span></button>
-            <button type="button" class="h-action" id="explorer-editor" aria-label="Abrir projeto no editor" title="Abrir projeto no editor"><span class="ico" data-icon="popout"></span></button>
+      <section class="group" id="ops-group" data-fold="ops">
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Operação</button></h2>
+        <div class="group-body">
+          <div class="list" id="playbooks">
+            <button type="button" data-pb="auditar"><span class="ico" data-icon="shield"></span>Auditar cluster</button>
+            <button type="button" data-pb="incidente"><span class="ico" data-icon="search"></span>Investigar incidente</button>
+            <button type="button" data-pb="comparar"><span class="ico" data-icon="compare"></span>Comparar ambientes</button>
+            <button type="button" data-pb="certificados"><span class="ico" data-icon="cert"></span>Certificados</button>
+            <button type="button" data-pb="azure" data-sem-cluster><span class="ico" data-icon="cloud"></span>Auditar Azure</button>
           </div>
-          <div class="explorer-tree" id="explorer-tree"></div>
+          <form class="send" id="pb-incidente" hidden>
+            <input class="field" name="sintoma" type="text" placeholder="O que está acontecendo?" autocomplete="off" />
+            <button type="submit" class="btn btn-icon" aria-label="Investigar"><span class="ico" data-icon="send"></span></button>
+          </form>
+          <form class="send" id="pb-comparar" hidden>
+            <select class="field" name="outro" id="pb-outro" aria-label="Comparar com"></select>
+            <button type="submit" class="btn btn-icon" aria-label="Comparar"><span class="ico" data-icon="send"></span></button>
+          </form>
+          <div class="kube-hint" id="ops-hint"></div>
+        </div>
+      </section>
+
+      <section class="group" id="launch-group" data-fold="launch">
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Novo terminal</button></h2>
+        <div class="group-body">
+          <div class="list" id="launch" role="radiogroup" aria-label="O que abrir"></div>
+        </div>
+      </section>
+
+      <section class="group" id="agents-group" data-fold="agents" hidden>
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Agentes</button></h2>
+        <div class="group-body">
+          <div class="agents-summary" id="agents-summary"></div>
+          <div class="alert" id="needs-you" hidden></div>
+          <ul class="agents" id="agents"></ul>
         </div>
       </section>
 
@@ -129,7 +97,39 @@
       </footer>
     </aside>
 
-    <main class="workspace" id="workspace"></main>
+    <div class="main">
+      <header class="toolbar">
+        <button type="button" class="tool" id="toggle-left" data-side="left" aria-pressed="true" title="Ocultar a barra da esquerda" aria-label="Barra da esquerda"><span class="ico" data-icon="sidebarLeft"></span></button>
+        <div class="tool-sep"></div>
+        <div class="tool-seg" id="layouts" role="group" aria-label="Layout do grid">
+          <button type="button" class="tool" data-layout="1x1" title="1×1: um terminal" aria-label="Grade 1 por 1"></button>
+          <button type="button" class="tool" data-layout="1x2" title="1×2: dois lado a lado" aria-label="Grade 1 por 2"></button>
+          <button type="button" class="tool" data-layout="2x2" title="2×2" aria-label="Grade 2 por 2"></button>
+          <button type="button" class="tool" data-layout="3x3" title="3×3" aria-label="Grade 3 por 3"></button>
+          <button type="button" class="tool" data-layout="4x4" title="4×4" aria-label="Grade 4 por 4"></button>
+        </div>
+        <div class="tool-fill"></div>
+        <button type="button" class="tool" id="theme-toggle"></button>
+        <div class="tool-sep"></div>
+        <button type="button" class="tool" id="toggle-right" data-side="right" aria-pressed="true" title="Ocultar a barra da direita" aria-label="Barra da direita"><span class="ico" data-icon="sidebarRight"></span></button>
+      </header>
+      <main class="workspace" id="workspace"></main>
+    </div>
+
+    <aside class="sidebar sidebar-right" id="sidebar-right" aria-label="Projetos">
+      <section class="group group-grow" id="projects-group">
+        <h2>Projetos <button type="button" class="h-action" id="add-project" aria-label="Abrir projeto" title="Abrir projeto"><span class="ico" data-icon="plus"></span></button></h2>
+        <ul class="projects" id="projects"></ul>
+        <div class="explorer" id="explorer" hidden>
+          <div class="explorer-head">
+            <span class="explorer-title" id="explorer-title"></span>
+            <button type="button" class="h-action" id="explorer-refresh" aria-label="Atualizar arquivos" title="Atualizar arquivos"><span class="ico" data-icon="refresh"></span></button>
+            <button type="button" class="h-action" id="explorer-editor" aria-label="Abrir projeto no editor" title="Abrir projeto no editor"><span class="ico" data-icon="popout"></span></button>
+          </div>
+          <div class="explorer-tree" id="explorer-tree"></div>
+        </div>
+      </section>
+    </aside>
 
     <dialog class="about" id="about">
       <form method="dialog">

@@ -25,14 +25,20 @@ export const icons = {
   cloud: svg(`<path d="M4.6 12.5h7a2.7 2.7 0 0 0 .4-5.4 3.8 3.8 0 0 0-7.3-.9A3.2 3.2 0 0 0 4.6 12.5Z"/>`),
   log: svg(`<path d="M4 2.5h8v11H4Z"/><path d="M6 5.5h4M6 8h4M6 10.5h2.5"/>`, 14),
   info: svg(`<circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.7"/><path d="M8 5v.1"/>`),
-  grid: (n: number) => {
-    // Pré-visualização do layout n×n.
+  sidebarLeft: svg(`<rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M6 3v10"/>`),
+  sidebarRight: svg(`<rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M10 3v10"/>`),
+  sun: svg(`<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1"/>`),
+  moon: svg(`<path d="M13 9.6A5.2 5.2 0 0 1 6.4 3a5.2 5.2 0 1 0 6.6 6.6Z"/>`),
+  grid: (rows: number, cols: number) => {
+    // Pré-visualização do layout linhas × colunas.
     const gap = 1.5;
-    const cell = (12 - gap * (n - 1)) / n;
+    const w = (12 - gap * (cols - 1)) / cols;
+    const h = (12 - gap * (rows - 1)) / rows;
+    const rx = Math.max(rows, cols) > 2 ? 0.4 : 0.8;
     let rects = "";
-    for (let r = 0; r < n; r++)
-      for (let c = 0; c < n; c++)
-        rects += `<rect x="${2 + c * (cell + gap)}" y="${2 + r * (cell + gap)}" width="${cell}" height="${cell}" rx="${n > 2 ? 0.4 : 0.8}" fill="currentColor" stroke="none"/>`;
-    return svg(n === 1 ? `<rect x="2.5" y="2.5" width="11" height="11" rx="1.2"/>` : rects);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        rects += `<rect x="${2 + c * (w + gap)}" y="${2 + r * (h + gap)}" width="${w}" height="${h}" rx="${rx}" fill="currentColor" stroke="none"/>`;
+    return svg(rects);
   },
 };

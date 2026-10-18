@@ -27,8 +27,8 @@ cargo test -p colmeia-core          # inclui os testes de ConPTY (tests/pty_wind
 cargo test -p colmeia               # backend
 npm run tauri build                 # gera os instaladores
 ```
-Instaladores em `target\release\bundle\nsis\Colmeia_0.3.1_x64-setup.exe` e
-`target\release\bundle\msi\Colmeia_0.3.1_x64_en-US.msi`.
+Instaladores em `target\release\bundle\nsis\Colmeia_0.4.0_x64-setup.exe` e
+`target\release\bundle\msi\Colmeia_0.4.0_x64_en-US.msi`.
 
 O Windows vai avisar "Editor desconhecido" (SmartScreen), porque o
 instalador não é assinado: **Mais informações → Executar assim mesmo**.
@@ -40,13 +40,13 @@ Anote o resultado de cada item (✅ / ❌ e, se falhar, um print ou a mensagem).
 | # | Teste | Esperado |
 |---|---|---|
 | 1 | `cargo test -p colmeia-core` | Todos passam, inclusive os 5 de `pty_windows` |
-| 2 | Abrir o app | Janela com a barra lateral; em **Shell** aparecem `pwsh`/`powershell`/`cmd`/`git bash`/`wsl` (os instalados) |
+| 2 | Abrir o app | Barra da esquerda, grid com barra de ferramentas, barra da direita (Projetos); em **Novo terminal** aparecem Claude e `pwsh`/`powershell`/`cmd`/`git bash`/`wsl` (os instalados) |
 | 3 | Abrir um terminal de cada shell | Prompt aparece; digitar funciona; cores; redimensionar a janela ajusta o terminal |
 | 4 | Clicar em **Claude** | O Claude Code abre no painel. Se der "não encontrado", anote como o Claude foi instalado |
-| 5 | Preset 2×2 | 4 painéis do mesmo tamanho |
+| 5 | Layout 2×2 e 1×2; **+** depois das abas; esconder as barras; tema ☀/☾ | 4 painéis do mesmo tamanho; 1×2 lado a lado; o **+** abre aba no mesmo grupo; o grid ocupa a largura; tema muda também nos terminais |
 | 6 | Fechar um painel pelo × | Processo some (Gerenciador de Tarefas) |
 | 7 | **Status:** no painel do Claude, mande uma tarefa curta | Aba e barra lateral: trabalhando → concluído. **Se o status não mudar, os hooks não estão chegando** (ponto mais incerto do porte: ver item "Hooks" abaixo) |
-| 8 | Pedir algo que exija permissão | Alerta "precisa de você" + **Ir** |
+| 8 | Pedir algo que exija permissão (com a janela sem foco) | Alerta "precisa de você" + **Ir**; título "Colmeia — 1 precisa de você"; notificação do Windows |
 | 9 | Abrir o Claude numa pasta nova (nunca confiada) | Alerta "confiar na pasta?"; só você responde |
 | 10 | **Conectar ao Claude Code** | Rodapé: "Claude conectado". Em `%USERPROFILE%\.claude.json`, `mcpServers.colmeia` aponta para o `colmeia.exe` |
 | 11 | Numa sessão **nova** do Claude: *"Usando o Colmeia, abra 2 agentes: um responde UM, outro responde DOIS"* | 2 painéis abrem; o Claude lê "UM" e "DOIS" |

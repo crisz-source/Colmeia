@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { onThemeChange, terminalTheme } from "./theme";
 
 export type Kind = "shell" | "claude";
 
@@ -42,13 +43,6 @@ export interface ExitInfo {
   signal: string | null;
 }
 
-const THEME = {
-  background: "#14110d",
-  foreground: "#ece4d6",
-  cursor: "#f5a524",
-  selectionBackground: "#f5a52455",
-};
-
 /**
  * Um xterm.js ligado a um processo que já roda no backend. Fechar a tela
  * (`dispose`) não mata o processo: ele pode ser religado em outra janela.
@@ -57,6 +51,7 @@ export class TerminalPane {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
   private readonly resizeObserver: ResizeObserver;
+  private readonly unwatchTheme: () => void;
   private resizeQueued = false;
   private disposed = false;
   private exited = false;
@@ -74,7 +69,7 @@ export class TerminalPane {
     private readonly onExit: (info: ExitInfo) => void,
   ) {
     this.term = new Terminal({
-      theme: THEME,
+      theme: terminalTheme(),
       fontFamily: "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
       fontSize: 13,
       cursorBlink: true,
@@ -82,6 +77,7 @@ export class TerminalPane {
     });
     this.term.loadAddon(this.fit);
     this.term.open(host);
+    this.unwatchTheme = onThemeChange((t) => (this.term.options.theme = terminalTheme(t)));
 
     this.term.onData((data) => {
       if (!this.exited && !this.replaying) void invoke("write_pane", { id, data });
@@ -153,6 +149,7 @@ export class TerminalPane {
     if (this.disposed) return;
     this.disposed = true;
     this.resizeObserver.disconnect();
+    this.unwatchTheme();
     this.term.dispose();
     this.host.replaceChildren();
   }

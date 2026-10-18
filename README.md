@@ -38,14 +38,18 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
 - **Terminais reais** (PTY) com shell ou Claude Code; cada um roda
   independente: um processo travado não afeta os outros.
 - **Grid flexível:** arraste abas para dividir, redimensione, empilhe;
-  presets 1, 2×2, 3×3 e 4×4 com um clique (até 16 painéis).
+  layouts 1×1, 1×2, 2×2, 3×3 e 4×4 com um clique (até 16 painéis); o **+**
+  depois das abas abre mais uma, como no navegador.
+- **Duas barras laterais**, que dá para esconder: operação à esquerda,
+  projetos à direita. Tema claro e escuro (segue o Windows por padrão).
 - **Projetos:** escolha a pasta antes de abrir os terminais.
 - **Janela própria:** destaque um painel (botão ⧉ ou arrastando a aba para
   fora) e devolva ao grid, sem reiniciar o processo.
 - **Status dos agentes:** cada aba do Claude mostra *trabalhando*,
   *concluído* ou *precisa de você*; a barra lateral mostra o progresso e
-  leva você ao agente que espera resposta. O diálogo "Do you trust this
-  folder?" só você responde.
+  leva você ao agente que espera resposta; com a janela sem foco, avisa
+  por notificação do Windows. O diálogo "Do you trust this folder?" só você
+  responde.
 - **Orquestração:** clique em **Conectar ao Claude Code** e, numa sessão nova
   do Claude, peça por exemplo: *"Usando o Colmeia, abra 5 agentes e dê a cada
   um um arquivo de teste diferente para corrigir"*. O Colmeia abre os

@@ -3,8 +3,11 @@
 // Uso: node scripts/third-party.mjs   (rodar após mudar dependências)
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+// fileURLToPath, não .pathname: no Windows .pathname dá "/C:/..." e o
+// execFileSync falha com um ENOENT enganoso (parece faltar o cargo).
+const root = fileURLToPath(new URL("..", import.meta.url));
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20 });
 
 // Binários distribuídos: Linux e Windows (as dependências diferem).

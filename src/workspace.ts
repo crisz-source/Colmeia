@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   DockviewApi,
+  DockviewGroupPanel,
   GroupPanelPartInitParameters,
   IContentRenderer,
+  IHeaderActionsRenderer,
   ITabRenderer,
   IWatermarkRenderer,
   SerializedDockview,
@@ -31,6 +33,8 @@ export interface WorkspaceEvents {
   onLayout: (layout: SerializedDockview) => void;
   /** Preenche a tela vazia (o app sabe o cluster e os playbooks). */
   renderEmpty: (host: HTMLElement) => void;
+  /** "+" ao lado das abas: abre um terminal novo como aba desse grupo. */
+  onNewTab: (group: DockviewGroupPanel) => void;
 }
 
 const panelId = (id: number) => `p${id}`;
@@ -44,6 +48,9 @@ export class Workspace {
   private readonly silent = new Set<number>();
   /** Tela vazia atual (o dockview a recria quando o grid esvazia). */
   private emptyHost: HTMLElement | null = null;
+  /** Botões "+" dos grupos, para atualizar a dica quando o tipo muda. */
+  private readonly newTabButtons = new Set<HTMLButtonElement>();
+  private newTabLabel = "Nova aba";
 
   constructor(
     private readonly root: HTMLElement,
@@ -56,6 +63,7 @@ export class Workspace {
       createComponent: ({ id }) => this.content(id),
       createTabComponent: ({ id }) => this.tab(id),
       createWatermarkComponent: () => this.watermark(),
+      createLeftHeaderActionComponent: (group) => this.newTabAction(group),
     });
     this.api = component.api;
     // O dockview só mede o contêiner depois; sem isto, a tela vazia aparece
@@ -129,15 +137,19 @@ export class Workspace {
     return this.records.has(id);
   }
 
-  /** Põe no grid um painel que já existe no backend. */
-  async add(view: PaneView): Promise<void> {
+  view(id: number): PaneView | undefined {
+    return this.records.get(id)?.view;
+  }
+
+  /** Põe no grid um painel que já existe no backend; com `group`, como aba dele. */
+  async add(view: PaneView, group?: DockviewGroupPanel): Promise<void> {
     if (this.records.has(view.id)) return;
     const host = document.createElement("div");
     host.className = "term-host";
     host.dataset.paneHost = String(view.id);
     const rec: PaneRecord = { view, host, term: null, floating: false };
     this.records.set(view.id, rec);
-    this.addPanel(rec);
+    this.addPanel(rec, group);
     await this.attach(rec);
     this.events.onChange();
   }
@@ -152,7 +164,11 @@ export class Workspace {
     this.events.onChange();
   }
 
-  private addPanel(rec: PaneRecord): void {
+  private addPanel(rec: PaneRecord, group?: DockviewGroupPanel): void {
+    if (group && this.api.getGroup(group.id)) {
+      this.api.addPanel({ id: panelId(rec.view.id), component: "terminal", title: rec.view.title, position: { referenceGroup: group } });
+      return;
+    }
     // Painel novo divide o grupo ativo no sentido mais largo, mantendo o
     // arranjo que o usuário montou.
     const active = this.api.activeGroup;
@@ -265,11 +281,13 @@ export class Workspace {
     this.events.onChange();
   }
 
-  /** Digita a mesma linha em todos os painéis vivos do grid. */
-  broadcast(text: string): number {
-    const live = [...this.records.values()].filter((r) => r.view.status.state !== "exited");
-    live.forEach((r) => void invoke("send_line", { id: r.view.id, text }));
-    return live.length;
+  /** Dica do "+" das abas: o que ele abre (o último tipo escolhido). */
+  setNewTabLabel(label: string): void {
+    this.newTabLabel = label;
+    for (const b of this.newTabButtons) {
+      b.title = label;
+      b.setAttribute("aria-label", label);
+    }
   }
 
   // --- Renderizadores do dockview ----------------------------------------
@@ -309,6 +327,27 @@ export class Workspace {
         }
       },
     };
+  }
+
+  private newTabAction(group: DockviewGroupPanel): IHeaderActionsRenderer {
+    const element = document.createElement("div");
+    element.className = "tab-new";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tab-new-btn";
+    btn.innerHTML = icons.plus;
+    btn.title = this.newTabLabel;
+    btn.setAttribute("aria-label", this.newTabLabel);
+    // Sem isto o clique começa a arrastar o grupo.
+    btn.addEventListener("pointerdown", (e) => e.stopPropagation());
+    btn.addEventListener("mousedown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.events.onNewTab(group);
+    });
+    element.append(btn);
+    this.newTabButtons.add(btn);
+    return { element, init: () => undefined, dispose: () => void this.newTabButtons.delete(btn) };
   }
 
   private watermark(): IWatermarkRenderer {

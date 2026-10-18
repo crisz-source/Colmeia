@@ -1,7 +1,7 @@
 # Manual do Colmeia
 
 Guia de uso, do zero até a auditoria agendada com aviso no Teams. Versão de
-2026-10-17. Detalhes técnicos: [REGRAS.md](REGRAS.md) (todas as regras e onde
+2026-10-18. Detalhes técnicos: [REGRAS.md](REGRAS.md) (todas as regras e onde
 estão no código), [DEVOPS.md](DEVOPS.md) (segurança, auditoria, MCP),
 [WINDOWS.md](WINDOWS.md) (compilar e testar no Windows),
 [ARQUITETURA.md](ARQUITETURA.md) (como funciona por dentro).
@@ -137,23 +137,44 @@ leitura, no Azure não. O ideal é um login só com **Reader** para esse uso.
 
 ## 4. A tela
 
-Barra lateral, de cima para baixo:
+Três colunas: a barra da **esquerda** (operar), o **grid** no meio e a barra
+da **direita** (projetos).
+
+Barra da esquerda, de cima para baixo. Clicar no título de uma seção a
+recolhe ou abre; o app lembra disso.
 
 | Seção | Para que serve |
 |---|---|
 | **Cluster** | Escolhe o contexto. Todo terminal novo nasce preso a ele. Embaixo: **Ambiente** e **Perfil**. O ícone ao lado abre a pasta do registro de auditoria. "Nenhum (sem cluster)" volta ao uso comum |
 | **Operação** | Os playbooks: Auditar cluster, Investigar incidente, Comparar ambientes, Certificados (pedem um cluster) e **Auditar Azure** (funciona sem cluster) |
-| **Projetos** | **+** escolhe a pasta de trabalho (os agentes rodam nela e os relatórios saem nela). Mostra a árvore de arquivos |
-| **Shell / Claude** | Abre um terminal (pwsh, PowerShell, cmd, Git Bash) ou um Claude Code |
-| **Layout** | 1 terminal, grades 2×2, 3×3, 4×4 (até 16 painéis) |
-| **Central** | "Enviar a todos os painéis…": manda o mesmo texto para todos os terminais |
+| **Novo terminal** | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
 | **Agentes** | Status de cada Claude: *trabalhando*, *concluído*, *precisa de você* (com **Ir**, que leva ao painel) |
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 
-No grid: arraste a aba para dividir ou empilhar; ⧉ destaca o painel numa
-janela própria, sem reiniciar o processo. Ao abrir de novo, a **Sessão
-anterior** oferece **Restaurar** (mesmo layout, o Claude retoma a conversa,
-os painéis continuam presos ao mesmo cluster) ou **Começar do zero**.
+Barra da direita: **Projetos**. O **+** escolhe a pasta de trabalho (os
+agentes rodam nela e os relatórios saem nela) e embaixo aparece a árvore de
+arquivos.
+
+Barra de ferramentas, acima do grid:
+
+| Botão | O que faz |
+|---|---|
+| Barra (nas pontas) | O primeiro e o último botão escondem ou mostram a barra lateral daquele lado |
+| Layouts | 1×1, 1×2 (dois lado a lado), 2×2, 3×3, 4×4 (até 16 painéis). Completa até o número do layout e reorganiza; nunca fecha painel |
+| ☀ / ☾ | Tema claro ou escuro. Sem escolha, segue o tema do Windows |
+
+No grid: o **+** depois das abas abre um terminal novo como aba daquele
+grupo, como no navegador. Arraste a aba para dividir ou empilhar; ⧉ destaca
+o painel numa janela própria, sem reiniciar o processo. Ao abrir de novo, a
+**Sessão anterior** oferece **Restaurar** (mesmo layout, o Claude retoma a
+conversa, os painéis continuam presos ao mesmo cluster) ou **Começar do
+zero**.
+
+**Quando um agente precisa de você** (permissão, pergunta ou confiança na
+pasta), o título da janela mostra quantos estão esperando
+("Colmeia — 2 precisam de você"). Com a janela sem foco, vem também uma
+notificação do Windows e o ícone pisca na barra de tarefas. Clicar na
+notificação não leva ao painel: use **Ir** na seção Agentes.
 
 ## 5. Perfis de segurança
 
