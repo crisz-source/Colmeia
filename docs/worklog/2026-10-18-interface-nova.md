@@ -214,9 +214,26 @@ Pedido: "coloque como produção, quero usar". Mesmo processo da v0.2.0–v0.3.1
    sem Vite): **11/11**.
 5. Commit, tag `v0.4.0`, push e release no GitHub com os dois instaladores.
 
-Instalar fecha o Colmeia aberto, e a sessão do Claude que fez esta tarefa
-roda dentro dele: a instalação fica com o usuário (ou com um script
-destacado, se ele pedir).
+Release: https://github.com/crisz-source/Colmeia/releases/tag/v0.4.0
+(`isDraft=false`). sha256: setup `93cd045d…2060`, msi `4d33c1c0…4076`.
+
+### Instalação
+
+A sessão do Claude que fez esta tarefa roda dentro do Colmeia (pai
+`colmeia.exe` 4584), e outra sessão do Claude, fora dele, tem um
+`colmeia.exe mcp` aberto. Script `instalar-0.4.0.ps1` (scratchpad da
+sessão), disparado por `Win32_Process.Create` (pai `WmiPrvSE.exe`, fora da
+árvore do Colmeia). Ele confere o sha256 do instalador, **espera o usuário
+fechar o Colmeia** (só a janela, não os `mcp`), abre o instalador com
+janela, confere a versão e reabre o Colmeia. Log: `instalar-0.4.0.log` ao
+lado do script. O instalado era **0.3.0** (a 0.3.1 não chegou a ser instalada).
+
+**Problema evitado no teste do script:** `$v = & colmeia.exe --version` no
+PowerShell volta **vazio** (testado com o 0.3.0 instalado). O `colmeia.exe`
+de release é app de janela e o PowerShell não recebe a saída dele, então o
+script daria erro depois de instalar e não reabriria o app. A versão passou a
+ser lida por `(Get-Item colmeia.exe).VersionInfo.ProductVersion` (testado:
+instalado `0.3.0`, release novo `0.4.0`).
 
 ## Pendências
 
