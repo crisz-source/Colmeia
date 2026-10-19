@@ -120,6 +120,10 @@ outros = box(1120, 380, 480, 230, "Spokes 2 a 10 — outros bairros\n\nMesmo mol
 arrow(hub, sp1, color=AZUL, label="conexão de rede")
 arrow(hub, outros, color=AZUL)
 
+rancher = box(1120, 150, 480, 110, "Rancher — a administração\nUma tela para todos os clusters.\nCada cluster liga para ele (não o contrário).", fill=AMARELO_F, stroke=AMARELO)
+arrow(rancher, outros, color=AMARELO, label="gerencia")
+arrow(rancher, sp1, color=AMARELO)
+
 text(60, 690, "Por que é assim, passo a passo", size=24)
 passos(60, 740, ["1. Cliente novo entra\nnum cluster com espaço",
                  "2. Cluster encheu\n(máquinas, IPs):\nabre outro no spoke",
@@ -127,7 +131,7 @@ passos(60, 740, ["1. Cliente novo entra\nnum cluster com espaço",
                  "4. Problema num cluster\nsó atinge os\nclientes dele",
                  "5. Atualização vai\num cluster por vez"],
        [(VERDE, VERDE_F), (VERDE, VERDE_F), (LARANJA, LARANJA_F), (AZUL, AZUL_F), (AZUL, AZUL_F)], h=110, size=16)
-text(60, 890, "Crescer = copiar o molde (novo cluster ou novo spoke), não engordar um cluster único — o estrago de uma falha fica do tamanho de um cluster.", size=18)
+text(60, 890, "Crescer = copiar o molde (novo cluster ou novo spoke), não engordar um cluster único — o estrago de uma falha fica do tamanho de um cluster.\nSe o Rancher cair, os clientes seguem no ar; perde-se só a tela e o acesso por ele.", size=18)
 # =============================================================== fim do DIAGRAMA
 
 
