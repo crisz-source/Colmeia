@@ -1,0 +1,352 @@
+//! Relatório completo: junta os relatórios HTML dos agentes num arquivo só,
+//! `relatorio-completo_DD-MM-AAAA.html`, com um menu por agente. É o que a
+//! ferramenta `build_full_report` do MCP grava para o orquestrador.
+//!
+//! O agente diz onde gravou cada relatório com uma linha `RELATORIO: <caminho>`
+//! na resposta final (pedido no aviso de sub-agente). Sem ela, valem caminhos
+//! `.html` citados na resposta e, por último, arquivos `.html` novos na pasta
+//! do agente que nenhum outro agente citou.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// Arquivos gerados por esta ferramenta: nunca entram como relatório de agente.
+const PREFIX: &str = "relatorio-completo_";
+/// Até onde procurar `.html` novos na pasta do agente (pasta, reports/, ...).
+const SCAN_DEPTH: usize = 3;
+/// Maior relatório embutido; acima disso entra só o caminho.
+const MAX_REPORT: u64 = 20 * 1024 * 1024;
+
+fn is_html(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+}
+
+fn is_ours(p: &Path) -> bool {
+    p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(PREFIX))
+}
+
+fn resolve(raw: &str, cwd: &Path) -> Option<PathBuf> {
+    let raw = raw.trim().trim_matches(|c: char| "`'\"<>()[]*".contains(c)).trim_end_matches(['.', ',', ';', ':']);
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(raw);
+    let p = if p.is_absolute() { p } else { cwd.join(p) };
+    (is_html(&p) && !is_ours(&p) && p.is_file()).then_some(p)
+}
+
+/// Relatórios citados na resposta final: linhas `RELATORIO:` primeiro; sem
+/// elas, qualquer caminho `.html` que exista.
+pub fn mentioned(text: &str, cwd: &Path) -> Vec<PathBuf> {
+    fn push(out: &mut Vec<PathBuf>, p: PathBuf) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim().trim_start_matches(['-', '*', ' ', '`']);
+        let rest = ["RELATORIO:", "RELATÓRIO:", "Relatorio:", "Relatório:"].iter().find_map(|k| l.strip_prefix(k));
+        if let Some(p) = rest.and_then(|r| resolve(r, cwd)) {
+            push(&mut out, p);
+        }
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    for token in text.split(|c: char| c.is_whitespace() || "`'\"<>()[]|*".contains(c)) {
+        if token.to_ascii_lowercase().contains(".htm") {
+            if let Some(p) = resolve(token, cwd) {
+                push(&mut out, p);
+            }
+        }
+    }
+    out
+}
+
+/// `.html` gravados na pasta do agente depois que ele abriu.
+pub fn new_in_dir(cwd: &Path, since: SystemTime) -> Vec<PathBuf> {
+    let since = since.checked_sub(Duration::from_secs(5)).unwrap_or(since);
+    let mut out = Vec::new();
+    let mut dirs = vec![(cwd.to_path_buf(), 0)];
+    while let Some((dir, depth)) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.is_dir() {
+                let hidden = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') || n == "node_modules" || n == "target");
+                if depth < SCAN_DEPTH && !hidden {
+                    dirs.push((p, depth + 1));
+                }
+            } else if is_html(&p) && !is_ours(&p) && meta.modified().is_ok_and(|m| m >= since) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Um agente no relatório completo.
+#[derive(Debug, Clone)]
+pub struct Section {
+    pub name: String,
+    pub agent: String,
+    pub status: String,
+    pub task: String,
+    pub cwd: PathBuf,
+    pub started: SystemTime,
+    pub result: Option<String>,
+    pub reports: Vec<PathBuf>,
+}
+
+/// Preenche `reports` de cada seção: citados na resposta; senão, `.html`
+/// novos na pasta que ninguém citou (pasta compartilhada entre agentes não
+/// atribui o mesmo arquivo a dois).
+pub fn attach_reports(sections: &mut [Section]) {
+    for s in sections.iter_mut() {
+        if s.reports.is_empty() {
+            s.reports = mentioned(s.result.as_deref().unwrap_or_default(), &s.cwd);
+        }
+    }
+    let mut claimed: HashSet<PathBuf> = sections.iter().flat_map(|s| s.reports.clone()).collect();
+    for s in sections.iter_mut().filter(|s| s.reports.is_empty()) {
+        let found: Vec<PathBuf> = new_in_dir(&s.cwd, s.started).into_iter().filter(|p| !claimed.contains(p)).collect();
+        claimed.extend(found.iter().cloned());
+        s.reports = found;
+    }
+}
+
+/// `relatorio-completo_DD-MM-AAAA.html` na pasta; se já existir, `_2`, `_3`...
+/// (a barra de DD/MM/AAAA não é aceita em nome de arquivo no Windows).
+pub fn output_path(dir: &Path, date: &str) -> PathBuf {
+    let first = dir.join(format!("{PREFIX}{date}.html"));
+    if !first.exists() {
+        return first;
+    }
+    (2..1000).map(|n| dir.join(format!("{PREFIX}{date}_{n}.html"))).find(|p| !p.exists()).unwrap_or(first)
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Relatório do agente para `srcdoc`, com `<base>` na pasta dele (imagens e
+/// links relativos continuam funcionando).
+fn embed(path: &Path) -> String {
+    let too_big = fs::metadata(path).map(|m| m.len() > MAX_REPORT).unwrap_or(true);
+    let html = if too_big { None } else { fs::read_to_string(path).ok() };
+    let Some(html) = html else {
+        return format!("<p>Não foi possível embutir <code>{}</code>: abra o arquivo direto.</p>", esc(&path.display().to_string()));
+    };
+    let dir = path.parent().map(|d| d.display().to_string().replace('\\', "/")).unwrap_or_default();
+    let base = format!("<base href=\"file:///{}/\">", esc(dir.trim_start_matches('/')));
+    let html = match html.find("<head>") {
+        Some(i) => format!("{}{base}{}", &html[..i + 6], &html[i + 6..]),
+        None => format!("{base}{html}"),
+    };
+    format!("<iframe class=\"rep\" srcdoc=\"{}\"></iframe>", esc(&html))
+}
+
+pub fn render(title_date: &str, sections: &[Section]) -> String {
+    let mut menu = String::from("<button class=\"tab on\" data-t=\"geral\">Visão geral</button>");
+    let mut panels = String::new();
+    let mut rows = String::new();
+    for (i, s) in sections.iter().enumerate() {
+        let id = format!("a{i}");
+        menu.push_str(&format!(
+            "<button class=\"tab\" data-t=\"{id}\">{}<small>{}</small></button>",
+            esc(&s.name),
+            esc(&s.agent)
+        ));
+        let files: Vec<String> = s.reports.iter().map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string()).collect();
+        rows.push_str(&format!(
+            "<tr><td><a href=\"#\" data-go=\"{id}\">{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc(&s.name),
+            esc(&s.agent),
+            esc(&s.status),
+            if files.is_empty() { "sem HTML: resposta final".into() } else { esc(&files.join(", ")) }
+        ));
+        let meta: Vec<&str> = [s.agent.as_str(), s.status.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
+        let mut body = format!("<h2>{}</h2><p class=\"meta\">{}</p>", esc(&s.name), esc(&meta.join(" · ")));
+        if !s.task.is_empty() {
+            body.push_str(&format!("<details><summary>Tarefa</summary><pre>{}</pre></details>", esc(&s.task)));
+        }
+        if s.reports.is_empty() {
+            body.push_str(&format!(
+                "<p class=\"meta\">O agente não gravou relatório HTML; segue a resposta final dele.</p><pre class=\"answer\">{}</pre>",
+                esc(s.result.as_deref().unwrap_or("(sem resposta)"))
+            ));
+        }
+        for p in &s.reports {
+            body.push_str(&format!(
+                "<p class=\"file\">{}</p>{}",
+                esc(&p.display().to_string()),
+                embed(p)
+            ));
+        }
+        panels.push_str(&format!("<section class=\"panel\" id=\"{id}\" hidden>{body}</section>"));
+    }
+    format!(
+        r##"<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatório completo — {date}</title>
+<style>
+:root {{ --bg:#f7f5f1; --side:#efebe3; --text:#2a231b; --muted:#6b6257; --line:#d9d2c5; --accent:#b06f08; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg:#14110d; --side:#1d1914; --text:#ece4d6; --muted:#a39888; --line:#3a332a; --accent:#f5a524; }} }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); display:flex; min-height:100vh; }}
+nav {{ width:230px; flex:none; background:var(--side); border-right:1px solid var(--line); padding:16px 10px; position:sticky; top:0; height:100vh; overflow:auto; }}
+nav h1 {{ font-size:15px; margin:0 6px 2px; }}
+nav p {{ margin:0 6px 14px; color:var(--muted); font-size:12px; }}
+.tab {{ display:block; width:100%; text-align:left; border:1px solid transparent; background:none; color:inherit; font:inherit; padding:8px 10px; border-radius:7px; cursor:pointer; margin-bottom:2px; }}
+.tab small {{ display:block; color:var(--muted); font-size:11px; }}
+.tab:hover {{ background:var(--bg); }}
+.tab.on {{ border-color:var(--accent); background:var(--bg); }}
+main {{ flex:1; min-width:0; padding:20px 24px; }}
+h2 {{ margin:0 0 4px; }}
+.meta {{ color:var(--muted); margin:0 0 10px; }}
+.file {{ font:12px ui-monospace,Consolas,monospace; color:var(--muted); margin:16px 0 6px; word-break:break-all; }}
+table {{ border-collapse:collapse; width:100%; }}
+th,td {{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }}
+a {{ color:var(--accent); }}
+pre {{ white-space:pre-wrap; word-break:break-word; background:var(--side); border:1px solid var(--line); border-radius:7px; padding:10px 12px; }}
+details {{ margin-bottom:10px; }}
+iframe.rep {{ width:100%; height:calc(100vh - 150px); min-height:400px; border:1px solid var(--line); border-radius:7px; background:#fff; }}
+@media (max-width:700px) {{ body {{ display:block; }} nav {{ width:auto; height:auto; position:static; }} }}
+</style>
+</head>
+<body>
+<nav><h1>Relatório completo</h1><p>{date} · {n} agente(s)</p>{menu}</nav>
+<main>
+<section class="panel" id="geral"><h2>Visão geral</h2><p class="meta">Clique num agente no menu para ver tudo o que ele encontrou.</p>
+<table><thead><tr><th>Painel</th><th>Agente</th><th>Situação</th><th>Relatório</th></tr></thead><tbody>{rows}</tbody></table></section>
+{panels}
+</main>
+<script>
+// Sem acesso ao conteúdo (alguns navegadores em file://), fica a altura da janela com rolagem própria.
+function fit(f) {{ try {{ var h = f.contentDocument.documentElement.scrollHeight; if (h > 0) f.style.height = h + 20 + "px"; }} catch (e) {{}} }}
+function show(t) {{
+  document.querySelectorAll(".panel").forEach(function (p) {{ p.hidden = p.id !== t; }});
+  document.querySelectorAll(".tab").forEach(function (b) {{ b.classList.toggle("on", b.dataset.t === t); }});
+  document.querySelectorAll("#" + t + " iframe").forEach(fit);
+  window.scrollTo(0, 0);
+  if (t !== "geral" && location.hash !== "#" + t) history.replaceState(null, "", "#" + t);
+}}
+document.querySelectorAll(".tab").forEach(function (b) {{ b.onclick = function () {{ show(b.dataset.t); }}; }});
+document.querySelectorAll("[data-go]").forEach(function (a) {{ a.onclick = function (e) {{ e.preventDefault(); show(a.dataset.go); }}; }});
+document.querySelectorAll("iframe").forEach(function (f) {{ f.onload = function () {{ fit(f); }}; }});
+// #a0, #a1...: abre direto na aba do agente (link compartilhável).
+if (document.getElementById(location.hash.slice(1))) show(location.hash.slice(1));
+window.onhashchange = function () {{ if (document.getElementById(location.hash.slice(1))) show(location.hash.slice(1)); }};
+</script>
+</body>
+</html>
+"##,
+        date = esc(title_date),
+        n = sections.len(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("colmeia-relatorio-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("reports")).unwrap();
+        d
+    }
+
+    #[test]
+    fn caminhos_citados_na_resposta() {
+        let d = dir("citados");
+        fs::write(d.join("reports/k8s.html"), "<html></html>").unwrap();
+        fs::write(d.join("reports/logs.html"), "<html></html>").unwrap();
+        fs::write(d.join("reports/com espaço.html"), "<html></html>").unwrap();
+        let abs = d.join("reports/com espaço.html");
+        let txt = format!("Resumo...\nRELATORIO: {}\n- RELATÓRIO: `reports/k8s.html`\nRELATORIO: reports/nao-existe.html", abs.display());
+        assert_eq!(mentioned(&txt, &d), [abs.clone(), d.join("reports/k8s.html")], "linhas RELATORIO: primeiro, com espaço no caminho");
+        let solto = "Gravei o relatório em `reports/logs.html`.";
+        assert_eq!(mentioned(solto, &d), [d.join("reports/logs.html")], "sem RELATORIO:, caminho .html citado");
+        assert!(mentioned("relatorio-completo_28-10-2026.html", &d).is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pasta_compartilhada_nao_atribui_o_mesmo_arquivo_a_dois_agentes() {
+        let d = dir("compartilhada");
+        let antes = SystemTime::now();
+        fs::write(d.join("reports/a.html"), "<html>A</html>").unwrap();
+        fs::write(d.join("reports/b.html"), "<html>B</html>").unwrap();
+        fs::write(d.join(format!("{PREFIX}28-10-2026.html")), "x").unwrap();
+        let sec = |name: &str, result: Option<&str>| Section {
+            name: name.into(),
+            agent: "meus-agentes:x".into(),
+            status: "done".into(),
+            task: "t".into(),
+            cwd: d.clone(),
+            started: antes,
+            result: result.map(str::to_string),
+            reports: vec![],
+        };
+        let mut s = vec![sec("um", Some("RELATORIO: reports/a.html")), sec("dois", Some("sem caminho"))];
+        attach_reports(&mut s);
+        assert_eq!(s[0].reports, [d.join("reports/a.html")]);
+        assert_eq!(s[1].reports, [d.join("reports/b.html")], "o a.html já é do outro; o completo nunca entra");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn nome_do_arquivo_nao_apaga_o_do_mesmo_dia() {
+        let d = dir("nome");
+        let p1 = output_path(&d, "28-10-2026");
+        assert_eq!(p1.file_name().unwrap(), "relatorio-completo_28-10-2026.html");
+        fs::write(&p1, "x").unwrap();
+        assert_eq!(output_path(&d, "28-10-2026").file_name().unwrap(), "relatorio-completo_28-10-2026_2.html");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn html_tem_menu_por_agente_e_relatorios_embutidos_escapados() {
+        let d = dir("render");
+        fs::write(d.join("reports/k8s.html"), "<html><head><title>K</title></head><body>Achado \"P0\" & <b>x</b></body></html>").unwrap();
+        let s = vec![
+            Section {
+                name: "auditoria-prod".into(),
+                agent: "meus-agentes:k8s-auditor".into(),
+                status: "done".into(),
+                task: "auditar".into(),
+                cwd: d.clone(),
+                started: SystemTime::now(),
+                result: None,
+                reports: vec![d.join("reports/k8s.html")],
+            },
+            Section {
+                name: "logs".into(),
+                agent: "meus-agentes:log-hunter".into(),
+                status: "done".into(),
+                task: "logs".into(),
+                cwd: d.clone(),
+                started: SystemTime::now(),
+                result: Some("3 erros <timeout>".into()),
+                reports: vec![],
+            },
+        ];
+        let h = render("28/10/2026", &s);
+        assert!(h.contains("data-t=\"a0\">auditoria-prod") && h.contains("data-t=\"a1\">logs"), "um botão de menu por agente");
+        assert!(h.contains("<section class=\"panel\" id=\"a0\" hidden>") && h.contains("id=\"a1\""));
+        assert!(h.contains("srcdoc=\"&lt;html&gt;&lt;head&gt;&lt;base href=&quot;file:///"), "relatório embutido, escapado, com base");
+        assert!(h.contains("Achado &quot;P0&quot; &amp; &lt;b&gt;x&lt;/b&gt;"), "conteúdo do agente escapado uma vez: não quebra o atributo");
+        assert!(h.contains("3 erros &lt;timeout&gt;"), "sem HTML: entra a resposta final");
+        assert_eq!(h.matches("<iframe").count(), 1);
+        let _ = fs::remove_dir_all(&d);
+    }
+}

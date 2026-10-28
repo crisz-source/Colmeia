@@ -49,6 +49,17 @@ pub struct PaneMeta {
     pub permission_mode: Option<String>,
     /// Agente do usuário (`plugin:nome`), de `meus_agentes`.
     pub agent: Option<String>,
+    /// Quando o painel abriu (segundos desde 1970): arquivos de relatório
+    /// mais antigos que isso não são deste agente.
+    pub started_at: u64,
+}
+
+/// Agente do MCP já fechado: guardado para o relatório completo
+/// (`build_full_report`) depois que o painel some.
+#[derive(Debug, Clone)]
+pub struct ClosedAgent {
+    pub view: PaneView,
+    pub result: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +107,8 @@ pub struct App {
     /// Número desta janela do Colmeia (1, 2, ...). Só a 1 salva e restaura a
     /// sessão: várias gravando o mesmo arquivo se sobrescreveriam.
     pub window_no: u32,
+    /// Agentes do MCP fechados nesta execução (para o relatório completo).
+    pub closed: Mutex<Vec<ClosedAgent>>,
 }
 
 impl App {
@@ -109,6 +122,7 @@ impl App {
             layout: Mutex::new(None),
             restore_pending: AtomicBool::new(window_no == 1 && session::load().is_some_and(|s| !s.panes.is_empty())),
             window_no,
+            closed: Mutex::new(Vec::new()),
         }
     }
 
@@ -207,6 +221,7 @@ impl App {
             claude_session: req.resume,
             permission_mode: req.permission_mode,
             agent,
+            started_at: session::now(),
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
         Ok(PaneView { meta, status: Status::Starting })
@@ -234,6 +249,10 @@ impl App {
     /// `announce`: avisa as janelas (fechamento pedido pelo MCP; quando é a
     /// interface que fecha, ela já sabe).
     pub fn close(&self, id: u64, announce: bool) -> Result<(), String> {
+        if let Some(view) = self.view(id).filter(|v| v.meta.origin == Origin::Agent) {
+            let result = self.mgr.last_result(id.into()).ok().flatten();
+            self.closed.lock().expect("fechados").push(ClosedAgent { view, result });
+        }
         self.panes.lock().expect("painéis").remove(&id);
         self.mgr.close(id.into()).map_err(|e| e.to_string())?;
         if announce {

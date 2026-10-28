@@ -7,7 +7,7 @@ O Colmeia é **um único executável** com três papéis:
 | Papel | Comando | Quem inicia | O que faz |
 |---|---|---|---|
 | **App** | `colmeia` | o usuário | janela, grid, terminais, status, barra lateral |
-| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 7 ferramentas de agentes e as repassa ao app |
+| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 8 ferramentas de agentes e as repassa ao app |
 | **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão" |
 
 Eles conversam por um **canal local, só do usuário**: named pipe
@@ -49,6 +49,7 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
 | `src-tauri/src/atualizacao.rs` | atualização: acha o `latest.json` da última release pelo `gh`, confere a assinatura e roda o instalador; adiamento de 3 h |
+| `src-tauri/src/relatorio.rs` | relatório completo: acha o HTML de cada agente (linha `RELATORIO:` na resposta, ou `.html` novo na pasta dele) e monta `relatorio-completo_DD-MM-AAAA.html` com um menu por agente |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
@@ -70,7 +71,7 @@ e inicia `colmeia.exe mcp` como processo filho, conversando por stdin/stdout.
 Apresentação (`initialize`):
 ```
 Claude Code → {"method":"initialize","params":{"protocolVersion":"2025-06-18", ...}}
-colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.7.5"}}
+colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.7.6"}}
 ```
 
 "Quais ferramentas você tem?" (`tools/list`). **Isto é "oferecer as
@@ -85,8 +86,9 @@ colmeia mcp → { "tools": [ {
      "inputSchema": { "properties": ["agents","cwd","permission_mode","worktree"], "required": ["agents"] }
    }, ... mais 6 ] }
 ```
-As 7 ferramentas: `spawn_agents`, `available_agents`, `list_agents`,
-`wait_for_agents`, `read_agent_result`, `send_to_agent`, `close_agent`.
+As 8 ferramentas: `spawn_agents`, `available_agents`, `list_agents`,
+`wait_for_agents`, `read_agent_result`, `build_full_report`, `send_to_agent`,
+`close_agent`.
 
 Desde 2026-10-28 cada item de `agents` exige `agent`, o nome de um dos
 agentes do usuário (`available_agents`): o painel abre com

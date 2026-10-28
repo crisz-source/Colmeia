@@ -272,3 +272,32 @@ no grid, o agente espera aprovação no painel. (Fora do grid ele concluiu em te
 ### Aviso não apareceu no Colmeia instalado (relato do usuário)
 Instalado: 0.7.0. `%APPDATA%\Colmeia\atualizacao.json` = `adiada_ate` 19:29 (clique em "Atualizar depois" às 16:29,
 no cartão da 0.7.0). Comportamento esperado do adiamento de 3 h; não é defeito.
+
+## v0.7.6: relatório completo (`build_full_report`)
+
+- **Pedido:** ao terminar, cada agente entrega o relatório HTML ao orquestrador; o orquestrador monta
+  `relatorio-completo_DD/MM/YYYY.html` com um menu por agente (clicando, mostra tudo o que ele encontrou).
+- **Desvio do pedido:** `/` não é aceito em nome de arquivo no Windows → `relatorio-completo_DD-MM-AAAA.html`;
+  mesmo dia de novo → `_2`, `_3` (não sobrescreve).
+- **Como:**
+  - aviso de sub-agente pede `RELATORIO: <caminho>` por arquivo gravado (`SUBAGENT_PROMPT`);
+  - `relatorio.rs`: acha os relatórios (linhas `RELATORIO:` → caminhos `.html` citados → `.html` novos na pasta
+    do agente que ninguém citou), monta o HTML (menu lateral, visão geral, cada relatório embutido em `iframe
+    srcdoc` com `<base>` na pasta dele; sem HTML, entra a resposta final; `#a1` abre direto a aba);
+  - `wait_for_agents` e `read_agent_result` devolvem `reports` dos concluídos;
+  - `App::close` guarda os agentes fechados (`closed`): entram no relatório mesmo depois de fechados (na
+    auditoria de hoje os painéis foram fechados e os resultados se perderam);
+  - `build_full_report` (8ª ferramenta): `ids`, `dir`, `files` (relatórios avulsos); `chrono` (clock) para a data local.
+- **Problemas no caminho:** string literal do HTML fechava em `"#` (→ `r##"…"##`); `cargo add` não gravou no
+  manifesto (dependência posta à mão); expectativa errada no teste de escape (o conteúdo é escapado uma vez).
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `cargo test` | ✅ 32 (4 novos: caminhos citados, pasta compartilhada, nome sem sobrescrever, HTML com menu e escape) |
+| 2 | App real isolado + MCP + Claude real, `k8s-auditor` e `log-hunter` gravando HTML de teste (`acceptEdits`) | ✅ 9/9: os agentes terminaram com `RELATORIO:`; `wait_for_agents` já trouxe `reports`; `auditoria-teste` fechado antes e mesmo assim incluído; `relatorio-completo_28-10-2026.html` com os dois achados e 2 itens de menu; segunda geração → `_2` |
+| 3 | Render no Edge headless (só o arquivo) | ✅ visão geral e aba do agente (`#a1`) |
+| 4 | Relatório real da PROD de hoje via `files` | ✅ `colmeia-relatorios/2026-10-28-prod/relatorio-completo_28-10-2026.html` (k8s 0/4/11/8 + logs) |
+| 5 | Interface no Windows | ✅ 14 de 14 |
+
+**Não coberto:** PDF do relatório completo (abas não viram páginas; os PDFs por agente continuam); relatório
+de agente com scripts que dependem de origem própria pode não rodar dentro do `srcdoc`.

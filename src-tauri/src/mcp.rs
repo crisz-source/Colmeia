@@ -20,7 +20,8 @@ const INSTRUCTIONS: &str = "Colmeia abre os agentes do próprio usuário (um plu
 que ele acompanha ao vivo. Não abre Claude genérico: chame available_agents para ver quais existem e o que cada um faz, \
 e passe o nome em spawn_agents (campo agent), uma tarefa por agente. Se available_agents trouxer rules, são as regras \
 do usuário para escolher e delegar aos agentes: siga-as. Depois wait_for_agents (repita até settled=true) \
-e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
+e read_agent_result para cada um. Quando todos terminarem, chame build_full_report: \
+ele junta os relatórios HTML dos agentes num relatorio-completo_DD-MM-AAAA.html com um menu por agente; dê o caminho ao usuário. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
 avise o usuário, não tente responder por ele.";
 
 pub fn run() -> i32 {
@@ -168,6 +169,23 @@ fn tools() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": { "id": { "type": "integer" } }, "required": ["id"] }
         }),
         json!({
+            "name": "build_full_report",
+            "title": "Relatório completo",
+            "description": "After the agents finish: merge every agent's HTML report (the ones they cite with 'RELATORIO: <path>', or new .html files in their folder) into one relatorio-completo_DD-MM-YYYY.html with a menu per agent; agents without an HTML report get their final answer. Includes agents already closed. Returns the file path and what went in.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ids": { "type": "array", "items": { "type": "integer" }, "description": "Agents to include. Omit for all agents opened in this Colmeia window." },
+                    "dir": { "type": "string", "description": "Folder for the file. Default: the agents' folder if they share one, else your current directory." },
+                    "files": {
+                        "type": "array",
+                        "description": "Extra HTML reports to include, each as its own menu entry.",
+                        "items": { "type": "object", "properties": { "name": { "type": "string" }, "path": { "type": "string" } }, "required": ["name", "path"] }
+                    }
+                }
+            }
+        }),
+        json!({
             "name": "send_to_agent",
             "title": "Enviar mensagem a um agente",
             "description": "Type a follow-up message into an agent's session and press Enter, as if the user typed it.",
@@ -212,7 +230,7 @@ mod tests {
         let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["spawn_agents", "available_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent"]
+            ["spawn_agents", "available_agents", "list_agents", "wait_for_agents", "read_agent_result", "build_full_report", "send_to_agent", "close_agent"]
         );
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);

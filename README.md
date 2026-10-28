@@ -28,6 +28,7 @@ O Colmeia junta tudo numa janela:
 | Não saber o estado de cada Claude | **Status ao vivo** em cada aba: *trabalhando*, *concluído*, *precisa de você*, com notificação do Windows quando um deles espera resposta |
 | Agentes rodando sem ninguém ver | Cada agente abre **num painel do grid**: você acompanha, responde e intervém |
 | Agentes genéricos, sem padrão | Só abre **os seus agentes**, definidos numa pasta sua, cada um com o próprio roteiro (skill) e as próprias regras |
+| Um relatório por agente, espalhados | **Relatório completo**: um HTML só, com um menu por agente e tudo o que cada um encontrou |
 | Perder o trabalho ao fechar | **Sessão salva**: ao abrir de novo, os painéis voltam e o Claude retoma a conversa |
 | Precisar de mais espaço | **Várias janelas** do Colmeia ao mesmo tempo |
 
@@ -54,7 +55,10 @@ Há duas formas de abrir um agente:
    num resumo"*. O Claude:
    1. consulta quais agentes existem (`available_agents`);
    2. abre cada um num painel com a tarefa dele (`spawn_agents`);
-   3. espera todos (`wait_for_agents`) e lê as respostas (`read_agent_result`).
+   3. espera todos (`wait_for_agents`) e lê as respostas (`read_agent_result`);
+   4. junta os relatórios num só (`build_full_report`): o
+      `relatorio-completo_DD-MM-AAAA.html`, com um menu à esquerda com cada
+      agente. Clicando num agente, aparece tudo o que ele encontrou.
 
    Se o nome pedido não estiver na sua pasta, o Colmeia recusa e lista os
    que existem.

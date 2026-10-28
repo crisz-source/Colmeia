@@ -126,8 +126,17 @@ log-hunter nos pods do namespace api. Junte os achados num resumo.
 ```
 
 Ferramentas: `available_agents` (quais agentes existem), `spawn_agents`,
-`wait_for_agents`, `read_agent_result`, `send_to_agent`, `list_agents`,
-`close_agent`. Elas precisam do app aberto.
+`wait_for_agents`, `read_agent_result`, `build_full_report`, `send_to_agent`,
+`list_agents`, `close_agent`. Elas precisam do app aberto.
+
+**Relatório completo:** cada agente termina citando `RELATORIO: <caminho>` dos
+relatórios que gravou, e o Claude que pediu recebe esses caminhos ao esperar
+(`wait_for_agents`). Quando todos terminam, ele chama `build_full_report`, que
+grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes: um menu à
+esquerda com cada agente; clicando, aparece o relatório inteiro dele (quem não
+gravou HTML entra com a resposta final). Vale também para agentes já fechados.
+Gerado de novo no mesmo dia, vira `_2`, `_3`. (Barra no nome, `DD/MM/AAAA`, o
+Windows não aceita.)
 
 As skills listadas em `skills:` no agente vão inteiras no system prompt dele
 quando o Colmeia o abre (o Claude Code só as pré-carrega em subagente, não

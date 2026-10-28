@@ -8,6 +8,7 @@ mod hook_cli;
 mod mcp;
 mod meus_agentes;
 mod paths;
+mod relatorio;
 mod session;
 
 use std::fs;

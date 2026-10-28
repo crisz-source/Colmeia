@@ -23,7 +23,9 @@ const MAX_WAIT: u64 = 60;
 pub const SUBAGENT_PROMPT: &str = "Você é um sub-agente aberto pelo Colmeia: outro Claude dividiu um trabalho e vai ler só a sua resposta final. \
 Faça apenas a tarefa recebida e termine com a resposta no formato que ela pedir. \
 Não carregue a skill fluxo-rigoroso nem outra de processo, e não escreva plano, worklog, diagrama Excalidraw nem resumo de processo: isso fica com quem abriu você. \
-Se a tarefa alterar código, rode os testes do que mudou e cite a saída na resposta.";
+Se a tarefa alterar código, rode os testes do que mudou e cite a saída na resposta. \
+Se gravar relatório em arquivo (HTML, por exemplo), termine a resposta com uma linha `RELATORIO: <caminho completo do arquivo>` para cada um: \
+é assim que o relatório chega a quem abriu você.";
 
 // Campo desconhecido é erro: um `kube_context` de quem lembra da 0.5.0
 // abriria um agente sem cluster preso, sem ninguém saber.
@@ -62,8 +64,11 @@ pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Va
         "read_agent_result" => {
             let id = agent_id(app, &args["id"])?;
             let v = app.view(id).ok_or("agente não encontrado")?;
-            Ok(json!({ "id": id, "status": v.status, "result": app.mgr.last_result(id.into()).ok().flatten() }))
+            let result = app.mgr.last_result(id.into()).ok().flatten();
+            let reports = crate::relatorio::mentioned(result.as_deref().unwrap_or_default(), &v.meta.cwd);
+            Ok(json!({ "id": id, "status": v.status, "result": result, "reports": reports }))
         }
+        "build_full_report" => full_report(app, &args, caller_cwd),
         "send_to_agent" => {
             let id = agent_id(app, &args["id"])?;
             let text = args["text"].as_str().ok_or("text é obrigatório")?;
@@ -186,7 +191,7 @@ fn wait(app: &App, args: &Value) -> Result<Value, String> {
                 .filter(|v| matches!(v.status, colmeia_core::Status::NeedsYou { .. }))
                 .map(|v| v.meta.id)
                 .collect();
-            let agents: Vec<Value> = views.iter().map(brief).collect();
+            let agents: Vec<Value> = views.iter().map(|v| brief(app, v)).collect();
             return Ok(json!({ "settled": settled, "agents": agents, "needs_you": needs_you }));
         }
         thread::sleep(Duration::from_millis(250));
@@ -196,8 +201,131 @@ fn wait(app: &App, args: &Value) -> Result<Value, String> {
 /// O que wait_for_agents devolve de cada agente. Quem espera já tem a
 /// tarefa e a pasta (deu no spawn_agents); repetir isso a cada espera só
 /// gasta contexto. list_agents continua com tudo.
-fn brief(v: &PaneView) -> Value {
+fn brief_fields(v: &PaneView) -> Value {
     json!({ "id": v.meta.id, "name": v.meta.name, "status": v.status })
+}
+
+fn brief(app: &App, v: &PaneView) -> Value {
+    let mut b = brief_fields(v);
+    // Agente concluído entrega os relatórios que citou (linhas RELATORIO:).
+    if matches!(v.status, colmeia_core::Status::Done) {
+        let result = app.mgr.last_result(v.meta.id.into()).ok().flatten().unwrap_or_default();
+        let reports = crate::relatorio::mentioned(&result, &v.meta.cwd);
+        if !reports.is_empty() {
+            b["reports"] = json!(reports);
+        }
+    }
+    b
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtraReport {
+    name: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FullReportArgs {
+    ids: Option<Vec<u64>>,
+    dir: Option<String>,
+    #[serde(default)]
+    files: Vec<ExtraReport>,
+}
+
+/// Junta os relatórios dos agentes (abertos e já fechados) num
+/// `relatorio-completo_DD-MM-AAAA.html`, com um menu por agente.
+fn full_report(app: &App, args: &Value, caller_cwd: &str) -> Result<Value, String> {
+    use crate::relatorio::{attach_reports, output_path, render, Section};
+    let args: FullReportArgs = serde_json::from_value(args.clone()).map_err(|e| format!("argumentos inválidos: {e}"))?;
+    let mut all: Vec<(PaneView, Option<String>)> = app
+        .closed
+        .lock()
+        .expect("fechados")
+        .iter()
+        .map(|c| (c.view.clone(), c.result.clone()))
+        .collect();
+    for v in app.views(Some(Origin::Agent)) {
+        let r = app.mgr.last_result(v.meta.id.into()).ok().flatten();
+        all.push((v, r));
+    }
+    all.sort_by_key(|(v, _)| v.meta.id);
+    let chosen: Vec<(PaneView, Option<String>)> = match &args.ids {
+        Some(ids) => {
+            if let Some(missing) = ids.iter().find(|id| !all.iter().any(|(v, _)| v.meta.id == **id)) {
+                return Err(format!("agente {missing} não existe nesta execução do Colmeia"));
+            }
+            all.into_iter().filter(|(v, _)| ids.contains(&v.meta.id)).collect()
+        }
+        None => all,
+    };
+    let status = |v: &PaneView| {
+        let state = serde_json::to_value(&v.status).ok().and_then(|s| s["state"].as_str().map(str::to_string)).unwrap_or_default();
+        match state.as_str() {
+            "done" => "concluído",
+            "working" => "trabalhando",
+            "needs_you" => "precisava de você",
+            "exited" => "encerrado",
+            "idle" => "parado",
+            "starting" => "iniciando",
+            other => other,
+        }
+        .to_string()
+    };
+    let mut sections: Vec<Section> = chosen
+        .iter()
+        .map(|(v, result)| Section {
+            name: v.meta.name.clone().unwrap_or_else(|| v.meta.title.clone()),
+            agent: v.meta.agent.clone().unwrap_or_default(),
+            status: status(v),
+            task: v.meta.task.clone().unwrap_or_default(),
+            cwd: v.meta.cwd.clone(),
+            started: std::time::UNIX_EPOCH + Duration::from_secs(v.meta.started_at),
+            result: result.clone(),
+            reports: vec![],
+        })
+        .collect();
+    attach_reports(&mut sections);
+    for f in &args.files {
+        let p = PathBuf::from(&f.path);
+        if !p.is_file() {
+            return Err(format!("files: '{}' não existe", f.path));
+        }
+        sections.push(Section {
+            name: f.name.clone(),
+            agent: String::new(),
+            status: "relatório informado".into(),
+            task: String::new(),
+            cwd: p.parent().map(Path::to_path_buf).unwrap_or_default(),
+            started: std::time::UNIX_EPOCH,
+            result: None,
+            reports: vec![p],
+        });
+    }
+    if sections.is_empty() {
+        return Err("nenhum agente nem relatório para juntar; abra agentes com spawn_agents ou passe files".into());
+    }
+    // Pasta: a pedida; senão a dos agentes, se for uma só; senão a de quem pediu.
+    let dir = match &args.dir {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let first = sections[0].cwd.clone();
+            if sections.iter().all(|s| s.cwd == first) { first } else { PathBuf::from(caller_cwd) }
+        }
+    };
+    if !dir.is_dir() {
+        return Err(format!("pasta '{}' não existe", dir.display()));
+    }
+    let now = chrono::Local::now();
+    let path = output_path(&dir, &now.format("%d-%m-%Y").to_string());
+    let html = render(&now.format("%d/%m/%Y").to_string(), &sections);
+    std::fs::write(&path, html).map_err(|e| format!("não foi possível gravar {}: {e}", path.display()))?;
+    let agents: Vec<Value> = sections
+        .iter()
+        .map(|s| json!({ "name": s.name, "agent": s.agent, "status": s.status, "reports": s.reports, "only_final_answer": s.reports.is_empty() }))
+        .collect();
+    Ok(json!({ "path": path, "agents": agents }))
 }
 
 /// Cria `<repo>.colmeia-worktrees/<nome>` ao lado do repositório, num branch
@@ -287,10 +415,11 @@ mod tests {
                 claude_session: Some("sessao".into()),
                 permission_mode: Some("dontAsk".into()),
                 agent: None,
+                started_at: 0,
             },
             status: colmeia_core::Status::NeedsYou { reason: colmeia_core::NeedsYouReason::Permission, message: Some("aprovar comando?".into()) },
         };
-        let b = brief(&v);
+        let b = brief_fields(&v);
         assert_eq!(b["id"], 7);
         assert_eq!(b["name"], "h1");
         assert_eq!(b["status"]["message"], "aprovar comando?", "{b}");
