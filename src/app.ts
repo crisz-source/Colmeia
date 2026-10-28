@@ -440,7 +440,7 @@ async function checkUpdate(): Promise<void> {
     const r = await invoke<UpdateCheck>("update_check");
     updateError = "";
     if (r.state === "available") showUpdate(r.version, r.current);
-    else $("#update").hidden = true;
+    else closeUpdate();
     if (r.state === "snoozed") next = r.until * 1000 - Date.now();
   } catch (e) {
     updateError = String(e);
@@ -448,13 +448,22 @@ async function checkUpdate(): Promise<void> {
   scheduleUpdate(next);
 }
 
+function closeUpdate(): void {
+  const dialog = $<HTMLDialogElement>("#update");
+  if (dialog.open) dialog.close();
+}
+
+// Popup no centro: não abre de novo por cima de si mesmo (a consulta de 30
+// em 30 min acharia a mesma versão).
 function showUpdate(version: string, current: string): void {
-  $("#update-title").textContent = `Nova versão: ${version}`;
-  $("#update-sub").textContent = `Você está na ${current}. O Colmeia fecha e abre de novo; a sessão pode ser restaurada.`;
+  const dialog = $<HTMLDialogElement>("#update");
+  if (dialog.open) return;
+  $("#update-title").textContent = `Nova versão do Colmeia: ${version}`;
+  $("#update-sub").textContent = `Você está na ${current}. Ao atualizar, o Colmeia fecha, instala e abre de novo; a sessão fica salva para restaurar.`;
   $<HTMLButtonElement>("#update-now").textContent = "Atualizar agora";
   $<HTMLButtonElement>("#update-now").disabled = false;
-  $("#update").dataset.force = "";
-  $("#update").hidden = false;
+  dialog.dataset.force = "";
+  dialog.showModal();
 }
 
 function wireUpdate(): void {
@@ -480,14 +489,20 @@ function wireUpdate(): void {
       now.disabled = false;
     }
   });
-  $("#update-later").addEventListener("click", async () => {
-    $("#update").hidden = true;
+  const later = async () => {
+    closeUpdate();
     try {
       const until = await invoke<number>("update_later");
       scheduleUpdate(until * 1000 - Date.now());
     } catch (e) {
       say(String(e));
     }
+  };
+  $("#update-later").addEventListener("click", () => void later());
+  // Esc conta como "Atualizar depois": o aviso volta em 3 h, não em 30 min.
+  $("#update").addEventListener("cancel", (e) => {
+    e.preventDefault();
+    void later();
   });
   scheduleUpdate(5000);
 }
@@ -556,6 +571,8 @@ export async function runMain(): Promise<void> {
   renderLaunch();
   $("#mine-dir").addEventListener("click", () => void pickAgentsDir().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
   void renderMine();
+  // Agente novo na pasta aparece ao voltar para a janela, sem reiniciar.
+  window.addEventListener("focus", () => void renderMine());
   renderProjects();
   onChange();
   void refreshMcp();

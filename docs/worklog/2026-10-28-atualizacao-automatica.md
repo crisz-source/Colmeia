@@ -173,3 +173,20 @@ Claude Code só as aplica quando ele carrega a skill); o que vale é o `permisso
 - Notas da release vieram da **tag** (correção do `git fetch` da tag confirmada).
 - Primeira atualização real (0.7.0 → 0.7.1, com instalação e reabertura) fica com o usuário: aviso no Colmeia
   instalado, em até 30 min ou ao reabrir.
+
+## v0.7.2: aviso vira popup
+
+- **Sintoma (relato do usuário na 0.7.1):** o cartão de atualização no alto da barra esquerda ficava mal
+  dimensionado; o botão "Atualizar depois" passava por cima da seção abaixo.
+- **Causa:** o cartão reaproveitava o estilo do "Sessão anterior" (`.restore`), pensado para um botão de destaque e
+  um link; com dois botões e texto mais longo, a barra de 236 px não comporta.
+- **Solução (pedido do usuário):** popup modal centralizado (`<dialog id="update">`, mesmo estilo das confirmações).
+  Não reabre por cima de si mesmo; **Esc conta como "Atualizar depois"** (3 h). Junto: **Meus agentes** relê a pasta
+  quando a janela ganha foco (agente novo aparece sem reiniciar).
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | App 0.6.9 isolado contra a release v0.7.1 real | ✅ 6 de 6: popup modal 640×161 numa janela 1200×800, botões dentro; "depois" 10799 s; adiado → `snoozed`; vencido → volta; **Esc → adiado 10798 s**; "agora" baixou 2.407.095 bytes e conferiu a assinatura |
+| 2 | Interface no Windows | ✅ 14 de 14 (novo: agente novo na pasta aparece ao focar a janela) |
+
+**Primeira atualização real** 0.7.0 → 0.7.1: o aviso apareceu no Colmeia instalado do usuário (relato dele).

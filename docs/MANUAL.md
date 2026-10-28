@@ -35,13 +35,12 @@ Instalação:
 
 Depois de instalado, o Colmeia **se atualiza sozinho** (a partir da 0.7.0).
 Ele consulta as releases ao abrir e a cada 30 minutos. Quando sai versão
-nova, aparece no alto da barra esquerda o aviso **Nova versão: X.Y.Z** com
-dois botões:
+nova, abre um popup **Nova versão do Colmeia: X.Y.Z** com dois botões:
 
 - **Atualizar agora**: baixa, confere a assinatura, fecha o Colmeia, instala
   e abre de novo. A sessão é salva antes, e você pode restaurá-la. Com
   agentes trabalhando, ele pergunta antes.
-- **Atualizar depois**: o aviso volta em 3 horas (mesmo fechando o app).
+- **Atualizar depois** (ou Esc): o aviso volta em 3 horas (mesmo fechando o app).
 
 O repositório é privado: a atualização usa o login do GitHub CLI desta
 máquina (`gh auth login`, com uma conta que acesse o repositório). Sem ele,
@@ -63,7 +62,7 @@ recolhe ou abre; o app lembra disso.
 | Seção | Para que serve |
 |---|---|
 | **Novo terminal** | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
-| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta do projeto ativo |
+| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta do projeto ativo. Agente novo na pasta aparece ao voltar para a janela do Colmeia |
 | **Agentes** | Status de cada Claude: *trabalhando*, *concluído*, *precisa de você* (com **Ir**, que leva ao painel) |
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 

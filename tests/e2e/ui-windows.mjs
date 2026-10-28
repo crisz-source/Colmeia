@@ -119,6 +119,16 @@ try {
     return `${r.itens.join()} · ${r.nota}`;
   });
 
+  await check("agente novo na pasta aparece ao voltar para a janela, sem reiniciar", async () => {
+    writeFileSync(join(PLUGIN, "agents", "log-hunter.md"), "---\nname: log-hunter\ndescription: Caçador de teste\n---\nVocê é...");
+    await js("window.dispatchEvent(new Event('focus')); return 1");
+    const itens = await until("lista nova", () =>
+      js("const b = [...document.querySelectorAll('#mine button')].map(x => x.textContent); return b.length === 2 ? b : null"),
+    );
+    if (itens.join() !== "k8s-auditor,log-hunter") throw new Error(JSON.stringify(itens));
+    return itens.join(", ");
+  });
+
   await check("layouts: 1×1, 1×2, 2×2, 3×3, 4×4", async () => {
     const l = await js("return [...document.querySelectorAll('#layouts [data-layout]')].map(b => b.dataset.layout + '/' + b.querySelectorAll('rect').length)");
     if (l.join() !== "1x1/1,1x2/2,2x2/4,3x3/9,4x4/16") throw new Error(l.join());
