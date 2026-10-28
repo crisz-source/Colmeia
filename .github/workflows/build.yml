@@ -147,6 +147,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          # O checkout traz só o commit; sem o objeto da tag anotada, o
+          # --notes-from-tag usaria a mensagem do commit (visto na v0.7.0).
+          git fetch --force origin "refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG }
           $setup = Get-Item target/release/bundle/nsis/*-setup.exe
