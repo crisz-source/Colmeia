@@ -166,3 +166,10 @@ Claude Code só as aplica quando ele carrega a skill); o que vale é o `permisso
 | Abrir um Claude principal que chama o agente como subagente | ❌ | o painel mostraria o principal, não o agente; status e conversa ficariam com o intermediário |
 | Liberar `Skill` e mandar o agente carregar a dele | ❌ | desfaz o bloqueio que o usuário pôs; depende do modelo obedecer |
 | Texto da skill direto em `--append-system-prompt` | ❌ | aspas e quebras de linha na linha de comando do Windows; arquivo evita |
+
+## v0.7.1 publicada
+
+- CI 40750017579: windows + release ✅; release com `Colmeia_0.7.1_x64-setup.exe`, `.exe.sig`, `.msi`, `latest.json`.
+- Notas da release vieram da **tag** (correção do `git fetch` da tag confirmada).
+- Primeira atualização real (0.7.0 → 0.7.1, com instalação e reabertura) fica com o usuário: aviso no Colmeia
+  instalado, em até 30 min ou ao reabrir.
