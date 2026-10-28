@@ -130,10 +130,17 @@ interface MyAgents {
   error?: string;
 }
 
+let mineKey = "";
+
 /** Os agentes do plugin do usuário. Um clique abre o agente na pasta do
  * projeto ativo; é também a única lista que o MCP aceita. */
 async function renderMine(): Promise<void> {
   const info = await invoke<MyAgents>("my_agents");
+  // Relida a cada foco da janela: só refaz os botões se algo mudou, senão o
+  // clique que trouxe o foco cairia num botão já trocado e nada abriria.
+  const key = JSON.stringify(info);
+  if (key === mineKey) return;
+  mineKey = key;
   const items = (info.agents ?? []).map((a) => {
     const b = document.createElement("button");
     b.type = "button";
