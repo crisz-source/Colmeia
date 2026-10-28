@@ -19,6 +19,45 @@ pub type Handler = Arc<dyn Fn(Value) -> Result<Value, String> + Send + Sync>;
 
 pub use imp::{bind, endpoint, Listener};
 
+/// Quantas janelas do Colmeia podem estar abertas ao mesmo tempo.
+pub const MAX_WINDOWS: u32 = 9;
+
+/// Canal da janela `n`: a 1 usa o nome de sempre (o MCP de fora e as
+/// versões antigas acham por ele); as outras ganham `-<n>`.
+pub fn numbered(base: &str, n: u32) -> String {
+    if n <= 1 {
+        return base.to_string();
+    }
+    match base.strip_suffix(".sock") {
+        Some(stem) => format!("{stem}-{n}.sock"),
+        None => format!("{base}-{n}"),
+    }
+}
+
+/// Liga o primeiro canal livre (janela 1, 2, ...). Devolve o canal e o
+/// número da janela.
+pub fn bind_first_free(base: &str) -> io::Result<(Listener, String, u32)> {
+    for n in 1..=MAX_WINDOWS {
+        let ep = numbered(base, n);
+        match bind(&ep) {
+            Ok(l) => return Ok((l, ep, n)),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AddrInUse, format!("já há {MAX_WINDOWS} janelas do Colmeia abertas")))
+}
+
+/// Canal de um Colmeia aberto para o MCP: o da janela onde este processo
+/// roda (`COLMEIA_SOCKET`, herdado do painel), senão a primeira janela que
+/// responder.
+pub fn find_open(base: &str, own: Option<String>) -> Option<String> {
+    let ping = json!({ "op": "ping" });
+    own.into_iter()
+        .chain((1..=MAX_WINDOWS).map(|n| numbered(base, n)))
+        .find(|ep| request(ep, &ping, Duration::from_secs(2)).is_ok())
+}
+
 /// Atende cada conexão numa thread: um wait_for_agents de 50 s não pode
 /// segurar os hooks dos outros painéis.
 pub fn serve(listener: Listener, handler: Handler) {
@@ -178,5 +217,53 @@ mod imp {
     /// espera por fora (ver `request`).
     pub fn set_timeouts(_c: &Conn, _read: Duration) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canal_de_cada_janela() {
+        assert_eq!(numbered(r"\.\pipe\colmeia-ana", 1), r"\.\pipe\colmeia-ana");
+        assert_eq!(numbered(r"\.\pipe\colmeia-ana", 3), r"\.\pipe\colmeia-ana-3");
+        assert_eq!(numbered("/run/user/1000/colmeia/colmeia.sock", 2), "/run/user/1000/colmeia/colmeia-2.sock");
+    }
+
+    fn base_de_teste(tag: &str) -> String {
+        match endpoint().unwrap() {
+            e if e.ends_with(".sock") => e.replace("colmeia.sock", &format!("teste-{tag}-{}.sock", std::process::id())),
+            e => format!("{e}-teste-{tag}-{}", std::process::id()),
+        }
+    }
+
+    // Cada canal é atendido logo depois de criado, como no app: no Windows,
+    // uma conexão a um pipe que ninguém aceita ocupa a vaga e a seguinte
+    // espera para sempre.
+    #[test]
+    fn segunda_e_terceira_janelas_pegam_canais_proprios() {
+        let base = base_de_teste("seq");
+        let mut got = vec![];
+        for n in 1..=3 {
+            let (l, ep, no) = bind_first_free(&base).unwrap();
+            let h: Handler = Arc::new(move |_| Ok(json!({ "janela": n })));
+            serve(l, h);
+            got.push((ep, no));
+        }
+        let want: Vec<(String, u32)> = (1..=3).map(|n| (numbered(&base, n), n)).collect();
+        assert_eq!(got, want);
+        // O MCP de dentro da janela 3 fala com a 3, não com a primeira.
+        assert_eq!(find_open(&base, Some(numbered(&base, 3))), Some(numbered(&base, 3)));
+        assert_eq!(find_open(&base, None), Some(base.clone()));
+    }
+
+    #[test]
+    fn mcp_de_fora_cai_na_primeira_janela_aberta() {
+        let base = base_de_teste("fora");
+        let ep2 = numbered(&base, 2);
+        serve(bind(&ep2).unwrap(), Arc::new(|_| Ok(json!({}))));
+        assert_eq!(find_open(&base, None), Some(ep2), "janela 1 fechada: usa a 2");
+        assert_eq!(find_open(&base_de_teste("nenhuma"), None), None);
     }
 }

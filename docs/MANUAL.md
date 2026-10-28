@@ -67,6 +67,13 @@ recolhe ou abre; o app lembra disso.
 | **Agentes** | Status de cada Claude: *trabalhando*, *concluído*, *precisa de você* (com **Ir**, que leva ao painel) |
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 
+**Várias janelas:** abra o Colmeia de novo pelo menu Iniciar para ter outra
+janela ("Colmeia 2", "Colmeia 3"..., até 9). Cada uma tem os seus painéis. Só a
+primeira salva e restaura a sessão. Um Claude dentro de uma janela abre
+agentes nela mesma; um Claude de fora usa a primeira janela aberta.
+Antes de **Atualizar agora**, feche as outras janelas: o instalador troca o
+programa que elas estão usando.
+
 Barra da direita: **Projetos**. O **+** escolhe a pasta de trabalho (os
 terminais e agentes abrem nela) e embaixo aparece a árvore de arquivos.
 

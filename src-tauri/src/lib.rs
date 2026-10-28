@@ -205,8 +205,8 @@ async fn mcp_disconnect() -> Result<connect::McpStatus, String> {
 }
 
 #[tauri::command]
-fn app_info() -> Value {
-    json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path() })
+fn app_info(app: State<'_, App>) -> Value {
+    json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path(), "window": app.window_no })
 }
 
 #[tauri::command]
@@ -491,16 +491,17 @@ fn context() -> tauri::Context<tauri::Wry> {
 }
 
 pub fn run() {
-    let socket = control::endpoint().expect("canal de controle do Colmeia");
-    let listener = match control::bind(&socket) {
-        Ok(l) => l,
+    let base = control::endpoint().expect("canal de controle do Colmeia");
+    // Cada janela do Colmeia é um processo com o seu canal (1, 2, ...).
+    let (listener, socket, window_no) = match control::bind_first_free(&base) {
+        Ok(found) => found,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            // Já existe um Colmeia aberto: traz a janela dele para frente.
-            let _ = control::request(&socket, &json!({ "op": "focus" }), Duration::from_secs(2));
-            eprintln!("Colmeia já está aberto; janela existente trazida para frente.");
+            // Todas as janelas ocupadas: traz a primeira para frente.
+            let _ = control::request(&base, &json!({ "op": "focus" }), Duration::from_secs(2));
+            eprintln!("Colmeia: {e}; janela 1 trazida para frente.");
             return;
         }
-        Err(e) => panic!("não foi possível abrir o canal de controle {socket}: {e}"),
+        Err(e) => panic!("não foi possível abrir o canal de controle {base}: {e}"),
     };
     let hooks = paths::hooks_settings_path().expect("pasta de execução do Colmeia");
     let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path())).expect("json");
@@ -530,7 +531,7 @@ pub fn run() {
                     });
                 }
             })));
-            tauri_app.manage(App::new(mgr, handle.clone(), socket.clone()));
+            tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), window_no));
             control::serve(listener, control_handler(handle));
             Ok(())
         })

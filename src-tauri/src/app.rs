@@ -93,10 +93,13 @@ pub struct App {
     /// Há sessão salva esperando a decisão do usuário (restaurar ou não):
     /// até lá, nada é salvo por cima dela.
     pub restore_pending: AtomicBool,
+    /// Número desta janela do Colmeia (1, 2, ...). Só a 1 salva e restaura a
+    /// sessão: várias gravando o mesmo arquivo se sobrescreveriam.
+    pub window_no: u32,
 }
 
 impl App {
-    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String) -> Self {
+    pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String, window_no: u32) -> Self {
         Self {
             mgr,
             panes: Mutex::new(HashMap::new()),
@@ -104,7 +107,8 @@ impl App {
             socket,
             spawn_lock: Mutex::new(()),
             layout: Mutex::new(None),
-            restore_pending: AtomicBool::new(session::load().is_some_and(|s| !s.panes.is_empty())),
+            restore_pending: AtomicBool::new(window_no == 1 && session::load().is_some_and(|s| !s.panes.is_empty())),
+            window_no,
         }
     }
 
@@ -309,7 +313,7 @@ impl App {
 
     /// Salvamento leve (layout e painéis, sem telas), a cada mudança.
     pub fn autosave(&self) {
-        if self.restore_pending.load(Ordering::SeqCst) {
+        if self.window_no != 1 || self.restore_pending.load(Ordering::SeqCst) {
             return;
         }
         if let Err(e) = session::save(self.snapshot(), vec![]) {
@@ -320,7 +324,7 @@ impl App {
     /// Salvamento completo ao fechar: inclui a tela de cada shell. A tela do
     /// Claude não é guardada: `--resume` redesenha a conversa.
     pub fn save_final(&self) {
-        if self.restore_pending.load(Ordering::SeqCst) {
+        if self.window_no != 1 || self.restore_pending.load(Ordering::SeqCst) {
             return; // o usuário nem decidiu; a sessão anterior continua salva
         }
         let snap = self.snapshot();

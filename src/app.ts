@@ -523,6 +523,10 @@ export async function runMain(): Promise<void> {
   paintIcons();
 
   notifier = new Notifier(say);
+  void invoke<{ window: number }>("app_info").then((i) => {
+    notifier.setWindow(i.window);
+    notifier.count(progress(workspace.views()).needsYou);
+  });
   explorer = new Explorer($("#explorer-tree"), say);
   $("#explorer-refresh").addEventListener("click", () => void explorer.refresh());
   $("#explorer-editor").addEventListener("click", () => void explorer.openInEditor());

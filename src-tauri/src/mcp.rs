@@ -80,8 +80,13 @@ pub fn handle(msg: &Value) -> Option<Value> {
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
+    // Claude dentro de um painel: os agentes abrem na mesma janela dele.
     let result = control::endpoint()
         .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
+        .and_then(|base| {
+            control::find_open(&base, env::var("COLMEIA_SOCKET").ok())
+                .ok_or_else(|| "O Colmeia não está aberto. Abra o app e tente de novo.".to_string())
+        })
         .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT));
     match result {
         Ok(v) => json!({

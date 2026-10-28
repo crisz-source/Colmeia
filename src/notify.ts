@@ -2,7 +2,6 @@ import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import type { PaneView, Status } from "./pane";
 
-const TITLE = "Colmeia";
 /** Agentes que pedem ajuda juntos (vários diálogos de confiança ao
  * restaurar) viram uma notificação só. */
 const GROUP_MS = 1200;
@@ -16,9 +15,16 @@ export class Notifier {
   private readonly last = new Map<number, Status["state"]>();
   private pending: string[] = [];
   private timer = 0;
-  private title = TITLE;
+  // Título que a janela tem ao abrir; `base` é "Colmeia" ou "Colmeia 2"...
+  private title = "Colmeia";
+  private base = "Colmeia";
 
   constructor(private readonly onError: (text: string) => void) {}
+
+  /** Janela 2 em diante: o título diz qual é. */
+  setWindow(n: number): void {
+    this.base = n > 1 ? `Colmeia ${n}` : "Colmeia";
+  }
 
   /** Chamado a cada status novo de um painel. */
   status(view: PaneView): void {
@@ -36,7 +42,7 @@ export class Notifier {
 
   /** Título da janela com quantos agentes esperam você. */
   count(needing: number): void {
-    const title = needing ? `${TITLE} — ${needing} ${needing === 1 ? "precisa" : "precisam"} de você` : TITLE;
+    const title = needing ? `${this.base} — ${needing} ${needing === 1 ? "precisa" : "precisam"} de você` : this.base;
     if (title === this.title) return;
     this.title = title;
     void getCurrentWindow().setTitle(title).catch(() => undefined);

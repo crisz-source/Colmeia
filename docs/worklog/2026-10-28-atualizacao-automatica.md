@@ -196,3 +196,41 @@ Claude Code só as aplica quando ele carrega a skill); o que vale é o `permisso
 | 2 | Interface no Windows | ✅ 14 de 14 (novo: agente novo na pasta aparece ao focar a janela) |
 
 **Primeira atualização real** 0.7.0 → 0.7.1: o aviso apareceu no Colmeia instalado do usuário (relato dele).
+
+## v0.7.4: várias janelas, clique perdido em Meus agentes, README
+
+### Falha na CI da v0.7.3 ("clicar num agente abre o painel dele")
+- **Sintoma:** timeout esperando a aba do agente; a captura da CI mostrava "2 painel(is)" e uma aba só (o segundo
+  era o shell destacado do teste anterior). O mesmo commit passou na CI do main e 3 vezes aqui.
+- **Causa raiz:** a lista Meus agentes era refeita a cada foco da janela (novo na 0.7.3). O teste anterior deixa a
+  janela principal sem foco; o clique do WebDriver devolve o foco, e a lista era trocada entre apertar e soltar o
+  mouse: o soltar cai num botão novo e o navegador não gera o `click` no botão. Dá timeout (não "stale element"),
+  como na CI. Intermitente porque depende do tempo de leitura da pasta.
+- **Solução:** `renderMine` só refaz os botões se o conteúdo mudou (`mineKey`).
+- **Desvio de diagnóstico:** depois da correção, 3 rodadas locais falharam em outro teste ("a janela principal
+  voltou a ter foco"); com o código anterior passou 1. Rodadas alternadas depois: novo 14/14, antigo 14/14, novo
+  14/14, antigo 14/14. A trava de foco depende da atividade na área de trabalho (o usuário estava digitando), não
+  do código.
+
+### Várias janelas (pedido do usuário)
+- **Antes:** o segundo Colmeia achava o canal ocupado, trazia o primeiro para frente e saía.
+- **Agora:** `control::bind_first_free` liga o primeiro canal livre (`colmeia-<usuário>`, `-2` ... `-9`). Hooks já
+  iam pelo `COLMEIA_SOCKET` de cada painel. O MCP (`find_open`) usa o `COLMEIA_SOCKET` do processo (Claude dentro
+  de um painel → mesma janela) ou a primeira janela que responde a `ping`. Só a janela 1 salva/restaura a sessão.
+  Título "Colmeia 2", "Colmeia 3"...
+- **Problema no teste:** a primeira versão do teste travou (> 10 min). Causa: no Windows, um pipe criado e não
+  atendido aceita uma conexão (a sondagem do `bind` seguinte) e a próxima fica esperando para sempre. No app
+  cada janela atende o canal logo ao abrir; o teste passou a fazer o mesmo.
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `cargo test` | ✅ 27 (3 novos: nome do canal, 3 janelas em sequência com o MCP de dentro da 3, MCP de fora cai na 2) |
+| 2 | Duas janelas reais (instância isolada `multitest`) | ✅ dois processos vivos; títulos "Colmeia" e "Colmeia 2"; MCP de fora e de dentro respondem; janela 1 fechada → MCP de fora usa a 2; nova janela reocupa o canal 1 |
+| 3 | Interface no Windows | ✅ 14 de 14 |
+
+**Não coberto:** "Atualizar agora" com outra janela aberta (o instalador troca o executável em uso); o manual pede
+para fechar as outras antes.
+
+### README
+Reescrito para o GitHub: o que é e que problema resolve, agentes, skills (vão junto com o agente, entregues pelo
+Colmeia), "preciso entender de plugin?" (não), passo a passo de uso e de criação de agentes, atualização.
