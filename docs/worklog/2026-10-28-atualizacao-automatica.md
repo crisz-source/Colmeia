@@ -174,19 +174,25 @@ Claude Code só as aplica quando ele carrega a skill); o que vale é o `permisso
 - Primeira atualização real (0.7.0 → 0.7.1, com instalação e reabertura) fica com o usuário: aviso no Colmeia
   instalado, em até 30 min ou ao reabrir.
 
-## v0.7.2: aviso vira popup
+## v0.7.3: aviso no canto superior esquerdo (a v0.7.2 foi cancelada)
 
 - **Sintoma (relato do usuário na 0.7.1):** o cartão de atualização no alto da barra esquerda ficava mal
   dimensionado; o botão "Atualizar depois" passava por cima da seção abaixo.
 - **Causa:** o cartão reaproveitava o estilo do "Sessão anterior" (`.restore`), pensado para um botão de destaque e
   um link; com dois botões e texto mais longo, a barra de 236 px não comporta.
-- **Solução (pedido do usuário):** popup modal centralizado (`<dialog id="update">`, mesmo estilo das confirmações).
-  Não reabre por cima de si mesmo; **Esc conta como "Atualizar depois"** (3 h). Junto: **Meus agentes** relê a pasta
+- **Solução (pedido do usuário):** primeiro um popup modal centralizado (tag v0.7.2). O usuário pediu, durante a CI,
+  que ficasse **no canto superior esquerdo**, dentro do Colmeia: a CI da v0.7.2 foi cancelada antes de virar release
+  (apagar a tag foi bloqueado pela permissão; a tag `v0.7.2` ficou sem release) e saiu a v0.7.3 com
+  `<dialog class="update-pop">` aberto com `show()` (não modal: o resto do app segue clicável), fixo em 12 px do
+  canto, 340 px. Não reabre por cima de si mesmo.
+- **Problema no meio:** no primeiro teste do canto, "Atualizar depois" saía pela esquerda do aviso. Causa: o
+  `.btn-accent` global tem `width: 100%`; o "Atualizar agora" tomava a linha toda. Correção: `flex: 1 1 0; width:
+  auto` nos botões do aviso. Pego pelo teste (`botoesDentro: false`) e pela captura da janela de teste. Junto: **Meus agentes** relê a pasta
   quando a janela ganha foco (agente novo aparece sem reiniciar).
 
 | # | O que testa | Resultado |
 |---|---|---|
-| 1 | App 0.6.9 isolado contra a release v0.7.1 real | ✅ 6 de 6: popup modal 640×161 numa janela 1200×800, botões dentro; "depois" 10799 s; adiado → `snoozed`; vencido → volta; **Esc → adiado 10798 s**; "agora" baixou 2.407.095 bytes e conferiu a assinatura |
+| 1 | App 0.6.9 isolado contra a release v0.7.1 real | ✅ 5 de 5: aviso não modal em (12, 12), 340×128 numa janela 1200×800, botões dentro, resto da tela livre; "depois" 10799 s; adiado → `snoozed`; vencido → volta; "agora" baixou 2.407.095 bytes e conferiu a assinatura |
 | 2 | Interface no Windows | ✅ 14 de 14 (novo: agente novo na pasta aparece ao focar a janela) |
 
 **Primeira atualização real** 0.7.0 → 0.7.1: o aviso apareceu no Colmeia instalado do usuário (relato dele).

@@ -453,8 +453,9 @@ function closeUpdate(): void {
   if (dialog.open) dialog.close();
 }
 
-// Popup no centro: não abre de novo por cima de si mesmo (a consulta de 30
-// em 30 min acharia a mesma versão).
+// Painel no canto superior esquerdo, sem bloquear o app (show, não
+// showModal). Não abre de novo se já estiver aberto: a consulta de 30 em 30
+// min acharia a mesma versão.
 function showUpdate(version: string, current: string): void {
   const dialog = $<HTMLDialogElement>("#update");
   if (dialog.open) return;
@@ -463,7 +464,7 @@ function showUpdate(version: string, current: string): void {
   $<HTMLButtonElement>("#update-now").textContent = "Atualizar agora";
   $<HTMLButtonElement>("#update-now").disabled = false;
   dialog.dataset.force = "";
-  dialog.showModal();
+  dialog.show();
 }
 
 function wireUpdate(): void {
@@ -499,11 +500,6 @@ function wireUpdate(): void {
     }
   };
   $("#update-later").addEventListener("click", () => void later());
-  // Esc conta como "Atualizar depois": o aviso volta em 3 h, não em 30 min.
-  $("#update").addEventListener("cancel", (e) => {
-    e.preventDefault();
-    void later();
-  });
   scheduleUpdate(5000);
 }
 

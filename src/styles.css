@@ -822,6 +822,41 @@ li[aria-expanded] > .tree-row .tree-icon {
   width: min(460px, calc(100vw - 32px));
 }
 
+/* Aviso de versão nova: fixo no canto superior esquerdo, sem bloquear o app. */
+.update-pop {
+  position: fixed;
+  inset: 12px auto auto 12px;
+  z-index: 50;
+  width: min(340px, calc(100vw - 24px));
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--side);
+  color: var(--text);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+}
+
+.update-pop h1 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.update-pop p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Metade para cada botão: o .btn-accent global ocupa 100% da largura. */
+.update-pop .confirm-actions .btn {
+  flex: 1 1 0;
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+}
+
 .confirm p {
   color: var(--muted);
   line-height: 1.5;

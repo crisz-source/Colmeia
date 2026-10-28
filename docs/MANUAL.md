@@ -35,12 +35,13 @@ Instalação:
 
 Depois de instalado, o Colmeia **se atualiza sozinho** (a partir da 0.7.0).
 Ele consulta as releases ao abrir e a cada 30 minutos. Quando sai versão
-nova, abre um popup **Nova versão do Colmeia: X.Y.Z** com dois botões:
+nova, aparece no canto superior esquerdo o aviso **Nova versão do Colmeia:
+X.Y.Z** (sem travar o resto do app) com dois botões:
 
 - **Atualizar agora**: baixa, confere a assinatura, fecha o Colmeia, instala
   e abre de novo. A sessão é salva antes, e você pode restaurá-la. Com
   agentes trabalhando, ele pergunta antes.
-- **Atualizar depois** (ou Esc): o aviso volta em 3 horas (mesmo fechando o app).
+- **Atualizar depois**: o aviso volta em 3 horas (mesmo fechando o app).
 
 O repositório é privado: a atualização usa o login do GitHub CLI desta
 máquina (`gh auth login`, com uma conta que acesse o repositório). Sem ele,
