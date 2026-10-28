@@ -301,3 +301,31 @@ no cartão da 0.7.0). Comportamento esperado do adiamento de 3 h; não é defeit
 
 **Não coberto:** PDF do relatório completo (abas não viram páginas; os PDFs por agente continuam); relatório
 de agente com scripts que dependem de origem própria pode não rodar dentro do `srcdoc`.
+
+## v0.7.7: relatórios concentrados e no mesmo padrão visual
+
+- **Pedido 1:** o relatório completo da PROD tinha só 2 agentes; faltava o finops-azure. **Causa:** o relatório do
+  finops foi gravado por outra sessão em `C:\Users\usuario\colmeia-auditorias\reports\` (pasta diferente). **Feito:**
+  tudo movido para `C:\Colmeia\colmeia-relatorios\Relatorios-agentes\<agente>\` e o
+  `relatorio-completo_28-10-2026.html` com os 3 na raiz (via `files`). A pasta `2026-10-28-prod` ficou vazia
+  ("Device or resource busy": em uso por um painel). Sobrou `C:\Users\usuario\colmeia-auditorias\reports$F.pdf`
+  (arquivo da outra sessão, intocado).
+- **Pedido 2:** "todos seguem o mesmo padrão de .css". **Causa:** as skills mandam seguir
+  `references/report_template.md`, que não existe; cada agente inventava o CSS (finops `--ink/--blue`, k8s
+  `--crit/--alto`, logs `--fg/--high` com tema escuro próprio).
+  **Solução:** `PADRAO_CSS` no Colmeia: (1) vai no prompt de todo agente do usuário com as classes (`.placar .card
+  .num`, `.sev .sev-critico|alto|medio|baixo|ok`, `.aviso`, `.fora-do-escopo`, `.meta`): relatórios novos saem
+  iguais; (2) no relatório completo, `PADRAO_CSS` + `NORMALIZA_CSS` vão depois do CSS de cada relatório (fonte,
+  cores, títulos, tabelas, código).
+- **Problema:** o log-hunter ficou com texto escuro em fundo escuro. **Causa:** o tema escuro dele usa
+  `:root:not([data-theme="light"])` dentro de `prefers-color-scheme: dark`, mais específico que o `:root` do
+  padrão. **Solução:** `color-scheme: light` e as variáveis comuns (`--bg --fg --ink --txt --text --card --code
+  --line --mut --muted`) com `!important`. Conferido no render.
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `cargo test` | ✅ 32 (prompt traz o padrão, até em agente sem skill; padrão injetado depois do CSS próprio) |
+| 2 | Render no Edge headless das 3 abas | ✅ k8s, logs (depois da correção do tema) e finops com a mesma fonte, fundo claro, títulos e tabelas |
+
+**Não coberto:** relatório novo de um agente real seguindo o padrão (vem na próxima rodada de agentes); os 3
+arquivos avulsos de hoje continuam com o CSS original fora do relatório completo.

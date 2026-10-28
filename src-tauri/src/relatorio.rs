@@ -19,6 +19,55 @@ const SCAN_DEPTH: usize = 3;
 /// Maior relatório embutido; acima disso entra só o caminho.
 const MAX_REPORT: u64 = 20 * 1024 * 1024;
 
+/// Padrão visual dos relatórios dos agentes: vai no prompt de todo agente do
+/// usuário (o agente começa o `<style>` com ele) e é aplicado por cima de cada
+/// relatório embutido no relatório completo. Uma fonte só para todos.
+pub const PADRAO_CSS: &str = r#"/* colmeia-padrao-relatorio v1 */
+:root { --ink:#1f2328; --mut:#5b6470; --line:#d8dee4; --bg:#ffffff; --card:#f6f8fa; --accent:#b06f08;
+  --crit:#b42318; --alto:#c4320a; --medio:#b54708; --baixo:#175cd3; --ok:#067647; }
+* { box-sizing:border-box; }
+body { margin:0 auto; max-width:1100px; padding:28px 32px; font:14px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif; color:var(--ink); background:var(--bg); }
+h1 { font-size:24px; margin:0 0 6px; }
+h2 { font-size:18px; margin:28px 0 10px; padding-bottom:6px; border-bottom:2px solid var(--line); }
+h3 { font-size:15px; margin:20px 0 8px; }
+.meta { color:var(--mut); font-size:13px; }
+table { width:100%; border-collapse:collapse; margin:10px 0 16px; font-size:13px; }
+th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { background:var(--card); font-weight:600; }
+code { font:12.5px Consolas,"Courier New",monospace; background:var(--card); padding:1px 5px; border-radius:4px; }
+pre { font:12.5px/1.45 Consolas,"Courier New",monospace; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px 12px; overflow:auto; white-space:pre-wrap; }
+pre code { background:none; padding:0; }
+.placar { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:14px 0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+.placar .card .num { display:block; font-size:26px; font-weight:700; }
+.sev { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; font-weight:600; color:#fff; }
+.sev-critico { background:var(--crit); } .sev-alto { background:var(--alto); } .sev-medio { background:var(--medio); }
+.sev-baixo { background:var(--baixo); } .sev-ok { background:var(--ok); }
+.aviso { border-left:4px solid var(--alto); background:#fff4ed; padding:10px 14px; border-radius:6px; }
+.fora-do-escopo { border-left:4px solid var(--mut); background:var(--card); padding:10px 14px; border-radius:6px; }
+@media print { body { max-width:none; padding:0; } }
+"#;
+
+/// Aplicado por cima de relatórios que não seguem o padrão (gravados antes
+/// dele ou por outro agente): unifica fonte, cores, títulos, tabelas e código
+/// sem desmontar o layout próprio do relatório. Tema claro fixo: um tema
+/// escuro do relatório (por `prefers-color-scheme`) deixaria texto escuro em
+/// fundo escuro; as variáveis de cor mais comuns são forçadas com `!important`.
+const NORMALIZA_CSS: &str = r#"
+:root { color-scheme:light !important; --bg:#ffffff !important; --card:#f6f8fa !important; --line:#d8dee4 !important;
+  --ink:#1f2328 !important; --fg:#1f2328 !important; --txt:#1f2328 !important; --text:#1f2328 !important;
+  --mut:#5b6470 !important; --muted:#5b6470 !important; --code:#f6f8fa !important; }
+body { font-family:"Segoe UI",system-ui,-apple-system,sans-serif !important; color:var(--ink) !important; background:var(--bg) !important;
+  max-width:1100px !important; margin:0 auto !important; padding:28px 32px !important; line-height:1.55 !important; }
+h1, h2, h3 { color:var(--ink) !important; font-family:inherit !important; }
+h2 { border-bottom:2px solid var(--line) !important; padding-bottom:6px !important; }
+table { border-collapse:collapse !important; font-size:13px !important; }
+th, td { border:0 !important; border-bottom:1px solid var(--line) !important; padding:7px 10px !important; }
+th { background:var(--card) !important; color:var(--ink) !important; }
+code, pre { font-family:Consolas,"Courier New",monospace !important; }
+pre { background:var(--card) !important; border:1px solid var(--line) !important; border-radius:6px !important; color:var(--ink) !important; }
+"#;
+
 fn is_html(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
@@ -147,6 +196,12 @@ fn embed(path: &Path) -> String {
     let html = match html.find("<head>") {
         Some(i) => format!("{}{base}{}", &html[..i + 6], &html[i + 6..]),
         None => format!("{base}{html}"),
+    };
+    // Padrão por último, depois do CSS do próprio relatório: vence nas regras que define.
+    let padrao = format!("<style id=\"colmeia-padrao\">{PADRAO_CSS}{NORMALIZA_CSS}</style>");
+    let html = match html.rfind("</head>") {
+        Some(i) => format!("{}{padrao}{}", &html[..i], &html[i..]),
+        None => format!("{html}{padrao}"),
     };
     format!("<iframe class=\"rep\" srcdoc=\"{}\"></iframe>", esc(&html))
 }
@@ -347,6 +402,9 @@ mod tests {
         assert!(h.contains("Achado &quot;P0&quot; &amp; &lt;b&gt;x&lt;/b&gt;"), "conteúdo do agente escapado uma vez: não quebra o atributo");
         assert!(h.contains("3 erros &lt;timeout&gt;"), "sem HTML: entra a resposta final");
         assert_eq!(h.matches("<iframe").count(), 1);
+        assert!(h.contains("&lt;style id=&quot;colmeia-padrao&quot;&gt;/* colmeia-padrao-relatorio v1 */"), "padrão aplicado ao relatório embutido");
+        let i_padrao = h.find("colmeia-padrao&quot;").unwrap();
+        assert!(i_padrao < h.find("&lt;/head&gt;").unwrap() && i_padrao > h.find("&lt;title&gt;").unwrap(), "depois do CSS próprio, dentro do head");
         let _ = fs::remove_dir_all(&d);
     }
 }

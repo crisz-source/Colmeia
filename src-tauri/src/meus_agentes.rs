@@ -34,6 +34,15 @@ pub struct AgentDef {
     pub skills: Vec<String>,
 }
 
+/// Padrão visual dos relatórios: todo agente do usuário recebe, para os
+/// relatórios de todos saírem iguais (o relatório completo junta vários).
+const PADRAO_RELATORIO: &str = "# Padrão visual dos relatórios (Colmeia)\n\n\
+Todo relatório HTML que você gravar segue este padrão, para ficar igual ao dos outros agentes. \
+Comece o `<style>` com o CSS abaixo, sem mudar estas regras (pode acrescentar regras depois dele). Use estas classes: \
+`.meta` na linha de contexto abaixo do título; `.placar` com `.card` (número em `.num` e o rótulo abaixo) no resumo; \
+`<span class=\"sev sev-critico\">` (ou `sev-alto`, `sev-medio`, `sev-baixo`, `sev-ok`) para severidade; \
+`.aviso` para alertas; `.fora-do-escopo` para a seção Fora do escopo. Tabelas e código usam as tags normais.\n\n```css\n";
+
 /// Maior `CLAUDE.md` entregue em `available_agents` (vai inteiro no contexto
 /// de quem pede agentes, a cada consulta).
 const MAX_RULES: usize = 20 * 1024;
@@ -192,6 +201,9 @@ impl Catalog {
                 .map_err(|e| format!("o agente {short} usa a skill '{skill}', mas {} não abre: {e}", file.display()))?;
             out.push_str(&format!("# Skill `{skill}` (já carregada; siga-a)\n\n{}\n\n", skill_body(&text, &dir).trim_end()));
         }
+        out.push_str(PADRAO_RELATORIO);
+        out.push_str(crate::relatorio::PADRAO_CSS);
+        out.push_str("```\n");
         Ok(out)
     }
 
@@ -335,7 +347,9 @@ mod tests {
         assert!(p.starts_with("AVISO-SUBAGENTE\n\n# Skill `k8s-cluster-audit`"), "{p}");
         assert!(p.contains("# Auditoria\nRode sh ") && p.contains(&format!("{dir}/scripts/a.sh")), "{p}");
         assert!(!p.contains("allowed-tools") && !p.contains("CLAUDE_SKILL_DIR") && !p.contains("Outra skill"), "{p}");
-        assert_eq!(c.prompt("meus-agentes:log-hunter", None).unwrap(), "", "agente sem skills: nada a acrescentar");
+        let sem_skill = c.prompt("meus-agentes:log-hunter", None).unwrap();
+        assert!(sem_skill.starts_with("# Padrão visual dos relatórios") && !sem_skill.contains("# Skill"), "sem skills: só o padrão de relatório");
+        assert!(p.contains("colmeia-padrao-relatorio v1") && p.trim_end().ends_with("```"), "todo agente recebe o CSS padrão");
 
         fs::remove_dir_all(d.join("skills/k8s-cluster-audit")).unwrap();
         let e = c.prompt("meus-agentes:k8s-auditor", None).unwrap_err();

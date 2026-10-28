@@ -86,6 +86,12 @@ roteiro.
 | Arquivo | `agents/<nome>.md` | `skills/<nome>/SKILL.md` |
 | Ligação | lista as skills no campo `skills:` | é lida pelo Colmeia e entregue ao agente que a lista |
 
+**Padrão visual dos relatórios:** junto com a skill, todo agente recebe do
+Colmeia um CSS padrão e as classes a usar (placar, severidade, avisos, "Fora do
+escopo"). Os relatórios de todos os agentes saem com o mesmo visual. No
+relatório completo, o mesmo padrão é aplicado também por cima de relatórios
+antigos, que não o seguiam.
+
 E o `CLAUDE.md` da pasta, se você criar um, são as regras para quem
 **pede** os agentes (qual agente para cada área, como delegar). O Colmeia o
 entrega ao Claude que consulta `available_agents`, nunca aos agentes.

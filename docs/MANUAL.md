@@ -135,7 +135,9 @@ relatórios que gravou, e o Claude que pediu recebe esses caminhos ao esperar
 grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes: um menu à
 esquerda com cada agente; clicando, aparece o relatório inteiro dele (quem não
 gravou HTML entra com a resposta final). Vale também para agentes já fechados.
-Gerado de novo no mesmo dia, vira `_2`, `_3`. (Barra no nome, `DD/MM/AAAA`, o
+Gerado de novo no mesmo dia, vira `_2`, `_3`. Todos os agentes recebem o mesmo
+padrão visual de relatório (CSS e classes), e o relatório completo aplica esse
+padrão também aos relatórios antigos. (Barra no nome, `DD/MM/AAAA`, o
 Windows não aceita.)
 
 As skills listadas em `skills:` no agente vão inteiras no system prompt dele
