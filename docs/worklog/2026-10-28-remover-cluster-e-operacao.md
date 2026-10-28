@@ -114,3 +114,20 @@ Subcomandos do executável: `hook` e `mcp`. Diagrama: `excalidraw/22-sem-cluster
       alguma tarefa agendada do Windows ainda chama `colmeia-cli auditar` (ela passará a falhar).
 - [ ] Sessões do Claude Code abertas antes da atualização mantêm as instruções antigas do MCP até
       serem reiniciadas (os pedidos antigos agora dão erro claro).
+
+## 2026-10-28 — release v0.6.0
+
+Pedido: "compila, publique no github, push commit".
+
+1. CI do `939e8d7` (push no main) verde: run 40705381650, 12m15s.
+2. Versão 0.5.0 → 0.6.0 (minor: funções removidas) em `Cargo.toml`, `Cargo.lock`
+   (`cargo update -w`), `package.json`, `package-lock.json`, `tauri.conf.json`,
+   exemplos em `docs/ARQUITETURA.md` e `docs/WINDOWS.md`.
+3. Local: `cargo test --workspace` (40 passaram) e `npx tauri build`:
+   ```
+   C:\Colmeia\target\release\bundle\nsis\Colmeia_0.6.0_x64-setup.exe (1.60 MiB)
+   C:\Colmeia\target\release\bundle\msi\Colmeia_0.6.0_x64_en-US.msi (2.60 MiB)
+   ```
+   `colmeia.exe --version` → `colmeia 0.6.0`; MCP `initialize` responde.
+4. Tag anotada `v0.6.0` com as notas da release; o job `release` do CI gera os
+   instaladores e publica (`--notes-from-tag`), como na 0.5.0.
