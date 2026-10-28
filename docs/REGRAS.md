@@ -47,6 +47,7 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 
 | Regra | Onde |
 |---|---|
+| O agente do usuário recebe no system prompt o conteúdo das skills do `skills:` dele (e só delas), por `--append-system-prompt-file`; skill que não abre impede o painel de abrir, com o motivo | `Catalog::prompt` (`meus_agentes.rs`), `App::spawn` (`app.rs`) |
 | O token do GitHub vem do `gh` da máquina a cada consulta e nunca é gravado; em erro, só o stderr do `gh` aparece (o stdout é o token) | `gh`, `procurar` (`atualizacao.rs`) |
 | Só instala instalador assinado com a chave do projeto e cuja assinatura traz a mesma versão anunciada (sem rebaixar para uma versão antiga) | `plugins.updater` (`tauri.conf.json`) |
 | "Atualizar depois" esconde o aviso por 3 horas, gravado em `atualizacao.json` (vale depois de reabrir) | `ADIAR_SEGUNDOS`, `adiar` (`atualizacao.rs`) |

@@ -12,7 +12,7 @@
 //   E2E_OUT=pasta dos prints            (padrão: e2e-out)
 //   node tests/e2e/ui-windows.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -265,6 +265,13 @@ try {
     // Só o Claude falso; o app de teste fecha com a sessão do WebDriver.
     execFileSync("taskkill", ["/F", "/IM", process.env.FAKE_CLAUDE.split(/[\\/]/).pop()], { stdio: "ignore" });
   } catch {}
+  // Dados, WebView2 e plugin de teste. O WebView2 solta os arquivos alguns
+  // segundos depois de fechar: tenta de novo antes de desistir.
+  try {
+    rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (e) {
+    console.log(`(pasta de teste não apagada: ${TMP}: ${e.message})`);
+  }
 }
 console.log(failures ? `\n${failures} falha(s)` : "\ntudo passou");
 process.exit(failures ? 1 : 0);

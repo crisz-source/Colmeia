@@ -100,7 +100,7 @@ adulterado não foi testada aqui (é o `verify` do plugin).
   (plugin não carrega `CLAUDE.md`). Cópia anterior no scratchpad da sessão.
 - Teste com o Claude real: `disallowedTools: Skill, Agent` funciona (o agente lista só Bash, Read, Write, Glob,
   Grep), mas o agente ainda poderia **ler** o `SKILL.md` de outro agente com `Read`.
-- **Aberto:** o agente respondeu `SEM-SKILL` (conteúdo da skill não está no contexto) em 4 variantes, com e sem
+- ~~Aberto~~ resolvido (abaixo, "Skill do agente não carregava"). Registro original: o agente respondeu `SEM-SKILL` (conteúdo da skill não está no contexto) em 4 variantes, com e sem
   `disallowedTools`. Logo a causa não é o bloqueio novo. O teste de 0.6.0 ("sigo a skill k8s-cluster-audit")
   mostrava só o nome, não o conteúdo. Investigação interrompida a pedido do usuário; próximo passo: repetir o
   plugin mínimo que passou antes (`skills: sk-teste`, `model: haiku`) e cortar as diferenças (modelo,
@@ -109,5 +109,60 @@ adulterado não foi testada aqui (é o `verify` do plugin).
 ## Pendências
 
 - [ ] Primeira instalação real pelo aviso só acontece na 0.7.1 (o teste baixa e confere, não instala).
-- [ ] Skill do agente não pré-carregada (acima).
-- [ ] Restos de testes em `/tmp` (`colmeia-plugin-*`, `colmeia-ui-*`): os testes não apagam as pastas temporárias.
+- [x] Skill do agente não pré-carregada: corrigido (seção abaixo).
+- [x] Restos de testes em `/tmp`: 194 pastas apagadas (todas vazias ou de fixtures); testes Rust e e2e agora apagam as suas.
+
+## Skill do agente não carregava (continuação, mesmo dia)
+
+- **Sintoma:** o `k8s-auditor` aberto pelo Colmeia não tinha o conteúdo da `k8s-cluster-audit` (`SEM-SKILL`; "só
+  tenho o nome dela, citado no system prompt"). Com o pacote novo (`disallowedTools: Skill`), ele também não podia
+  carregá-la sozinho: ficava sem roteiro nenhum.
+- **Causa raiz:** no Claude Code 2.1.312 o campo `skills:` do agente só pré-carrega a skill quando o agente roda como
+  **subagente** (chamado pela ferramenta Agent). O Colmeia abre o painel com `--agent`, em que o agente é a conversa
+  principal, e aí o campo não tem efeito.
+- **Como cheguei nela** (plugin mínimo `plug2`: skill com "A palavra secreta é ABACAXI-42", agente com
+  `disallowedTools: Skill, Agent, Read, Bash, Glob, Grep`, `model: haiku`):
+
+  | Teste | Resultado |
+  |---|---|
+  | `--agent teste:agente-teste -p "Qual é a palavra secreta?"` (3 vezes, com e sem `Skill` liberado) | `NAO-SEI` |
+  | Claude principal com `--disallowedTools "Skill,Read,Bash,Glob,Grep,Write,Edit"` chamando o subagente (2 vezes) | `ABACAXI-42` |
+  | `k8s-auditor` real, 4 variantes de `disallowedTools` (nenhum, só Agent, só Skill, ambos) com `--agent` | `SEM-SKILL` nas 4 |
+
+  O teste de 0.6.0 que parecia provar o pré-carregamento era fraco: a resposta "a skill carregou sem mostrar a
+  palavra, então não a confirmei por ela" mostra que o agente tinha a ferramenta `Skill`/`Read` e buscou sozinho.
+  Primeira tentativa de controle falhou por erro meu (`tools: Write` com `Write` bloqueado no principal: "would be
+  spawned with zero tools"); refeito sem `tools:`.
+- **Solução** (camada do Colmeia, que é quem escolhe `--agent`): `meus_agentes.rs` lê `skills:` do agente (linha,
+  colchetes ou lista), junta o SKILL.md de cada uma sem o frontmatter, troca `${CLAUDE_SKILL_DIR}` pela pasta da
+  skill, e grava `run/agent-prompt-<agente>-<mcp|user>.md`; `App::spawn` passa `--append-system-prompt-file`. O aviso
+  de sub-agente (MCP) entra no mesmo arquivo. Só as skills do próprio agente entram: o isolamento do pacote continua.
+- **Prevenção:** testes `skills_do_frontmatter_em_linha_colchetes_ou_lista` e
+  `prompt_traz_o_conteudo_da_skill_do_agente_e_so_dela`; comentário no cabeçalho de `meus_agentes.rs`.
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `cargo test` (src-tauri) | ✅ 24 passaram (2 novos); nenhuma pasta sobra em `/tmp` |
+| 2 | `cargo clippy --all-targets` | ✅ sem aviso |
+| 3 | App real + `colmeia mcp` + Claude real, `k8s-auditor` de `C:\meus-agentes` | ✅ ver abaixo |
+| 4 | Interface no Windows | ✅ 13 de 13; pasta `colmeia-ui-*` apagada ao fim |
+
+```
+linha de comando do claude: ...\claude.exe --settings ...\run-agtest\agents-settings.json --plugin-dir C:\meus-agentes
+  --agent meus-agentes:k8s-auditor --no-chrome --append-system-prompt-file ...\run-agtest\agent-prompt-k8s-auditor-mcp.md ...
+  wait: {"agents": [{"id": 1, "name": "k8s-auditor", "status": {"state": "done"}}], ...}
+read_agent_result: "...O primeiro título do conteúdo da skill em si vem logo depois:
+  # Skill: Auditoria e Otimização de Cluster Kubernetes
+  **Não tenho a ferramenta Skill.** Só tenho Bash, Read, Write, Glob e ..."
+```
+
+**Limite que continua:** o agente ainda pode **ler** o `SKILL.md` de outro agente com `Read` (a pasta é a mesma). O
+bloqueio do pacote é por ferramenta, não por arquivo. As `allowed-tools` do frontmatter da skill não valem (o
+Claude Code só as aplica quando ele carrega a skill); o que vale é o `permissoes.json`.
+
+| Abordagem | Decisão | Motivo |
+|---|---|---|
+| Colmeia injeta as skills no `--append-system-prompt-file` | ✅ adotada | determinística; funciona com `Skill` bloqueado; só as skills do agente |
+| Abrir um Claude principal que chama o agente como subagente | ❌ | o painel mostraria o principal, não o agente; status e conversa ficariam com o intermediário |
+| Liberar `Skill` e mandar o agente carregar a dele | ❌ | desfaz o bloqueio que o usuário pôs; depende do modelo obedecer |
+| Texto da skill direto em `--append-system-prompt` | ❌ | aspas e quebras de linha na linha de comando do Windows; arquivo evita |

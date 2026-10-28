@@ -118,6 +118,10 @@ Ferramentas: `available_agents` (quais agentes existem), `spawn_agents`,
 `wait_for_agents`, `read_agent_result`, `send_to_agent`, `list_agents`,
 `close_agent`. Elas precisam do app aberto.
 
+As skills listadas em `skills:` no agente vão inteiras no system prompt dele
+quando o Colmeia o abre (o Claude Code só as pré-carrega em subagente, não
+em painel aberto com `--agent`). Mudou uma skill: vale no próximo agente.
+
 O `permissoes.json` vale para todo agente aberto pelo Colmeia. As regras
 `deny` barram o comando escrito do jeito previsto, não toda variação dele:
 o que garante "só leitura" é a credencial (contexto `-leitura`, papel

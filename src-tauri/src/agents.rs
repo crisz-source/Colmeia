@@ -260,6 +260,8 @@ mod tests {
         assert_eq!((ba.as_str(), bb.as_str()), ("colmeia/testes-auth", "colmeia/testes-auth-1"));
         assert!(a.join(".git").exists());
         assert!(a.parent().unwrap().file_name().unwrap().to_str().unwrap().ends_with(".colmeia-worktrees"));
+        let _ = std::fs::remove_dir_all(a.parent().unwrap());
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]
@@ -324,5 +326,6 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let err = create_worktree(&d, "x").unwrap_err();
         assert!(err.contains("não está num repositório git"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

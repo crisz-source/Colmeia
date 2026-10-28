@@ -45,7 +45,7 @@ Linux. Formato: uma mensagem JSON por linha.
 | `crates/colmeia-core/src/status.rs` | máquina de status (hooks → estado) e detector do diálogo de confiança |
 | `src-tauri/src/mcp.rs` | servidor MCP: `initialize`, `tools/list`, `tools/call`; lista e descrição das ferramentas |
 | `src-tauri/src/agents.rs` | execução das ferramentas dentro do app (abrir agentes, esperar, ler, enviar, fechar, worktree) |
-| `src-tauri/src/meus_agentes.rs` | os agentes do usuário: plugin do Claude Code numa pasta dele (lista, resolve o nome, junta hooks e `permissoes.json` no `--settings`) |
+| `src-tauri/src/meus_agentes.rs` | os agentes do usuário: plugin do Claude Code numa pasta dele (lista, resolve o nome, junta hooks e `permissoes.json` no `--settings`; põe as skills do agente no `--append-system-prompt-file`) |
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
 | `src-tauri/src/atualizacao.rs` | atualização: acha o `latest.json` da última release pelo `gh`, confere a assinatura e roda o instalador; adiamento de 3 h |
@@ -70,7 +70,7 @@ e inicia `colmeia.exe mcp` como processo filho, conversando por stdin/stdout.
 Apresentação (`initialize`):
 ```
 Claude Code → {"method":"initialize","params":{"protocolVersion":"2025-06-18", ...}}
-colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.7.0"}}
+colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.7.1"}}
 ```
 
 "Quais ferramentas você tem?" (`tools/list`). **Isto é "oferecer as

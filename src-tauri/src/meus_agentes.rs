@@ -5,6 +5,12 @@
 //! As permissões ficam em `permissoes.json` e vão junto com os hooks num só
 //! arquivo de `--settings`: o Claude Code ignora `permissions` dentro de um
 //! plugin e, com dois `--settings`, vale só o último (testado no 2.1.312).
+//!
+//! As skills do agente (`skills:` no frontmatter) também vão por aqui: o
+//! Claude Code só as pré-carrega quando o agente roda como subagente
+//! (ferramenta Agent), não com `--agent`, que é como o Colmeia abre o painel
+//! (testado no 2.1.312). O Colmeia junta o conteúdo delas num arquivo de
+//! `--append-system-prompt-file`.
 
 use std::fs;
 use std::io;
@@ -19,6 +25,8 @@ use crate::{hook_cli, paths, session};
 pub struct AgentDef {
     pub name: String,
     pub description: String,
+    #[serde(skip)]
+    pub skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,23 +108,51 @@ pub fn load(dir: &Path) -> Result<Catalog, String> {
     Ok(Catalog { dir: dir.to_path_buf(), plugin, agents })
 }
 
-/// `name` e `description` do frontmatter; sem `name`, o nome do arquivo.
+/// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
+/// arquivo. `skills` aceita `a, b`, `[a, b]` ou lista em linhas `- a`.
 fn parse_agent(text: &str, stem: &str) -> AgentDef {
-    let mut def = AgentDef { name: stem.to_string(), description: String::new() };
+    let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![] };
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return def;
     }
+    let mut in_skills = false;
     for line in lines.take_while(|l| l.trim() != "---") {
+        if in_skills {
+            if let Some(item) = line.trim().strip_prefix("- ") {
+                def.skills.push(item.trim().trim_matches('"').to_string());
+                continue;
+            }
+            in_skills = false;
+        }
         let Some((k, v)) = line.split_once(':') else { continue };
         let v = v.trim().trim_matches('"').to_string();
         match k.trim() {
             "name" if !v.is_empty() => def.name = v,
             "description" => def.description = v,
+            "skills" if v.is_empty() => in_skills = true,
+            "skills" => {
+                def.skills = v
+                    .trim_matches(|c| c == '[' || c == ']')
+                    .split(',')
+                    .map(|x| x.trim().trim_matches('"').to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect()
+            }
             _ => {}
         }
     }
     def
+}
+
+/// SKILL.md sem o frontmatter, com `${CLAUDE_SKILL_DIR}` trocado pela pasta
+/// da skill (o Claude Code só faz essa troca quando ele mesmo carrega a skill).
+fn skill_body(text: &str, dir: &Path) -> String {
+    let body = match text.strip_prefix("---") {
+        Some(rest) => rest.split_once("\n---").map(|(_, b)| b.trim_start_matches(['\r', '\n'])).unwrap_or(text),
+        None => text,
+    };
+    body.replace("${CLAUDE_SKILL_DIR}", &dir.display().to_string().replace('\\', "/"))
 }
 
 impl Catalog {
@@ -128,6 +164,36 @@ impl Catalog {
         }
         let names: Vec<&str> = self.agents.iter().map(|a| a.name.as_str()).collect();
         Err(format!("agente '{asked}' não existe em {}; disponíveis: {}", self.dir.display(), names.join(", ")))
+    }
+
+    /// Texto que vai no system prompt do agente: o aviso de sub-agente (se
+    /// veio do MCP) e o conteúdo de cada skill do `skills:` dele.
+    pub fn prompt(&self, full: &str, subagent: Option<&str>) -> Result<String, String> {
+        let short = full.split(':').next_back().unwrap_or(full);
+        let def = self.agents.iter().find(|a| a.name == short).ok_or_else(|| format!("agente '{full}' não existe"))?;
+        let mut out = String::new();
+        if let Some(s) = subagent {
+            out.push_str(s);
+            out.push_str("\n\n");
+        }
+        for skill in &def.skills {
+            let dir = self.dir.join("skills").join(skill);
+            let file = dir.join("SKILL.md");
+            let text = fs::read_to_string(&file)
+                .map_err(|e| format!("o agente {short} usa a skill '{skill}', mas {} não abre: {e}", file.display()))?;
+            out.push_str(&format!("# Skill `{skill}` (já carregada; siga-a)\n\n{}\n\n", skill_body(&text, &dir).trim_end()));
+        }
+        Ok(out)
+    }
+
+    /// Grava `prompt` num arquivo por agente, para `--append-system-prompt-file`.
+    pub fn write_prompt(&self, full: &str, subagent: Option<&str>) -> Result<PathBuf, String> {
+        let text = self.prompt(full, subagent)?;
+        let short = full.split(':').next_back().unwrap_or(full);
+        let tag = if subagent.is_some() { "mcp" } else { "user" };
+        let path = paths::runtime_dir().map_err(|e| e.to_string())?.join(format!("agent-prompt-{short}-{tag}.md"));
+        session::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
     }
 
     /// Hooks do Colmeia mais o `permissions` de `permissoes.json`.
@@ -192,8 +258,12 @@ mod tests {
         assert_eq!(
             c.agents,
             [
-                AgentDef { name: "k8s-auditor".into(), description: "Auditor de clusters. Somente leitura.".into() },
-                AgentDef { name: "log-hunter".into(), description: String::new() },
+                AgentDef {
+                    name: "k8s-auditor".into(),
+                    description: "Auditor de clusters. Somente leitura.".into(),
+                    skills: vec!["k8s-cluster-audit".into()]
+                },
+                AgentDef { name: "log-hunter".into(), description: String::new(), skills: vec![] },
             ]
         );
         assert_eq!(c.resolve("k8s-auditor").unwrap(), "meus-agentes:k8s-auditor");
@@ -201,16 +271,53 @@ mod tests {
         let e = c.resolve("general-purpose").unwrap_err();
         assert!(e.contains("não existe") && e.contains("k8s-auditor, log-hunter"), "{e}");
         assert!(c.resolve("outro-plugin:k8s-auditor").is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
     fn pasta_que_nao_e_plugin_e_recusada_com_motivo() {
-        let d = std::env::temp_dir().join(format!("colmeia-nao-plugin-{}", std::process::id()));
-        fs::create_dir_all(&d).unwrap();
-        assert!(load(&d).unwrap_err().contains("não é um plugin"));
+        let vazia = std::env::temp_dir().join(format!("colmeia-nao-plugin-{}", std::process::id()));
+        fs::create_dir_all(&vazia).unwrap();
+        assert!(load(&vazia).unwrap_err().contains("não é um plugin"));
         let d = plugin("nome");
         fs::write(d.join(".claude-plugin/plugin.json"), r#"{"name":"../fora"}"#).unwrap();
         assert!(load(&d).unwrap_err().contains("\"name\""));
+        let _ = fs::remove_dir_all(&vazia);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn skills_do_frontmatter_em_linha_colchetes_ou_lista() {
+        assert_eq!(parse_agent("---\nname: a\nskills: x, y\n---\n", "a").skills, ["x", "y"]);
+        assert_eq!(parse_agent("---\nname: b\nskills: [x, \"y\"]\nmodel: inherit\n---\n", "b").skills, ["x", "y"]);
+        let c = parse_agent("---\nname: c\nskills:\n  - x\n  - y\ncolor: blue\n---\n", "c");
+        assert_eq!(c.skills, ["x", "y"]);
+        assert_eq!(c.name, "c");
+    }
+
+    #[test]
+    fn prompt_traz_o_conteudo_da_skill_do_agente_e_so_dela() {
+        let d = plugin("prompt");
+        fs::create_dir_all(d.join("skills/k8s-cluster-audit")).unwrap();
+        fs::write(
+            d.join("skills/k8s-cluster-audit/SKILL.md"),
+            "---\nname: k8s-cluster-audit\nallowed-tools: Bash(sh ${CLAUDE_SKILL_DIR}/scripts/*)\n---\n# Auditoria\nRode sh ${CLAUDE_SKILL_DIR}/scripts/a.sh\n",
+        )
+        .unwrap();
+        fs::create_dir_all(d.join("skills/outra")).unwrap();
+        fs::write(d.join("skills/outra/SKILL.md"), "# Outra skill\n").unwrap();
+        let c = load(&d).unwrap();
+        let p = c.prompt("meus-agentes:k8s-auditor", Some("AVISO-SUBAGENTE")).unwrap();
+        let dir = d.join("skills/k8s-cluster-audit").display().to_string().replace('\\', "/");
+        assert!(p.starts_with("AVISO-SUBAGENTE\n\n# Skill `k8s-cluster-audit`"), "{p}");
+        assert!(p.contains("# Auditoria\nRode sh ") && p.contains(&format!("{dir}/scripts/a.sh")), "{p}");
+        assert!(!p.contains("allowed-tools") && !p.contains("CLAUDE_SKILL_DIR") && !p.contains("Outra skill"), "{p}");
+        assert_eq!(c.prompt("meus-agentes:log-hunter", None).unwrap(), "", "agente sem skills: nada a acrescentar");
+
+        fs::remove_dir_all(d.join("skills/k8s-cluster-audit")).unwrap();
+        let e = c.prompt("meus-agentes:k8s-auditor", None).unwrap_err();
+        assert!(e.contains("k8s-auditor") && e.contains("k8s-cluster-audit"), "{e}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -228,5 +335,6 @@ mod tests {
 
         fs::write(d.join("permissoes.json"), r#"{"permissions":{},"hooks":{}}"#).unwrap();
         assert!(c.settings_json("colmeia").unwrap_err().contains("\"hooks\""));
+        let _ = fs::remove_dir_all(&d);
     }
 }

@@ -118,6 +118,8 @@ impl App {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
         let mut agent = None;
+        // Agente do MCP: o aviso de sub-agente vai no system prompt.
+        let subagent = (req.origin == Origin::Agent).then_some(crate::agents::SUBAGENT_PROMPT);
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
@@ -130,6 +132,7 @@ impl App {
                         let catalog = crate::meus_agentes::current()?;
                         let full = catalog.resolve(asked)?;
                         let settings = catalog.write_settings()?;
+                        let prompt = catalog.write_prompt(&full, subagent)?;
                         // --no-chrome: sem ele, o Claude Code 2.1.312 abre
                         // perguntando se usa o navegador do usuário, antes
                         // de qualquer hook; o agente fica em "starting" para
@@ -142,6 +145,8 @@ impl App {
                             "--agent".to_string(),
                             full.clone(),
                             "--no-chrome".to_string(),
+                            "--append-system-prompt-file".to_string(),
+                            prompt.display().to_string(),
                         ];
                         agent = Some(full);
                         a
@@ -153,9 +158,9 @@ impl App {
                 if let Some(m) = &req.permission_mode {
                     a.extend(["--permission-mode".to_string(), m.clone()]);
                 }
-                // Agente do MCP: o aviso de sub-agente vai no system prompt.
-                if req.origin == Origin::Agent {
-                    a.extend(["--append-system-prompt".to_string(), crate::agents::SUBAGENT_PROMPT.to_string()]);
+                // Com agente do usuário o aviso já foi no arquivo de prompt.
+                if let (Some(s), None) = (subagent, &agent) {
+                    a.extend(["--append-system-prompt".to_string(), s.to_string()]);
                 }
                 (claude_program()?, a)
             }
