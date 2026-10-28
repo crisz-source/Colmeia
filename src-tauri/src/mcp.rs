@@ -16,8 +16,9 @@ const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", 
 /// wait_for_agents espera no máximo 60 s; o resto é folga.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(90);
 
-const INSTRUCTIONS: &str = "Colmeia abre agentes Claude Code reais num grid de terminais que o usuário acompanha ao vivo. \
-Para dividir um trabalho: spawn_agents com uma tarefa por agente; depois wait_for_agents (repita até settled=true) \
+const INSTRUCTIONS: &str = "Colmeia abre os agentes do próprio usuário (um plugin do Claude Code numa pasta dele) num grid de terminais \
+que ele acompanha ao vivo. Não abre Claude genérico: chame available_agents para ver quais existem e o que cada um faz, \
+e passe o nome em spawn_agents (campo agent), uma tarefa por agente. Depois wait_for_agents (repita até settled=true) \
 e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
 avise o usuário, não tente responder por ele.";
 
@@ -106,7 +107,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "spawn_agents",
             "title": "Abrir agentes no Colmeia",
-            "description": "Open Claude Code agents in the Colmeia terminal grid, one per pane, each starting with its own task. The user watches them live. Returns the agent ids. Then call wait_for_agents and read_agent_result.",
+            "description": "Open the user's own agents (see available_agents) in the Colmeia terminal grid, one per pane, each starting with its own task. Only the user's agents can be opened. The user watches them live. Returns the agent ids. Then call wait_for_agents and read_agent_result.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -115,11 +116,12 @@ fn tools() -> Vec<Value> {
                         "items": {
                             "type": "object",
                             "properties": {
+                                "agent": { "type": "string", "description": "Name of one of the user's agents, from available_agents (e.g. 'k8s-auditor')." },
                                 "task": { "type": "string", "description": "Complete, self-contained instructions for this agent." },
                                 "name": { "type": "string", "description": "Short label shown on the pane, e.g. 'tests-auth'." },
                                 "cwd": { "type": "string", "description": "Working directory for this agent. Defaults to the top-level cwd." }
                             },
-                            "required": ["task"]
+                            "required": ["agent", "task"]
                         }
                     },
                     "cwd": { "type": "string", "description": "Default working directory. Defaults to your current directory." },
@@ -128,6 +130,12 @@ fn tools() -> Vec<Value> {
                 },
                 "required": ["agents"]
             }
+        }),
+        json!({
+            "name": "available_agents",
+            "title": "Agentes do usuário",
+            "description": "The user's agents that spawn_agents can open: name and what each one is for. Call this first.",
+            "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "list_agents",
@@ -198,7 +206,7 @@ mod tests {
         let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["spawn_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent"]
+            ["spawn_agents", "available_agents", "list_agents", "wait_for_agents", "read_agent_result", "send_to_agent", "close_agent"]
         );
         for t in r["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);

@@ -240,6 +240,13 @@ button {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+.mine-note {
+  margin: 6px 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .btn {
   display: inline-flex;
   flex: 1;

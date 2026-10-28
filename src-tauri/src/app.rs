@@ -47,6 +47,8 @@ pub struct PaneMeta {
     /// Id da sessão do Claude Code (dos hooks); permite `claude --resume`.
     pub claude_session: Option<String>,
     pub permission_mode: Option<String>,
+    /// Agente do usuário (`plugin:nome`), de `meus_agentes`.
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,6 +68,9 @@ pub struct SpawnRequest {
     pub task: Option<String>,
     pub branch: Option<String>,
     pub permission_mode: Option<String>,
+    /// Um dos agentes do usuário (nome curto ou `plugin:nome`): abre com
+    /// `--plugin-dir`, `--agent` e as permissões do plugin.
+    pub agent: Option<String>,
     /// Retoma esta sessão do Claude (`claude --resume <id>`).
     pub resume: Option<String>,
     /// Tela de uma sessão anterior (shells restaurados).
@@ -112,11 +117,36 @@ impl App {
         if self.free_slots() == 0 {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
+        let mut agent = None;
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
-                let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
-                let mut a = vec!["--settings".to_string(), settings.display().to_string()];
+                let mut a = match &req.agent {
+                    None => {
+                        let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
+                        vec!["--settings".to_string(), settings.display().to_string()]
+                    }
+                    Some(asked) => {
+                        let catalog = crate::meus_agentes::current()?;
+                        let full = catalog.resolve(asked)?;
+                        let settings = catalog.write_settings()?;
+                        // --no-chrome: sem ele, o Claude Code 2.1.312 abre
+                        // perguntando se usa o navegador do usuário, antes
+                        // de qualquer hook; o agente fica em "starting" para
+                        // sempre e wait_for_agents nunca termina.
+                        let a = vec![
+                            "--settings".to_string(),
+                            settings.display().to_string(),
+                            "--plugin-dir".to_string(),
+                            catalog.dir.display().to_string(),
+                            "--agent".to_string(),
+                            full.clone(),
+                            "--no-chrome".to_string(),
+                        ];
+                        agent = Some(full);
+                        a
+                    }
+                };
                 if let Some(sid) = &req.resume {
                     a.extend(["--resume".to_string(), sid.clone()]);
                 }
@@ -151,6 +181,7 @@ impl App {
         let place = basename(&req.cwd);
         let what = match (&req.name, req.kind) {
             (Some(n), _) => n.clone(),
+            (None, Kind::Claude) if agent.is_some() => agent.as_deref().and_then(|a| a.split(':').next_back()).unwrap_or_default().to_string(),
             (None, Kind::Claude) => "Claude".into(),
             (None, Kind::Shell) => req.shell.as_deref().map(|s| basename(Path::new(s))).unwrap_or_else(|| "shell".into()),
         };
@@ -166,6 +197,7 @@ impl App {
             shell: req.shell,
             claude_session: req.resume,
             permission_mode: req.permission_mode,
+            agent,
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
         Ok(PaneView { meta, status: Status::Starting })
@@ -263,6 +295,7 @@ impl App {
                 branch: v.meta.branch,
                 claude_session: v.meta.claude_session,
                 permission_mode: v.meta.permission_mode,
+                agent: v.meta.agent,
                 history_file: None,
             })
             .collect();

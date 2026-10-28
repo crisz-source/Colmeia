@@ -7,7 +7,7 @@ O Colmeia é **um único executável** com três papéis:
 | Papel | Comando | Quem inicia | O que faz |
 |---|---|---|---|
 | **App** | `colmeia` | o usuário | janela, grid, terminais, status, barra lateral |
-| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 6 ferramentas de agentes e as repassa ao app |
+| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 7 ferramentas de agentes e as repassa ao app |
 | **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão" |
 
 Eles conversam por um **canal local, só do usuário**: named pipe
@@ -45,6 +45,7 @@ Linux. Formato: uma mensagem JSON por linha.
 | `crates/colmeia-core/src/status.rs` | máquina de status (hooks → estado) e detector do diálogo de confiança |
 | `src-tauri/src/mcp.rs` | servidor MCP: `initialize`, `tools/list`, `tools/call`; lista e descrição das ferramentas |
 | `src-tauri/src/agents.rs` | execução das ferramentas dentro do app (abrir agentes, esperar, ler, enviar, fechar, worktree) |
+| `src-tauri/src/meus_agentes.rs` | os agentes do usuário: plugin do Claude Code numa pasta dele (lista, resolve o nome, junta hooks e `permissoes.json` no `--settings`) |
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
@@ -79,12 +80,18 @@ a lista no contexto do modelo, que passa a enxergar
 Claude Code → {"method":"tools/list"}
 colmeia mcp → { "tools": [ {
      "name": "spawn_agents",
-     "description": "Open Claude Code agents in the Colmeia terminal grid, one per pane, each starting with its own task. The user watches them live. Returns the agent ids. Then call wait_for_agents and read_agent_result.",
+     "description": "Open the user's own agents (see available_agents) in the Colmeia terminal grid, ...",
      "inputSchema": { "properties": ["agents","cwd","permission_mode","worktree"], "required": ["agents"] }
-   }, ... mais 5 ] }
+   }, ... mais 6 ] }
 ```
-As 6 ferramentas: `spawn_agents`, `list_agents`, `wait_for_agents`,
-`read_agent_result`, `send_to_agent`, `close_agent`.
+As 7 ferramentas: `spawn_agents`, `available_agents`, `list_agents`,
+`wait_for_agents`, `read_agent_result`, `send_to_agent`, `close_agent`.
+
+Desde 2026-10-28 cada item de `agents` exige `agent`, o nome de um dos
+agentes do usuário (`available_agents`): o painel abre com
+`claude --settings <hooks + permissoes.json> --plugin-dir <pasta> --agent <plugin>:<nome> --no-chrome`.
+Não existe mais agente genérico; o exemplo abaixo (kuririn e goku) é de
+antes disso.
 
 O modelo decide usar uma (`tools/call`):
 ```

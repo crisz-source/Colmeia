@@ -20,6 +20,7 @@ export interface PaneView {
   name: string | null;
   task: string | null;
   branch: string | null;
+  agent?: string | null;
   status: Status;
 }
 

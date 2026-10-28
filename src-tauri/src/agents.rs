@@ -1,7 +1,8 @@
 //! Ferramentas do MCP, executadas dentro do app.
 //!
-//! Regra: as ferramentas só enxergam e controlam painéis abertos por elas
-//! (`Origin::Agent`). Terminais que o usuário abriu à mão ficam de fora.
+//! Regras: as ferramentas só enxergam e controlam painéis abertos por elas
+//! (`Origin::Agent`); terminais que o usuário abriu à mão ficam de fora. E
+//! só abrem agentes do usuário (`meus_agentes`): nunca um Claude genérico.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,6 +30,7 @@ Se a tarefa alterar código, rode os testes do que mudou e cite a saída na resp
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentSpec {
+    agent: String,
     task: String,
     name: Option<String>,
     cwd: Option<String>,
@@ -47,6 +49,7 @@ struct SpawnArgs {
 pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Value, String> {
     match name {
         "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd),
+        "available_agents" => crate::meus_agentes::current().map(|c| json!(c)),
         "list_agents" => Ok(json!({ "agents": app.views(Some(Origin::Agent)) })),
         "wait_for_agents" => wait(app, &args),
         "read_agent_result" => {
@@ -100,6 +103,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
         return Err(format!("o grid tem {free} lugar(es) livre(s) de 16; peça no máximo {free} agente(s) ou feche painéis"));
     }
     let base = args.cwd.as_deref().unwrap_or(caller_cwd);
+    let catalog = crate::meus_agentes::current()?;
 
     // Resolve tudo antes de abrir qualquer painel: um erro no 4º agente não
     // pode deixar 3 abertos pela metade.
@@ -108,12 +112,14 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
         if a.task.trim().is_empty() {
             return Err(format!("agente {}: task vazia", i + 1));
         }
+        let agent = catalog.resolve(&a.agent).map_err(|e| format!("agente {}: {e}", i + 1))?;
         let cwd = PathBuf::from(a.cwd.as_deref().unwrap_or(base));
         if !cwd.is_dir() {
             return Err(format!("agente {}: pasta '{}' não existe", i + 1, cwd.display()));
         }
-        let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("agente-{}", i + 1));
-        plan.push((name, cwd, a.task.clone()));
+        let short = agent.split(':').next_back().unwrap_or_default().to_string();
+        let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(short);
+        plan.push((name, cwd, a.task.clone(), agent));
     }
     let mut worktrees = vec![None; plan.len()];
     if args.worktree {
@@ -123,7 +129,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
     }
 
     let mut out = Vec::new();
-    for ((name, cwd, task), wt) in plan.into_iter().zip(worktrees) {
+    for ((name, cwd, task, agent), wt) in plan.into_iter().zip(worktrees) {
         let (cwd, branch) = match wt {
             Some((path, branch)) => (path, Some(branch)),
             None => (cwd, None),
@@ -139,12 +145,13 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             task: Some(task),
             branch: branch.clone(),
             permission_mode: Some(permission_mode.clone()),
+            agent: Some(agent.clone()),
             resume: None,
             history: vec![],
             extra_args: extra,
         })?;
         app.announce_created(&view);
-        out.push(json!({ "id": view.meta.id, "name": name, "cwd": cwd, "branch": branch }));
+        out.push(json!({ "id": view.meta.id, "name": name, "agent": agent, "cwd": cwd, "branch": branch }));
     }
     Ok(json!({
         "agents": out,
@@ -270,6 +277,7 @@ mod tests {
                 shell: None,
                 claude_session: Some("sessao".into()),
                 permission_mode: Some("dontAsk".into()),
+                agent: None,
             },
             status: colmeia_core::Status::NeedsYou { reason: colmeia_core::NeedsYouReason::Permission, message: Some("aprovar comando?".into()) },
         };
@@ -291,16 +299,23 @@ mod tests {
 
     #[test]
     fn campos_de_cluster_e_azure_sao_recusados_em_vez_de_ignorados() {
-        let ok: SpawnArgs = serde_json::from_value(json!({ "agents": [{ "task": "x" }], "worktree": true })).unwrap();
+        let ok: SpawnArgs = serde_json::from_value(json!({ "agents": [{ "agent": "k8s-auditor", "task": "x" }], "worktree": true })).unwrap();
         assert!(ok.worktree && ok.agents.len() == 1);
         for args in [
-            json!({ "agents": [{ "task": "x" }], "kube_context": "aks-prod" }),
-            json!({ "agents": [{ "task": "x", "azure_subscription": "s" }] }),
-            json!({ "agents": [{ "task": "x" }], "profile": "livre" }),
+            json!({ "agents": [{ "agent": "a", "task": "x" }], "kube_context": "aks-prod" }),
+            json!({ "agents": [{ "agent": "a", "task": "x", "azure_subscription": "s" }] }),
+            json!({ "agents": [{ "agent": "a", "task": "x" }], "profile": "livre" }),
         ] {
             let e = serde_json::from_value::<SpawnArgs>(args.clone()).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(e.contains("unknown field"), "{args} → {e}");
         }
+    }
+
+    #[test]
+    fn pedido_sem_agente_do_usuario_e_recusado() {
+        // Sem `agent` não existe "Claude genérico": o pedido nem é lido.
+        let e = serde_json::from_value::<SpawnArgs>(json!({ "agents": [{ "task": "x" }] })).err().unwrap().to_string();
+        assert!(e.contains("missing field `agent`"), "{e}");
     }
 
     #[test]

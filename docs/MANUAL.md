@@ -49,6 +49,7 @@ recolhe ou abre; o app lembra disso.
 | Seção | Para que serve |
 |---|---|
 | **Novo terminal** | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
+| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta do projeto ativo |
 | **Agentes** | Status de cada Claude: *trabalhando*, *concluído*, *precisa de você* (com **Ir**, que leva ao painel) |
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 
@@ -75,20 +76,38 @@ pasta), o título da janela mostra quantos estão esperando
 notificação do Windows e o ícone pisca na barra de tarefas. Clicar na
 notificação não leva ao painel: use **Ir** na seção Agentes.
 
-## 4. Pedir ao Claude com suas palavras (MCP)
+## 4. Seus agentes e o MCP
 
-1. Rodapé → **Conectar ao Claude Code** (uma vez).
-2. Numa sessão **nova** do Claude (dentro ou fora do Colmeia), peça.
+O Colmeia **só abre os seus agentes**, nunca um Claude genérico. Eles
+ficam num plugin do Claude Code numa pasta sua, fora do Colmeia:
+
+```
+C:\meus-agentes\
+  .claude-plugin\plugin.json   {"name": "meus-agentes"}
+  agents\k8s-auditor.md        um agente por arquivo (name, description, skills)
+  skills\<nome>\SKILL.md       as skills que os agentes carregam
+  permissoes.json              {"permissions": {"allow": [...], "deny": [...]}}
+```
+
+1. **Meus agentes** → ícone de pasta → escolha a pasta (uma vez).
+2. Rodapé → **Conectar ao Claude Code** (uma vez).
+3. Numa sessão **nova** do Claude (dentro ou fora do Colmeia), peça.
 
 Exemplo:
 
 ```
-Usando o Colmeia, abra 3 agentes: um revisa src/app.ts, outro src/pane.ts e
-outro src/workspace.ts, cada um procurando bugs. Junte os achados num resumo.
+Usando o Colmeia, abra o k8s-auditor no contexto aks-app-hml-leitura e o
+log-hunter nos pods do namespace api. Junte os achados num resumo.
 ```
 
-Ferramentas: `spawn_agents`, `wait_for_agents`, `read_agent_result`,
-`send_to_agent`, `list_agents`, `close_agent`. Elas precisam do app aberto.
+Ferramentas: `available_agents` (quais agentes existem), `spawn_agents`,
+`wait_for_agents`, `read_agent_result`, `send_to_agent`, `list_agents`,
+`close_agent`. Elas precisam do app aberto.
+
+O `permissoes.json` vale para todo agente aberto pelo Colmeia. As regras
+`deny` barram o comando escrito do jeito previsto, não toda variação dele:
+o que garante "só leitura" é a credencial (contexto `-leitura`, papel
+Reader no Azure).
 
 Com `worktree: true`, cada agente trabalha num worktree e branch próprios
 (`<repo>.colmeia-worktrees/<nome>`, branch `colmeia/<nome>`), para não
@@ -102,4 +121,7 @@ editarem a mesma cópia. O Colmeia nunca apaga esses worktrees.
 | Status do Claude não muda | Hooks não chegam: ver "Pontos incertos" em [WINDOWS.md](WINDOWS.md) |
 | "canal do Colmeia inacessível" no Claude | O app está fechado: abra o Colmeia e peça de novo |
 | `permission_mode '...' não permitido` | O MCP só aceita `default`, `acceptEdits` e `plan` (ver [REGRAS.md](REGRAS.md)) |
+| "nenhuma pasta de agentes configurada" | **Meus agentes** → ícone de pasta → escolha a pasta do plugin |
+| "agente '...' não existe em ..." | O nome não está em `agents/` da pasta; a mensagem lista os que existem |
+| Pasta não aceita | Falta `.claude-plugin/plugin.json` ou `agents/*.md` na pasta escolhida |
 | Atalho com ícone antigo | `ie4uinit.exe -show` |

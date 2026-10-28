@@ -5,6 +5,7 @@ mod control;
 mod explorer;
 mod hook_cli;
 mod mcp;
+mod meus_agentes;
 mod paths;
 mod session;
 
@@ -82,6 +83,7 @@ async fn spawn_pane(
     kind: Kind,
     shell: Option<String>,
     cwd: String,
+    agent: Option<String>,
 ) -> Result<PaneView, String> {
     app.spawn(SpawnRequest {
         kind,
@@ -92,10 +94,26 @@ async fn spawn_pane(
         task: None,
         branch: None,
         permission_mode: None,
+        agent,
         resume: None,
         history: vec![],
         extra_args: vec![],
     })
+}
+
+/// Os agentes da pasta configurada, para a seção Meus agentes.
+#[tauri::command]
+fn my_agents() -> Value {
+    let Some(dir) = meus_agentes::configured_dir() else { return json!({ "dir": null }) };
+    match meus_agentes::load(&dir) {
+        Ok(c) => json!(c),
+        Err(e) => json!({ "dir": dir, "error": e }),
+    }
+}
+
+#[tauri::command]
+fn set_agents_dir(dir: Option<String>) -> Result<Value, String> {
+    meus_agentes::set_dir(dir.map(PathBuf::from)).map(|c| json!(c))
 }
 
 /// Liga a saída do painel a esta janela e devolve o histórico (bytes crus).
@@ -268,6 +286,7 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             task: p.task.clone(),
             branch: p.branch.clone(),
             permission_mode: p.permission_mode.clone(),
+            agent: p.agent.clone(),
             resume: p.claude_session.clone(),
             history,
             extra_args: vec![],
@@ -505,7 +524,9 @@ pub fn run() {
             discard_session,
             confirm_quit,
             list_dir,
-            open_in_editor
+            open_in_editor,
+            my_agents,
+            set_agents_dir
         ])
         .build(context())
         .expect("falha ao iniciar o Colmeia")

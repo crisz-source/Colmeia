@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { DockviewGroupPanel } from "dockview-core";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
 import { Explorer } from "./explorer";
@@ -120,6 +121,54 @@ function renderLaunch(): void {
     ...state.shells.map((s) => item("shell", s.name, icons.prompt, s)),
   );
   workspace.setNewTabLabel(`Nova aba: ${launchLabel()}`);
+}
+
+// --- Meus agentes ------------------------------------------------------
+interface MyAgents {
+  dir: string | null;
+  agents?: { name: string; description: string }[];
+  error?: string;
+}
+
+/** Os agentes do plugin do usuário. Um clique abre o agente na pasta do
+ * projeto ativo; é também a única lista que o MCP aceita. */
+async function renderMine(): Promise<void> {
+  const info = await invoke<MyAgents>("my_agents");
+  const items = (info.agents ?? []).map((a) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.title = a.description || a.name;
+    b.innerHTML = `<span class="ico ico-accent">${icons.hexFilled}</span><span></span>`;
+    b.querySelector("span:last-child")!.textContent = a.name;
+    b.addEventListener("click", () => void openAgent(a.name));
+    return b;
+  });
+  $("#mine").replaceChildren(...items);
+  $("#mine").hidden = items.length === 0;
+  const note = $("#mine-note");
+  note.textContent = !info.dir ? "Nenhuma pasta escolhida: use o ícone de pasta ao lado do título." : (info.error ?? `Pasta: ${basename(info.dir)}`);
+  note.title = info.dir ?? "";
+}
+
+async function openAgent(name: string): Promise<void> {
+  if (workspace.count >= MAX_PANES) return say(`Limite de ${MAX_PANES} painéis.`);
+  try {
+    const view = await invoke<PaneView>("spawn_pane", { kind: "claude", cwd: projects.active ?? state.home, agent: name });
+    await workspace.add(view);
+  } catch (e) {
+    say(`Não foi possível abrir ${name}: ${e}`);
+  }
+}
+
+async function pickAgentsDir(): Promise<void> {
+  const dir = await open({ directory: true, multiple: false, title: "Escolha a pasta dos seus agentes (plugin do Claude Code)" });
+  if (typeof dir !== "string") return;
+  try {
+    await invoke("set_agents_dir", { dir });
+  } catch (e) {
+    say(`Pasta não aceita: ${e}`);
+  }
+  await renderMine();
 }
 
 function launchLabel(): string {
@@ -428,6 +477,8 @@ export async function runMain(): Promise<void> {
   state.shell = shells.shells.some((s) => s.path === saved) ? saved! : (shells.default ?? "");
   if (!state.shell) say("Nenhum shell interativo (bash, zsh, fish…) encontrado em /etc/shells.");
   renderLaunch();
+  $("#mine-dir").addEventListener("click", () => void pickAgentsDir().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
+  void renderMine();
   renderProjects();
   onChange();
   void refreshMcp();

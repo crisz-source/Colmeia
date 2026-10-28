@@ -15,6 +15,8 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 
 | Regra | Onde |
 |---|---|
+| O MCP **só abre agentes do usuário**: cada item de `spawn_agents` exige `agent`, um dos agentes do plugin configurado em **Meus agentes**. Sem pasta configurada, sem `agent` ou com um nome que não está lá, o pedido é recusado antes de abrir qualquer painel | `AgentSpec` (`agents.rs`), `Catalog::resolve` (`meus_agentes.rs`) |
+| Painel de agente abre com `--plugin-dir`, `--agent <plugin>:<nome>` e `--no-chrome`; o `--settings` dele junta os hooks e o `permissions` de `permissoes.json` (um arquivo só: com dois `--settings`, vale o último). `permissoes.json` com outra chave além de `permissions` é recusado | `App::spawn` (`app.rs`), `Catalog::settings_json` |
 | As ferramentas de agentes só enxergam e controlam painéis **abertos por elas**. Terminais que você abriu à mão ficam de fora | `agents.rs` (cabeçalho), `agent_id`, `Origin::Agent` |
 | `permission_mode` aceito: `default`, `acceptEdits` e `plan`; sem pedido, `default` (o agente pergunta a você). **`bypassPermissions`, `auto` e `dontAsk` são recusados** | `agent_mode` (`agents.rs`) |
 | No máximo **16 painéis**. Pedir mais agentes que os lugares livres dá erro | `MAX_PANES` (`app.rs`), `agents::spawn` |

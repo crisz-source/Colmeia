@@ -31,6 +31,15 @@ const env = {
   WEBVIEW2_USER_DATA_FOLDER: join(TMP, "webview"),
   COLMEIA_CLAUDE_BIN: need("FAKE_CLAUDE"),
 };
+// Plugin de agentes de teste, já configurado (seção Meus agentes).
+const PLUGIN = join(TMP, "meus-agentes");
+mkdirSync(join(PLUGIN, ".claude-plugin"), { recursive: true });
+mkdirSync(join(PLUGIN, "agents"), { recursive: true });
+mkdirSync(join(TMP, "data"), { recursive: true });
+writeFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "meus-agentes" }));
+writeFileSync(join(PLUGIN, "agents", "k8s-auditor.md"), "---\nname: k8s-auditor\ndescription: Auditor de teste\n---\nVocê é...");
+writeFileSync(join(TMP, "data", "config.json"), JSON.stringify({ agents_dir: PLUGIN }));
+
 // Saída do driver (e do app que ele abre) num arquivo: é o que explica um
 // "session not created".
 const driverLog = openSync(join(OUT, "driver.log"), "w");
@@ -100,6 +109,14 @@ try {
     const items = await js("return [...document.querySelectorAll('#launch [data-kind]')].map(b => b.dataset.kind + ':' + b.textContent)");
     if (items[0] !== "claude:Claude" || !items.slice(1).every((i) => i.startsWith("shell:"))) throw new Error(JSON.stringify(items));
     return items.join(", ");
+  });
+
+  await check("Meus agentes lista os agentes do plugin configurado", async () => {
+    const r = await until("lista", () =>
+      js("const b = [...document.querySelectorAll('#mine button')]; return b.length ? { itens: b.map(x => x.textContent + ' (' + x.title + ')'), nota: document.querySelector('#mine-note').textContent } : null"),
+    );
+    if (r.itens.join() !== "k8s-auditor (Auditor de teste)" || !r.nota.includes("meus-agentes")) throw new Error(JSON.stringify(r));
+    return `${r.itens.join()} · ${r.nota}`;
   });
 
   await check("layouts: 1×1, 1×2, 2×2, 3×3, 4×4", async () => {
@@ -227,6 +244,16 @@ try {
     await shot("06-precisa-de-voce");
     const note = focusAtNeed ? " (notificação não exercitada: a janela estava com foco)" : "";
     return `janela principal com foco=${focus}; título "${title}"; mensagem de erro: "${msg}"${note}`;
+  });
+
+  await check("clicar num agente abre o painel dele", async () => {
+    const before = await tabCount();
+    await click("#mine button");
+    const label = await until("aba do agente", async () =>
+      (await tabCount()) === before + 1 ? js("return [...document.querySelectorAll('[data-pane-tab]')].map(t => t.textContent).find(t => t.includes('k8s-auditor'))") : null,
+    );
+    await shot("07-meus-agentes");
+    return `aba "${label}"`;
   });
 } catch (e) {
   failures++;
