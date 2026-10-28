@@ -82,6 +82,10 @@ roteiro.
 | Arquivo | `agents/<nome>.md` | `skills/<nome>/SKILL.md` |
 | Ligação | lista as skills no campo `skills:` | é lida pelo Colmeia e entregue ao agente que a lista |
 
+E o `CLAUDE.md` da pasta, se você criar um, são as regras para quem
+**pede** os agentes (qual agente para cada área, como delegar). O Colmeia o
+entrega ao Claude que consulta `available_agents`, nunca aos agentes.
+
 ### Preciso entender de plugin do Claude Code?
 
 Não. A pasta segue o formato de plugin do Claude Code porque é o que o
@@ -119,10 +123,16 @@ agente certo, entrega as skills e aplica as permissões.
 
    ```
    C:\meus-agentes\
-     .claude-plugin\plugin.json
-     agents\revisor-terraform.md
-     skills\revisao-terraform\SKILL.md
-     permissoes.json                      (opcional)
+     .claude-plugin\
+       plugin.json                        obrigatório: o nome da pasta de agentes
+     agents\
+       revisor-terraform.md               um arquivo por agente (pelo menos 1)
+     skills\
+       revisao-terraform\
+         SKILL.md                         o roteiro de cada skill
+         scripts\  references\            arquivos de apoio da skill (opcional)
+     CLAUDE.md                            opcional: regras de quem escolhe e delega
+     permissoes.json                      opcional: o que os agentes podem rodar
    ```
 
 2. `.claude-plugin\plugin.json`: o nome da pasta de agentes (só letras,
@@ -187,11 +197,38 @@ agente certo, entrega as skills e aplica as permissões.
    As regras `deny` barram o comando escrito do jeito previsto. Para
    garantir somente leitura, use também uma credencial de leitura.
 
-6. No Colmeia: **Meus agentes** → ícone de pasta → escolha a pasta. Os
+6. `CLAUDE.md` (opcional): as regras para o Claude que **escolhe e delega**
+   os agentes. Normalmente traz uma tabela de qual agente cuida de qual
+   área e como delegar:
+
+   ```markdown
+   # Regras dos meus agentes
+
+   | Agente | Skill | Escopo |
+   | :--- | :--- | :--- |
+   | `revisor-terraform` | `revisao-terraform` | Código Terraform |
+   | `k8s-auditor` | `k8s-cluster-audit` | Clusters Kubernetes |
+
+   1. Sempre delegue ao agente dono da área; não rode as skills você mesmo.
+   2. Um pedido que cobre duas áreas vira um agente por área, cada um com a sua parte.
+   3. Itens na seção "Fora do escopo" de um relatório: mostre ao usuário e pergunte
+      antes de acionar outro agente.
+   ```
+
+   **Como ele é usado:** o Colmeia envia o conteúdo desse arquivo na
+   resposta da ferramenta `available_agents` do MCP do Colmeia (campo
+   `rules`). É a ferramenta que o Claude consulta antes de abrir agentes,
+   então ele lê as regras no momento de escolher. O arquivo **não** vai para
+   os agentes: cada agente recebe só o próprio papel e as próprias skills.
+   Mudou o arquivo, vale no próximo pedido. (O Claude Code não carrega
+   sozinho um `CLAUDE.md` de dentro de uma pasta de plugin; por isso o
+   Colmeia faz essa entrega.) Limite: 20 KB.
+
+7. No Colmeia: **Meus agentes** → ícone de pasta → escolha a pasta. Os
    agentes aparecem na lista. Agente novo ou editado vale ao voltar para a
    janela, sem reiniciar.
 
-7. Para um Claude pedir os agentes: no rodapé esquerdo, **Conectar ao
+8. Para um Claude pedir os agentes: no rodapé esquerdo, **Conectar ao
    Claude Code** (uma vez). Numa sessão nova do Claude, peça pelo nome:
    *"Usando o Colmeia, abra o revisor-terraform na pasta infra/"*.
 

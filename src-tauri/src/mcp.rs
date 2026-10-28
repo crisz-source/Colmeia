@@ -18,7 +18,8 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(90);
 
 const INSTRUCTIONS: &str = "Colmeia abre os agentes do próprio usuário (um plugin do Claude Code numa pasta dele) num grid de terminais \
 que ele acompanha ao vivo. Não abre Claude genérico: chame available_agents para ver quais existem e o que cada um faz, \
-e passe o nome em spawn_agents (campo agent), uma tarefa por agente. Depois wait_for_agents (repita até settled=true) \
+e passe o nome em spawn_agents (campo agent), uma tarefa por agente. Se available_agents trouxer rules, são as regras \
+do usuário para escolher e delegar aos agentes: siga-as. Depois wait_for_agents (repita até settled=true) \
 e read_agent_result para cada um. Agentes em needs_you esperam o usuário (permissão, pergunta ou confiança na pasta): \
 avise o usuário, não tente responder por ele.";
 
@@ -139,7 +140,7 @@ fn tools() -> Vec<Value> {
         json!({
             "name": "available_agents",
             "title": "Agentes do usuário",
-            "description": "The user's agents that spawn_agents can open: name and what each one is for. Call this first.",
+            "description": "The user's agents that spawn_agents can open: name and what each one is for, plus `rules` (the user's rules for choosing and delegating to these agents) when the user wrote them. Call this first and follow the rules.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({

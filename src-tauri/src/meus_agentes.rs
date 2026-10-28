@@ -11,6 +11,11 @@
 //! (ferramenta Agent), não com `--agent`, que é como o Colmeia abre o painel
 //! (testado no 2.1.312). O Colmeia junta o conteúdo delas num arquivo de
 //! `--append-system-prompt-file`.
+//!
+//! O `CLAUDE.md` da pasta (regras de quem delega: qual agente para cada
+//! área) não é carregado pelo Claude Code num plugin; o Colmeia o entrega
+//! em `available_agents`, para o Claude que escolhe os agentes, e não no
+//! prompt dos agentes.
 
 use std::fs;
 use std::io;
@@ -28,6 +33,10 @@ pub struct AgentDef {
     #[serde(skip)]
     pub skills: Vec<String>,
 }
+
+/// Maior `CLAUDE.md` entregue em `available_agents` (vai inteiro no contexto
+/// de quem pede agentes, a cada consulta).
+const MAX_RULES: usize = 20 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Catalog {
@@ -196,6 +205,20 @@ impl Catalog {
         Ok(path)
     }
 
+    /// `CLAUDE.md` da pasta, cortado em `MAX_RULES` bytes.
+    pub fn rules(&self) -> Option<String> {
+        let text = fs::read_to_string(self.dir.join("CLAUDE.md")).ok()?;
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if text.len() <= MAX_RULES {
+            return Some(text.to_string());
+        }
+        let cut = (0..=MAX_RULES).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+        Some(format!("{}\n\n[cortado: o CLAUDE.md passa de {} KB]", &text[..cut], MAX_RULES / 1024))
+    }
+
     /// Hooks do Colmeia mais o `permissions` de `permissoes.json`.
     pub fn settings_json(&self, exe: &str) -> Result<Value, String> {
         let mut settings = hook_cli::settings_json(exe);
@@ -317,6 +340,22 @@ mod tests {
         fs::remove_dir_all(d.join("skills/k8s-cluster-audit")).unwrap();
         let e = c.prompt("meus-agentes:k8s-auditor", None).unwrap_err();
         assert!(e.contains("k8s-auditor") && e.contains("k8s-cluster-audit"), "{e}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn regras_vem_do_claude_md_da_pasta_e_tem_limite() {
+        let d = plugin("regras");
+        let c = load(&d).unwrap();
+        assert_eq!(c.rules(), None, "sem CLAUDE.md");
+        fs::write(d.join("CLAUDE.md"), "  \n").unwrap();
+        assert_eq!(c.rules(), None, "vazio");
+        fs::write(d.join("CLAUDE.md"), "# Regras\n\n1. Sempre delegue.\n").unwrap();
+        assert_eq!(c.rules().unwrap(), "# Regras\n\n1. Sempre delegue.");
+        assert!(!c.prompt("meus-agentes:log-hunter", None).unwrap().contains("delegue"), "regras não vão para o agente");
+        fs::write(d.join("CLAUDE.md"), "é".repeat(MAX_RULES)).unwrap();
+        let r = c.rules().unwrap();
+        assert!(r.len() < MAX_RULES + 100 && r.ends_with("[cortado: o CLAUDE.md passa de 20 KB]"), "{}", r.len());
         let _ = fs::remove_dir_all(&d);
     }
 

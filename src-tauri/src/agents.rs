@@ -49,7 +49,14 @@ struct SpawnArgs {
 pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Value, String> {
     match name {
         "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd),
-        "available_agents" => crate::meus_agentes::current().map(|c| json!(c)),
+        "available_agents" => crate::meus_agentes::current().map(|c| {
+            let mut v = json!(c);
+            // Regras do usuário para quem delega: só aqui, nunca no prompt dos agentes.
+            if let Some(rules) = c.rules() {
+                v["rules"] = json!(rules);
+            }
+            v
+        }),
         "list_agents" => Ok(json!({ "agents": app.views(Some(Origin::Agent)) })),
         "wait_for_agents" => wait(app, &args),
         "read_agent_result" => {

@@ -108,7 +108,11 @@ C:\meus-agentes\
   agents\k8s-auditor.md        um agente por arquivo (name, description, skills)
   skills\<nome>\SKILL.md       as skills que os agentes carregam
   permissoes.json              {"permissions": {"allow": [...], "deny": [...]}}
+  CLAUDE.md                    regras de quem escolhe e delega (opcional)
 ```
+
+O `CLAUDE.md` da pasta vai na resposta de `available_agents` (campo `rules`),
+para o Claude que escolhe os agentes; não vai para os agentes.
 
 1. **Meus agentes** → ícone de pasta → escolha a pasta (uma vez).
 2. Rodapé → **Conectar ao Claude Code** (uma vez).

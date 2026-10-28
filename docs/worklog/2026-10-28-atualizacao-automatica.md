@@ -234,3 +234,41 @@ para fechar as outras antes.
 ### README
 Reescrito para o GitHub: o que é e que problema resolve, agentes, skills (vão junto com o agente, entregues pelo
 Colmeia), "preciso entender de plugin?" (não), passo a passo de uso e de criação de agentes, atualização.
+
+## v0.7.5: o CLAUDE.md da pasta de agentes vai no available_agents
+
+- **Por quê:** o `C:\meus-agentes\CLAUDE.md` (tabela agente → skill → escopo e regras de delegação) não era lido
+  por ninguém. Teste: `k8s-auditor` aberto como no Colmeia, numa pasta vazia, com leitura bloqueada, respondeu que
+  não tinha a tabela nem a regra "Um pedido, um agente"; tinha o papel, a skill, o CLAUDE.md global e as
+  instruções do MCP. O Claude Code só carrega `CLAUDE.md` da pasta onde a conversa abre.
+- **Solução:** `Catalog::rules` lê o `CLAUDE.md` da pasta (até 20 KB, corta com aviso) e `available_agents` devolve
+  em `rules`; instruções do MCP mandam seguir. Não vai para o prompt dos agentes (teste unitário).
+- **Descartado:** copiar para o CLAUDE.md global (os próprios agentes receberiam "sempre delegue"; valeria em toda
+  sessão; dois lugares para manter).
+
+### Teste A/B com o Claude real (agentes reais, Azure em leitura)
+Mesmo pedido ("quanto estou gastando na subscription e se as tags dos RGs estão padronizadas"), duas instâncias
+isoladas; A sem `CLAUDE.md`, B com. `scratchpad/ab_rules.py`.
+
+| | A | B |
+|---|---|---|
+| `rules` na resposta de `available_agents` | não | sim (`# Regras do projeto...`) |
+| Agentes abertos | `finops-azure` (custo) + `azure-architect` (tags) | igual |
+| Tarefas delimitadas, "somente leitura" | sim | sim |
+| Claude principal rodou `az` | não | não |
+| Fim | os 2 agentes em `needs_you` (permissão) | igual |
+
+**Leitura:** num pedido claro, as `description` dos agentes já bastam; as regras não mudaram nada. O ganho
+esperado está nas regras 3, 4 e 5 (não repassar relatório, "Fora do escopo" → perguntar, na dúvida perguntar),
+**não exercitadas**: os agentes pararam antes do relatório.
+
+**Por que pararam** (azure-architect rodado headless com o mesmo `--settings`; `permission_denials`):
+`mkdir -p reports`, `Write reports/arch-...html` e `az resource list ... > /tmp/res.json; python -I -c ...`. O
+`permissoes.json` do pacote não libera gravar relatório nem comando composto. Problema do pacote, não do Colmeia;
+no grid, o agente espera aprovação no painel. (Fora do grid ele concluiu em texto: 9 RGs, nenhum no padrão.)
+
+**Pendências:** liberar `reports/` no `permissoes.json` (decisão do usuário) e repetir o A/B para medir as regras 3–5.
+
+### Aviso não apareceu no Colmeia instalado (relato do usuário)
+Instalado: 0.7.0. `%APPDATA%\Colmeia\atualizacao.json` = `adiada_ate` 19:29 (clique em "Atualizar depois" às 16:29,
+no cartão da 0.7.0). Comportamento esperado do adiamento de 3 h; não é defeito.
