@@ -18,6 +18,15 @@
         </div>
       </section>
 
+      <section class="restore update" id="update" hidden>
+        <div class="restore-title" id="update-title"></div>
+        <div class="restore-sub" id="update-sub"></div>
+        <div class="restore-actions">
+          <button type="button" class="btn btn-accent" id="update-now">Atualizar agora</button>
+          <button type="button" class="btn" id="update-later">Atualizar depois</button>
+        </div>
+      </section>
+
       <section class="group" id="launch-group" data-fold="launch">
         <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Novo terminal</button></h2>
         <div class="group-body">
@@ -97,6 +106,7 @@
       <form method="dialog">
         <h1><span class="brand-mark" id="about-mark"></span>Colmeia <span class="h-note" id="about-version"></span></h1>
         <p>Grid de terminais e agentes Claude Code: abra vários Claudes e shells lado a lado, acompanhe o status de cada um e deixe um Claude dividir o trabalho entre agentes pelo MCP.</p>
+        <p class="h-note" id="about-update"></p>
         <h2>Componentes de terceiros</h2>
         <pre id="about-licenses"></pre>
         <button type="submit" class="btn">Fechar</button>

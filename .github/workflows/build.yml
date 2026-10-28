@@ -136,7 +136,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
-      - name: Instaladores
+      - name: Instaladores (assinados para a atualização automática)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build
       - name: Publicar na release da tag
         shell: pwsh
@@ -146,6 +149,21 @@ jobs:
         run: |
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG }
-          $files = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe) + @(Get-ChildItem target/release/bundle/msi/*.msi)
-          gh release upload $env:TAG $files.FullName --clobber
+          $setup = Get-Item target/release/bundle/nsis/*-setup.exe
+          $files = @($setup) + @(Get-ChildItem target/release/bundle/msi/*.msi)
+          gh release upload $env:TAG $files.FullName "$($setup.FullName).sig" --clobber
           Get-FileHash $files.FullName -Algorithm SHA256 | Format-Table Hash, Path -AutoSize
+          # latest.json por último: o app só vê a versão nova quando o
+          # instalador já está na release. A URL é a da API (repositório
+          # privado: o app baixa com o token do `gh` da máquina).
+          $api = ((gh release view $env:TAG --json assets | ConvertFrom-Json).assets | Where-Object name -eq $setup.Name).apiUrl
+          if (-not $api) { throw "asset $($setup.Name) não apareceu na release" }
+          $manifest = [ordered]@{
+            version   = $env:TAG.TrimStart('v')
+            notes     = (gh release view $env:TAG --json body --jq .body) -join "`n"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{ "windows-x86_64" = @{ signature = (Get-Content "$($setup.FullName).sig" -Raw).Trim(); url = $api } }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content latest.json -Encoding utf8
+          Get-Content latest.json
+          gh release upload $env:TAG latest.json --clobber

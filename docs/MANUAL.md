@@ -33,6 +33,20 @@ Instalação:
    instalador não é assinado): **Mais informações → Executar assim mesmo**.
 4. Fica em `%LOCALAPPDATA%\Colmeia\colmeia.exe`.
 
+Depois de instalado, o Colmeia **se atualiza sozinho** (a partir da 0.7.0).
+Ele consulta as releases ao abrir e a cada 30 minutos. Quando sai versão
+nova, aparece no alto da barra esquerda o aviso **Nova versão: X.Y.Z** com
+dois botões:
+
+- **Atualizar agora**: baixa, confere a assinatura, fecha o Colmeia, instala
+  e abre de novo. A sessão é salva antes, e você pode restaurá-la. Com
+  agentes trabalhando, ele pergunta antes.
+- **Atualizar depois**: o aviso volta em 3 horas (mesmo fechando o app).
+
+O repositório é privado: a atualização usa o login do GitHub CLI desta
+máquina (`gh auth login`, com uma conta que acesse o repositório). Sem ele,
+o aviso não aparece e **Sobre** mostra o motivo.
+
 Se o atalho continuar com o ícone antigo depois de atualizar, é o cache de
 ícones do Windows: rode `ie4uinit.exe -show`.
 
@@ -124,4 +138,5 @@ editarem a mesma cópia. O Colmeia nunca apaga esses worktrees.
 | "nenhuma pasta de agentes configurada" | **Meus agentes** → ícone de pasta → escolha a pasta do plugin |
 | "agente '...' não existe em ..." | O nome não está em `agents/` da pasta; a mensagem lista os que existem |
 | Pasta não aceita | Falta `.claude-plugin/plugin.json` ou `agents/*.md` na pasta escolhida |
+| Aviso de versão nova não aparece | **Sobre** mostra o erro; confira `gh auth status` |
 | Atalho com ícone antigo | `ie4uinit.exe -show` |

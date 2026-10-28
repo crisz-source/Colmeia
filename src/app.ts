@@ -412,8 +412,84 @@ function wireAbout(): void {
   $("#about-btn").addEventListener("click", async () => {
     const info = await invoke<{ version: string }>("app_info");
     $("#about-version").textContent = `v${info.version}`;
+    $("#about-update").textContent = updateError ? `Atualização automática indisponível: ${updateError}` : "";
     dialog.showModal();
   });
+}
+
+// --- Atualização -----------------------------------------------------
+const UPDATE_EVERY_MS = 30 * 60 * 1000;
+let updateTimer: number | undefined;
+let updateError = "";
+
+type UpdateCheck =
+  | { state: "available"; version: string; current: string }
+  | { state: "snoozed"; until: number }
+  | { state: "none" };
+
+function scheduleUpdate(ms: number): void {
+  window.clearTimeout(updateTimer);
+  updateTimer = window.setTimeout(() => void checkUpdate(), Math.max(1000, ms));
+}
+
+// Consulta a release mais nova; com versão nova, mostra o aviso. Adiado,
+// volta a consultar quando o adiamento acaba.
+async function checkUpdate(): Promise<void> {
+  let next = UPDATE_EVERY_MS;
+  try {
+    const r = await invoke<UpdateCheck>("update_check");
+    updateError = "";
+    if (r.state === "available") showUpdate(r.version, r.current);
+    else $("#update").hidden = true;
+    if (r.state === "snoozed") next = r.until * 1000 - Date.now();
+  } catch (e) {
+    updateError = String(e);
+  }
+  scheduleUpdate(next);
+}
+
+function showUpdate(version: string, current: string): void {
+  $("#update-title").textContent = `Nova versão: ${version}`;
+  $("#update-sub").textContent = `Você está na ${current}. O Colmeia fecha e abre de novo; a sessão pode ser restaurada.`;
+  $<HTMLButtonElement>("#update-now").textContent = "Atualizar agora";
+  $<HTMLButtonElement>("#update-now").disabled = false;
+  $("#update").dataset.force = "";
+  $("#update").hidden = false;
+}
+
+function wireUpdate(): void {
+  const now = $<HTMLButtonElement>("#update-now");
+  now.addEventListener("click", async () => {
+    const force = $("#update").dataset.force === "1";
+    now.disabled = true;
+    now.textContent = "Baixando…";
+    try {
+      const r = await invoke<{ busy?: { working: number; waiting: number } }>("update_now", { force });
+      if (r.busy) {
+        const parts = [];
+        if (r.busy.working) parts.push(`${r.busy.working} agente${r.busy.working === 1 ? "" : "s"} trabalhando`);
+        if (r.busy.waiting) parts.push(`${r.busy.waiting} esperando você`);
+        $("#update-sub").textContent = `Há ${parts.join(" e ")}: atualizar interrompe o que estiver em andamento.`;
+        $("#update").dataset.force = "1";
+        now.textContent = "Atualizar mesmo assim";
+        now.disabled = false;
+      }
+    } catch (e) {
+      $("#update-sub").textContent = `Não foi possível atualizar: ${e}`;
+      now.textContent = "Tentar de novo";
+      now.disabled = false;
+    }
+  });
+  $("#update-later").addEventListener("click", async () => {
+    $("#update").hidden = true;
+    try {
+      const until = await invoke<number>("update_later");
+      scheduleUpdate(until * 1000 - Date.now());
+    } catch (e) {
+      say(String(e));
+    }
+  });
+  scheduleUpdate(5000);
 }
 
 function onChange(): void {
@@ -446,6 +522,7 @@ export async function runMain(): Promise<void> {
   wireTheme();
   wireLayout();
   wireAbout();
+  wireUpdate();
   $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
 
   await listen<{ id: number; status: Status }>("pane-status", (e) => {

@@ -43,6 +43,16 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 | Só os campos que o app usa saem do hook (sem `tool_input` nem `prompt`); a resposta final é cortada em 256 KB | `KEEP`, `MAX_RESULT_CHARS` (`hook_cli.rs`) |
 | Os hooks vão pelo `--settings` de cada Claude aberto pelo Colmeia; o `~/.claude/settings.json` do usuário não é alterado | `hook_cli::settings_json`, `paths::hooks_settings_path` |
 
+## 4. Atualização
+
+| Regra | Onde |
+|---|---|
+| O token do GitHub vem do `gh` da máquina a cada consulta e nunca é gravado; em erro, só o stderr do `gh` aparece (o stdout é o token) | `gh`, `procurar` (`atualizacao.rs`) |
+| Só instala instalador assinado com a chave do projeto e cuja assinatura traz a mesma versão anunciada (sem rebaixar para uma versão antiga) | `plugins.updater` (`tauri.conf.json`) |
+| "Atualizar depois" esconde o aviso por 3 horas, gravado em `atualizacao.json` (vale depois de reabrir) | `ADIAR_SEGUNDOS`, `adiar` (`atualizacao.rs`) |
+| Com agentes trabalhando ou esperando, "Atualizar agora" pede confirmação | `update_now` (`lib.rs`) |
+| A sessão é salva antes do instalador fechar o app | `on_before_exit` (`atualizacao.rs`) |
+
 ---
 
 ## Como mudar uma regra

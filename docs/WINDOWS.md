@@ -27,8 +27,15 @@ cargo test -p colmeia-core          # inclui os testes de ConPTY (tests/pty_wind
 cargo test -p colmeia               # backend
 npm run tauri build                 # gera os instaladores
 ```
-Instaladores em `target\release\bundle\nsis\Colmeia_0.6.0_x64-setup.exe` e
-`target\release\bundle\msi\Colmeia_0.6.0_x64_en-US.msi`.
+Instaladores em `target\release\bundle\nsis\Colmeia_0.7.0_x64-setup.exe` e
+`target\release\bundle\msi\Colmeia_0.7.0_x64_en-US.msi`.
+
+O `tauri build` assina o instalador para a atualização automática e pede a
+chave privada nas variáveis `TAURI_SIGNING_PRIVATE_KEY` (conteúdo de
+`%USERPROFILE%\.tauri\colmeia-updater.key`) e
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (`colmeia-updater.senha`, na mesma
+pasta). Na CI elas vêm dos secrets do repositório. Sem a chave, quem já tem
+o Colmeia instalado não aceita a versão nova.
 
 O Windows vai avisar "Editor desconhecido" (SmartScreen), porque o
 instalador não é assinado: **Mais informações → Executar assim mesmo**.

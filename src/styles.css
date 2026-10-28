@@ -811,7 +811,8 @@ li[aria-expanded] > .tree-row .tree-icon {
   gap: 10px;
 }
 
-.restore-actions .btn-accent {
+.restore-actions .btn-accent,
+.update .restore-actions .btn {
   width: auto;
   flex: none;
   padding: 0 14px;

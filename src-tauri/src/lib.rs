@@ -1,5 +1,6 @@
 mod agents;
 mod app;
+mod atualizacao;
 mod connect;
 mod control;
 mod explorer;
@@ -16,7 +17,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use colmeia_core::{HookEvent, PaneEvent, PaneManager, Status};
@@ -314,11 +315,67 @@ fn discard_session(app: State<'_, App>) -> Result<(), String> {
 
 static SAVED_ON_EXIT: AtomicBool = AtomicBool::new(false);
 
-fn save_and_exit(handle: &AppHandle) {
+/// Salva a sessão uma vez só, por qualquer caminho de saída.
+pub(crate) fn save_session_once(handle: &AppHandle) {
     if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
         handle.state::<App>().save_final();
     }
+}
+
+fn save_and_exit(handle: &AppHandle) {
+    save_session_once(handle);
     handle.exit(0);
+}
+
+/// A versão nova achada na última consulta, para "Atualizar agora" não
+/// consultar de novo.
+#[derive(Default)]
+struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
+
+/// Consulta a release mais nova. Com o aviso adiado, nem consulta.
+#[tauri::command]
+async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Value, String> {
+    if let Some(until) = atualizacao::adiada_agora() {
+        return Ok(json!({ "state": "snoozed", "until": until }));
+    }
+    let found = atualizacao::procurar(&handle).await?;
+    let out = match &found {
+        Some(u) => json!({ "state": "available", "version": u.version, "current": u.current_version }),
+        None => json!({ "state": "none" }),
+    };
+    *pending.0.lock().unwrap() = found;
+    Ok(out)
+}
+
+/// "Atualizar depois": o aviso volta em 3 horas.
+#[tauri::command]
+fn update_later(pending: State<'_, PendingUpdate>) -> Result<u64, String> {
+    *pending.0.lock().unwrap() = None;
+    atualizacao::adiar()
+}
+
+/// "Atualizar agora": baixa, confere a assinatura e roda o instalador, que
+/// fecha o Colmeia e o abre de novo na versão nova. Com agentes trabalhando
+/// ou esperando, só segue com `force`.
+#[tauri::command]
+async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force: bool) -> Result<Value, String> {
+    let (working, waiting) = handle.state::<App>().busy_counts();
+    if !force && working + waiting > 0 {
+        return Ok(json!({ "busy": { "working": working, "waiting": waiting } }));
+    }
+    let cached = pending.0.lock().unwrap().take();
+    let update = match cached {
+        Some(u) => u,
+        None => atualizacao::procurar(&handle).await?.ok_or("já está na versão mais nova")?,
+    };
+    // Só para testes: baixa e confere a assinatura sem instalar (instalar
+    // fecharia o Colmeia de verdade da máquina).
+    if std::env::var_os("COLMEIA_UPDATE_NO_INSTALL").is_some() {
+        let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| format!("download: {e}"))?;
+        return Ok(json!({ "downloaded": bytes.len(), "version": update.version }));
+    }
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("não foi possível atualizar: {e}"))?;
+    Ok(json!({ "installed": update.version }))
 }
 
 /// O usuário confirmou fechar com agentes trabalhando.
@@ -454,6 +511,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate::default())
         .setup(move |tauri_app| {
             let handle = tauri_app.handle().clone();
             let emitter = handle.clone();
@@ -526,7 +585,10 @@ pub fn run() {
             list_dir,
             open_in_editor,
             my_agents,
-            set_agents_dir
+            set_agents_dir,
+            update_check,
+            update_later,
+            update_now
         ])
         .build(context())
         .expect("falha ao iniciar o Colmeia")
@@ -535,9 +597,7 @@ pub fn run() {
             let socket_for_exit = socket_cleanup.clone();
             if let tauri::RunEvent::Exit = event {
                 // Saída por outro caminho (ex.: fim da sessão do desktop).
-                if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
-                    handle.state::<App>().save_final();
-                }
+                save_session_once(handle);
                 // Socket Unix é um arquivo; o pipe do Windows some sozinho.
                 #[cfg(unix)]
                 let _ = fs::remove_file(&socket_for_exit);
