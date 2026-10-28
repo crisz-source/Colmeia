@@ -7,8 +7,8 @@ O Colmeia é **um único executável** com três papéis:
 | Papel | Comando | Quem inicia | O que faz |
 |---|---|---|---|
 | **App** | `colmeia` | o usuário | janela, grid, terminais, status, barra lateral |
-| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 9 ferramentas: as 6 de agentes são repassadas ao app; as 3 de Kubernetes (`k8s_*`) rodam nele mesmo |
-| **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão"; num painel preso a um cluster, aplica a guarda (nega/pergunta) e grava o registro de auditoria |
+| **Servidor MCP** | `colmeia mcp` | o Claude Code (depois do "Conectar") | oferece ao Claude as 6 ferramentas de agentes e as repassa ao app |
+| **Receptor de hooks** | `colmeia hook` | o Claude Code de **cada agente**, a cada evento | avisa o app "comecei", "terminei", "preciso de permissão" |
 
 Eles conversam por um **canal local, só do usuário**: named pipe
 `\\.\pipe\colmeia-<usuário>` no Windows, socket Unix numa pasta 0700 no
@@ -48,16 +48,6 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
-| `src-tauri/src/policy.rs` | ambientes (PROD/HML/DEV), perfis, regras de permissão por perfil e a guarda que lê o comando |
-| `src-tauri/src/kube.rs` | kubectl sem shell, com tempo e tamanho limitados; KUBECONFIG de um contexto só por painel |
-| `src-tauri/src/k8s.rs` | auditoria de Kubernetes (verificações puras sobre o JSON, regra estável por achado, recursos opcionais e verificações parciais) e comparação entre contextos |
-| `src-tauri/src/azure.rs` | auditoria do Azure pelo `az` logado (`az rest --method get`, só leitura), no mesmo formato de achado e relatório |
-| `src-tauri/src/avisos.rs` | aviso do resultado por Teams (webhook) e e-mail (SMTP) pelo `curl`, com o segredo pela entrada padrão |
-| `src-tauri/src/report.rs` | relatório Markdown/PDF/JSON (Kubernetes ou Azure) e comparação com a rodada anterior |
-| `src-tauri/src/auditlog.rs` | registro de auditoria (JSONL diário) e máscara de segredos |
-| `src-tauri/src/credscan.rs` | alerta de arquivos com cara de credencial na pasta |
-| `src-tauri/src/playbooks.rs` | playbooks (prompt de cada um) e as regras do orquestrador de playbook |
-| `src-tauri/src/cli.rs` | `colmeia auditar` / `auditar-azure` / `comparar` para agendar, com aviso opcional e código de saída pela gravidade |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 
@@ -202,7 +192,7 @@ Outros padrões possíveis com o Colmeia:
 
 | Padrão | Como funciona | Exemplo |
 |---|---|---|
-| **Dividir e juntar** | cada agente olha uma parte; no fim, um relatório | auditoria do cluster por área |
+| **Dividir e juntar** | cada agente olha uma parte; no fim, um relatório | revisão de um código por módulo |
 | **Em sequência** | um termina, o próximo usa o resultado | teste "criador" e "testador": um cria o arquivo, o outro testa |
 | **Revisão** | um faz, outro revisa | agente A altera um chart; agente B revisa segurança e requests |
 | **Competição** | vários fazem a **mesma** tarefa de jeitos diferentes; o orquestrador escolhe a melhor | três abordagens para um bug, cada uma num worktree |

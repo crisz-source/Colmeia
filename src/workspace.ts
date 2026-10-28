@@ -13,7 +13,7 @@ import type {
 import * as dockview from "dockview-core/dist/dockview-core.js";
 import { icons } from "./icons";
 import { type PaneView, type Status, TerminalPane } from "./pane";
-import { paintEnv, statusLabel } from "./status";
+import { statusLabel } from "./status";
 
 export const MAX_PANES = 16;
 
@@ -31,7 +31,7 @@ export interface WorkspaceEvents {
   onPopout: (id: number) => void;
   /** Layout mudou (já com atraso para agrupar mudanças seguidas). */
   onLayout: (layout: SerializedDockview) => void;
-  /** Preenche a tela vazia (o app sabe o cluster e os playbooks). */
+  /** Preenche a tela vazia. */
   renderEmpty: (host: HTMLElement) => void;
   /** "+" ao lado das abas: abre um terminal novo como aba desse grupo. */
   onNewTab: (group: DockviewGroupPanel) => void;
@@ -46,8 +46,6 @@ export class Workspace {
   private readonly api: DockviewApi;
   /** Painéis saindo do layout sem fechar o processo (destacar, MCP). */
   private readonly silent = new Set<number>();
-  /** Tela vazia atual (o dockview a recria quando o grid esvazia). */
-  private emptyHost: HTMLElement | null = null;
   /** Botões "+" dos grupos, para atualizar a dica quando o tipo muda. */
   private readonly newTabButtons = new Set<HTMLButtonElement>();
   private newTabLabel = "Nova aba";
@@ -118,11 +116,6 @@ export class Workspace {
     }
     await Promise.all(fresh.map((v) => this.attach(this.records.get(v.id)!)));
     this.events.onChange();
-  }
-
-  /** Redesenha a tela vazia (ex.: o cluster escolhido mudou). */
-  refreshEmpty(): void {
-    if (this.emptyHost?.isConnected) this.events.renderEmpty(this.emptyHost);
   }
 
   get count(): number {
@@ -305,7 +298,6 @@ export class Workspace {
     element.dataset.paneTab = String(id);
     element.innerHTML = `
       <span class="badge" aria-hidden="true"></span>
-      <span class="env-tag"></span>
       <span class="ctab-title"></span>
       <button type="button" class="ctab-btn" data-act="pop" title="Destacar em janela" aria-label="Destacar em janela">${icons.popout}</button>
       <button type="button" class="ctab-btn" data-act="close" title="Fechar terminal" aria-label="Fechar terminal">${icons.close}</button>`;
@@ -353,7 +345,6 @@ export class Workspace {
   private watermark(): IWatermarkRenderer {
     const element = document.createElement("div");
     element.className = "empty-state";
-    this.emptyHost = element;
     this.events.renderEmpty(element);
     return { element, init: () => undefined };
   }
@@ -370,7 +361,6 @@ export class Workspace {
 }
 
 function paintBadge(tab: HTMLElement, view: PaneView): void {
-  paintEnv(tab.querySelector<HTMLElement>(".env-tag")!, tab, view);
   const badge = tab.querySelector<HTMLElement>(".badge")!;
   if (view.kind === "shell") {
     badge.dataset.state = view.status.state === "exited" ? "exited" : "shell";

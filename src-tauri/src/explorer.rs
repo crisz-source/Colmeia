@@ -120,20 +120,6 @@ pub fn open_in_editor(root: &str, rel: &str) -> Result<String, String> {
     Ok(editor.file_name().and_then(|n| n.to_str()).unwrap_or("editor").to_string())
 }
 
-/// Abre uma pasta do próprio Colmeia (ex.: o registro de auditoria) no
-/// gerenciador de arquivos do sistema.
-pub fn open_folder(dir: &Path) -> Result<(), String> {
-    let program = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
-    crate::app::no_console(&mut Command::new(program))
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("não foi possível abrir {}: {e}", dir.display()))
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

@@ -14,12 +14,6 @@
   --accent-soft: #f5a5241f;
   --danger: #e5634d;
   --ok: #7bbf6a;
-  /* Ambiente do cluster: vermelho PROD, verde HML, azul DEV. */
-  --env-prod: #e5634d;
-  --env-hml: #7bbf6a;
-  --env-dev: #6aa4d8;
-  /* Texto sobre a etiqueta colorida do ambiente. */
-  --on-env: #14110d;
   --term-bg: #14110d;
   --accent-line: #f5a52466;
   --accent-strong: #f5a52433;
@@ -50,10 +44,6 @@
   --accent-soft: #b06f081a;
   --danger: #c0392b;
   --ok: #2f7d32;
-  --env-prod: #c0392b;
-  --env-hml: #2f7d32;
-  --env-dev: #1f63a8;
-  --on-env: #ffffff;
   --term-bg: #fffdf9;
   --accent-line: #b06f0866;
   --accent-strong: #b06f0833;
@@ -250,23 +240,6 @@ button {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.field {
-  width: 100%;
-  height: 30px;
-  margin-top: 6px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
-  font: 12px/1 "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
-}
-
-.field:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-
 .btn {
   display: inline-flex;
   flex: 1;
@@ -282,17 +255,6 @@ button {
 
 .btn:hover {
   background: var(--hover);
-}
-
-.btn-icon {
-  flex: none;
-  width: 32px;
-  margin-top: 6px;
-}
-
-.send {
-  display: flex;
-  gap: 6px;
 }
 
 button:focus-visible {
@@ -816,12 +778,6 @@ li[aria-expanded] > .tree-row .tree-icon {
   white-space: nowrap;
 }
 
-/* Botões da Operação ficam apagados sem cluster escolhido. */
-#playbooks button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 /* ---------- Sessão anterior e confirmação ---------- */
 
 .restore {
@@ -1124,108 +1080,4 @@ body.popout {
 .popout-body {
   flex: 1;
   min-height: 0;
-}
-
-/* ---------- Cluster (ambiente, perfil, credenciais) ---------- */
-
-.field-sm {
-  height: 26px;
-  margin-top: 3px;
-}
-
-.kube-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.kube-label {
-  color: var(--faint);
-  font-size: 11px;
-}
-
-.kube-hint {
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-
-.kube-hint:empty {
-  display: none;
-}
-
-.kube-hint[data-env="prod"] {
-  color: var(--env-prod);
-}
-
-/* Etiqueta do ambiente na aba e na lista de agentes. */
-.env-tag {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 3px;
-  color: var(--on-env);
-  font: 700 10px/1.4 system-ui, sans-serif;
-  letter-spacing: 0.04em;
-}
-
-.env-tag:empty {
-  display: none;
-}
-
-.env-tag[data-env="prod"] {
-  background: var(--env-prod);
-}
-
-.env-tag[data-env="hml"] {
-  background: var(--env-hml);
-}
-
-.env-tag[data-env="dev"] {
-  background: var(--env-dev);
-}
-
-/* A aba inteira ganha um traço da cor do ambiente: num grid de 16
-   painéis, PROD tem de saltar aos olhos. */
-.ctab[data-env="prod"] {
-  box-shadow: inset 0 2px 0 var(--env-prod);
-}
-
-.ctab[data-env="hml"] {
-  box-shadow: inset 0 2px 0 var(--env-hml);
-}
-
-.ctab[data-env="dev"] {
-  box-shadow: inset 0 2px 0 var(--env-dev);
-}
-
-.alert-warn {
-  padding: 7px 9px;
-  border: 1px solid var(--accent-line);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-
-.alert-warn strong {
-  color: var(--accent);
-}
-
-.alert-warn code {
-  font-size: 11px;
-  word-break: break-all;
-}
-
-.popout-head[data-env="prod"] {
-  box-shadow: inset 0 -2px 0 var(--env-prod);
-}
-
-.popout-head[data-env="hml"] {
-  box-shadow: inset 0 -2px 0 var(--env-hml);
-}
-
-.popout-head[data-env="dev"] {
-  box-shadow: inset 0 -2px 0 var(--env-dev);
 }

@@ -30,14 +30,6 @@ pub struct SavedPane {
     pub branch: Option<String>,
     pub claude_session: Option<String>,
     pub permission_mode: Option<String>,
-    /// Cluster do painel; sessões antigas não têm o campo.
-    #[serde(default)]
-    pub kube: Option<crate::policy::KubeBinding>,
-    /// Assinatura do Azure do painel; sessões antigas não têm o campo.
-    #[serde(default)]
-    pub azure: Option<crate::policy::AzureBinding>,
-    #[serde(default)]
-    pub orchestrator: bool,
     /// Arquivo com a tela do shell (só no salvamento ao fechar).
     pub history_file: Option<String>,
 }
@@ -260,6 +252,20 @@ mod tests {
     }
 
     #[test]
+    fn sessao_de_versao_com_cluster_ainda_carrega() {
+        // Até a 0.5.0 cada painel gravava kube, azure e orchestrator.
+        let old = json!({
+            "old_id": 2, "kind": "claude", "origin": "user", "shell": null, "cwd": "/tmp",
+            "name": null, "task": null, "branch": null, "claude_session": "s1", "permission_mode": "plan",
+            "kube": { "context": "aks-hml", "env": "hml", "profile": "aprovacao" },
+            "azure": null, "orchestrator": false, "history_file": null
+        });
+        let p: SavedPane = serde_json::from_value(old).unwrap();
+        assert_eq!(p.claude_session.as_deref(), Some("s1"));
+        assert_eq!(p.permission_mode.as_deref(), Some("plan"));
+    }
+
+    #[test]
     fn salva_e_carrega_com_historico_e_descarta() {
         let d = std::env::temp_dir().join(format!("colmeia-sess-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -276,9 +282,6 @@ mod tests {
             branch: None,
             claude_session: None,
             permission_mode: None,
-            kube: None,
-            azure: None,
-            orchestrator: false,
             history_file: None,
         };
         let s = SavedSession { version: 0, saved_at: 42, layout: Some(layout()), panes: vec![pane] };

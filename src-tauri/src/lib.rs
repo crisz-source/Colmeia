@@ -1,22 +1,11 @@
 mod agents;
 mod app;
-mod auditlog;
-mod avisos;
-mod azure;
-mod cli;
 mod connect;
 mod control;
-mod credscan;
 mod explorer;
 mod hook_cli;
-mod k8s;
-mod kube;
 mod mcp;
 mod paths;
-mod pdf;
-mod playbooks;
-mod policy;
-mod report;
 mod session;
 
 use std::fs;
@@ -36,9 +25,7 @@ use tauri::ipc::{Channel, InvokeResponseBody, Response};
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
-use policy::{Env, KubeBinding, Profile};
 
-pub use cli::{run as cli_main, ERROR as CLI_ERROR};
 pub use hook_cli::run as hook_main;
 pub use mcp::run as mcp_main;
 
@@ -88,18 +75,6 @@ fn list_shells() -> Shells {
     }
 }
 
-/// Cluster pedido pela interface: o ambiente vem da classificação, nunca
-/// de quem pede.
-#[derive(Debug, serde::Deserialize)]
-struct KubeRequest {
-    context: String,
-    profile: Option<Profile>,
-}
-
-fn bind_kube(req: Option<KubeRequest>) -> Result<Option<KubeBinding>, String> {
-    req.map(|k| policy::resolve(&k.context, k.profile, &policy::load_environments())).transpose()
-}
-
 // async: achar o `claude` pode esperar o atualizador dele por até ~3 s.
 #[tauri::command]
 async fn spawn_pane(
@@ -107,9 +82,7 @@ async fn spawn_pane(
     kind: Kind,
     shell: Option<String>,
     cwd: String,
-    kube: Option<KubeRequest>,
 ) -> Result<PaneView, String> {
-    let kube = bind_kube(kube)?;
     app.spawn(SpawnRequest {
         kind,
         shell,
@@ -122,112 +95,7 @@ async fn spawn_pane(
         resume: None,
         history: vec![],
         extra_args: vec![],
-        kube,
-        azure: None,
-        orchestrator: false,
-        agent_budget: 0,
     })
-}
-
-/// Abre um playbook: um Claude orquestrador com o trabalho descrito, sem
-/// acesso direto ao cluster (ver `playbooks.rs`).
-#[tauri::command]
-async fn run_playbook(app: State<'_, App>, playbook: playbooks::Playbook, context: String, cwd: String) -> Result<PaneView, String> {
-    // Azure: a assinatura padrão do `az`, conferida agora (login vencido
-    // aparece aqui, antes de abrir o orquestrador). Sem cluster.
-    let (target, label, env, other) = if playbook == playbooks::Playbook::Azure {
-        let (id, name) = azure::subscription(&azure::Az::find()?, None)?;
-        (id, name, Env::Prod, None)
-    } else {
-        let program = kube::kubectl()?;
-        for c in playbook.contexts(&context) {
-            kube::require_context(&program, c)?;
-        }
-        let envs = policy::load_environments();
-        let other = match &playbook {
-            playbooks::Playbook::Comparar { outro } if outro == &context => return Err("escolha dois contextos diferentes para comparar".into()),
-            playbooks::Playbook::Comparar { outro } => Some(policy::env_of(outro, &envs)),
-            _ => None,
-        };
-        let env = policy::env_of(&context, &envs);
-        (context.clone(), context, env, other)
-    };
-    let prompt = playbooks::prompt(&playbook, &target, env, other);
-    let view = app.spawn(SpawnRequest {
-        kind: Kind::Claude,
-        shell: None,
-        cwd: PathBuf::from(cwd),
-        origin: Origin::User,
-        name: Some(format!("{} · {label}", playbook.name())),
-        task: Some(prompt.clone()),
-        branch: None,
-        permission_mode: None,
-        resume: None,
-        history: vec![],
-        extra_args: vec!["--".into(), prompt],
-        kube: None,
-        azure: None,
-        orchestrator: true,
-        agent_budget: playbook.max_agents(),
-    })?;
-    Ok(view)
-}
-
-#[derive(Debug, Serialize)]
-struct ContextInfo {
-    name: String,
-    env: Env,
-    /// O usuário escolheu o ambiente (senão veio do nome).
-    chosen: bool,
-    default_profile: Profile,
-    profiles: Vec<Profile>,
-}
-
-#[derive(Debug, Serialize)]
-struct Contexts {
-    contexts: Vec<ContextInfo>,
-    /// Por que não há lista (kubectl ausente, kubeconfig inválido...).
-    error: Option<String>,
-}
-
-/// Contextos do kubeconfig com o ambiente de cada um.
-#[tauri::command]
-async fn kube_contexts() -> Contexts {
-    let envs = policy::load_environments();
-    match kube::kubectl().and_then(|k| kube::contexts(&k)) {
-        Ok(names) => Contexts {
-            contexts: names
-                .into_iter()
-                .map(|name| {
-                    let env = policy::env_of(&name, &envs);
-                    ContextInfo {
-                        chosen: envs.contextos.contains_key(&name),
-                        default_profile: env.default_profile(),
-                        profiles: Profile::ALL.into_iter().filter(|p| env.allows(*p)).collect(),
-                        name,
-                        env,
-                    }
-                })
-                .collect(),
-            error: None,
-        },
-        Err(e) => Contexts { contexts: vec![], error: Some(e) },
-    }
-}
-
-/// O usuário reclassifica um contexto (ex.: um nome sem "prod" que é PROD).
-#[tauri::command]
-fn set_context_env(context: String, env: Env) -> Result<(), String> {
-    policy::save_environment(&context, env).map_err(|e| e.to_string())
-}
-
-/// Pasta do registro de auditoria (a interface abre no gerenciador de
-/// arquivos).
-#[tauri::command]
-fn open_audit_dir() -> Result<String, String> {
-    let dir = auditlog::dir().map_err(|e| e.to_string())?;
-    explorer::open_folder(&dir)?;
-    Ok(dir.display().to_string())
 }
 
 /// Liga a saída do painel a esta janela e devolve o histórico (bytes crus).
@@ -317,13 +185,6 @@ async fn mcp_disconnect() -> Result<connect::McpStatus, String> {
     connect::disconnect(&exe_path())
 }
 
-/// Login que a auditoria e os agentes do Azure usam: o só leitura do
-/// Colmeia, se configurado. Só olha a pasta (não chama o `az`).
-#[tauri::command]
-fn azure_login() -> Value {
-    json!({ "dedicado": azure::reader_login().is_some() })
-}
-
 #[tauri::command]
 fn app_info() -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path() })
@@ -398,20 +259,6 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             }
             _ => vec![],
         };
-        // O binding é resolvido de novo: se o contexto foi reclassificado
-        // como PROD desde então, o perfil antigo não vale mais.
-        let kube = match &p.kube {
-            Some(k) => match policy::resolve(&k.context, Some(k.profile), &policy::load_environments())
-                .or_else(|_| policy::resolve(&k.context, None, &policy::load_environments()))
-            {
-                Ok(b) => Some(b),
-                Err(e) => {
-                    skipped.push(format!("{}: {e}", p.cwd.display()));
-                    continue;
-                }
-            },
-            None => None,
-        };
         let req = SpawnRequest {
             kind: p.kind,
             shell: p.shell.clone(),
@@ -424,12 +271,6 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             resume: p.claude_session.clone(),
             history,
             extra_args: vec![],
-            kube,
-            // Assinatura gravada; o painel volta sempre em leitura.
-            azure: p.azure.clone(),
-            orchestrator: p.orchestrator,
-            // Um orquestrador retomado já abriu os agentes dele.
-            agent_budget: 0,
         };
         match app.spawn(req) {
             Ok(view) => {
@@ -538,7 +379,7 @@ fn control_handler(handle: AppHandle) -> control::Handler {
             Some("tool") => {
                 let name = req["name"].as_str().ok_or("name ausente")?;
                 let cwd = req["cwd"].as_str().unwrap_or("/");
-                agents::handle(&app, name, req["args"].clone(), cwd, &req["caller"])
+                agents::handle(&app, name, req["args"].clone(), cwd)
             }
             Some("focus") => {
                 if let Some(w) = handle.get_webview_window("main") {
@@ -585,22 +426,9 @@ pub fn run() {
         }
         Err(e) => panic!("não foi possível abrir o canal de controle {socket}: {e}"),
     };
-    // Um arquivo de settings sem perfil e um por perfil de cluster.
-    for profile in std::iter::once(None).chain(Profile::ALL.into_iter().map(Some)) {
-        let path = paths::hooks_settings_path(profile).expect("pasta de execução do Colmeia");
-        let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path(), profile)).expect("json");
-        write_private(&path, &settings).expect("arquivo de hooks");
-    }
-    // Orquestrador de playbook: settings sem shell/edição e MCP só do Colmeia.
-    let orchestrator = [
-        (paths::orchestrator_settings_path(), hook_cli::orchestrator_settings_json(&exe_path())),
-        (paths::mcp_config_path(), hook_cli::mcp_config_json(&exe_path())),
-    ];
-    for (path, json) in orchestrator {
-        let path = path.expect("pasta de execução do Colmeia");
-        write_private(&path, &serde_json::to_vec_pretty(&json).expect("json")).expect("arquivo do orquestrador");
-    }
-    kube::clean(kube::Clean::Stale);
+    let hooks = paths::hooks_settings_path().expect("pasta de execução do Colmeia");
+    let settings = serde_json::to_vec_pretty(&hook_cli::settings_json(&exe_path())).expect("json");
+    write_private(&hooks, &settings).expect("arquivo de hooks");
 
     #[cfg(unix)]
     let socket_cleanup = socket.clone();
@@ -669,7 +497,6 @@ pub fn run() {
             mcp_connect,
             mcp_disconnect,
             app_info,
-            azure_login,
             popout_pane,
             dock_pane,
             set_layout,
@@ -678,11 +505,7 @@ pub fn run() {
             discard_session,
             confirm_quit,
             list_dir,
-            open_in_editor,
-            kube_contexts,
-            set_context_env,
-            open_audit_dir,
-            run_playbook
+            open_in_editor
         ])
         .build(context())
         .expect("falha ao iniciar o Colmeia")
@@ -694,7 +517,6 @@ pub fn run() {
                 if !SAVED_ON_EXIT.swap(true, Ordering::SeqCst) {
                     handle.state::<App>().save_final();
                 }
-                kube::clean(kube::Clean::Mine);
                 // Socket Unix é um arquivo; o pipe do Windows some sozinho.
                 #[cfg(unix)]
                 let _ = fs::remove_file(&socket_for_exit);

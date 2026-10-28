@@ -84,7 +84,7 @@ try {
   session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
   await until("app carregado", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 30000);
 
-  await check("três colunas: operação à esquerda, projetos à direita, sem Central", async () => {
+  await check("três colunas: terminais e agentes à esquerda, projetos à direita, sem Central", async () => {
     const r = await js(`const b = (s) => document.querySelector(s)?.getBoundingClientRect();
       return { left: b('#sidebar-left'), main: b('.main'), right: b('#sidebar-right'),
         projetosNaDireita: !!document.querySelector('#sidebar-right #projects-group #add-project'),
@@ -151,15 +151,15 @@ try {
   });
 
   await check("seção recolhe pelo título e lembra depois de recarregar", async () => {
-    await click('#kube-group .h-title');
-    const folded = await js("return { cls: document.querySelector('#kube-group').classList.contains('folded'), vis: document.querySelector('#kube-context').offsetParent !== null, aria: document.querySelector('#kube-group .h-title').getAttribute('aria-expanded') }");
+    await click('#launch-group .h-title');
+    const folded = await js("return { cls: document.querySelector('#launch-group').classList.contains('folded'), vis: document.querySelector('#launch').offsetParent !== null, aria: document.querySelector('#launch-group .h-title').getAttribute('aria-expanded') }");
     if (!folded.cls || folded.vis || folded.aria !== "false") throw new Error(JSON.stringify(folded));
     await click("#toggle-right"); // também testa lembrar da barra escondida
     await js("location.reload(); return true");
     await until("recarregou", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 20000);
-    const after = await js("return { fold: document.querySelector('#kube-group').classList.contains('folded'), right: document.querySelector('#sidebar-right').hidden }");
+    const after = await js("return { fold: document.querySelector('#launch-group').classList.contains('folded'), right: document.querySelector('#sidebar-right').hidden }");
     if (!after.fold || !after.right) throw new Error(JSON.stringify(after));
-    await click('#kube-group .h-title');
+    await click('#launch-group .h-title');
     await click("#toggle-right");
     return "recolhida e barra direita oculta continuam assim após recarregar";
   });

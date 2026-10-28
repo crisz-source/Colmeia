@@ -1,36 +1,22 @@
 # Colmeia
 
-**Agentes Claude para auditar e operar Kubernetes e Azure com segurança.** Escolha o cluster,
-clique em "Auditar cluster" ou "Investigar incidente", e o Colmeia abre um
-grid de agentes que investigam em paralelo, cada um preso àquele cluster e,
-em PROD, só em leitura. Você assiste a tudo ao vivo, aprova o que altera
-algo, e cada comando fica registrado.
-
-- **Seguro por padrão:** PROD só aceita leitura (contexto desconhecido conta
-  como PROD); KUBECONFIG próprio por painel; guarda que lê o comando inteiro;
-  registro de auditoria; RBAC somente leitura pronto para aplicar.
-- **Playbooks:** auditoria, incidente, comparação PROD × HML, certificados, Azure.
-- **Auditoria agendável:** `colmeia-cli auditar --contexto <ctx>` (Kubernetes)
-  e `colmeia-cli auditar-azure` (Azure) saem com código pela gravidade
-  (0/1/2), comparam com a rodada anterior, geram o relatório em Markdown e
-  **PDF** e avisam por **Teams ou e-mail** quando aparece algo grave novo.
+**Grid de terminais reais para shells e agentes Claude Code.** Abra vários
+Claudes e shells lado a lado, acompanhe o status de cada um ao vivo e deixe um
+Claude dividir o trabalho entre agentes pelo MCP.
 
 > **Instalar no Windows:** baixe o `Colmeia_<versão>_x64-setup.exe` em
 > [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório é
 > privado: precisa de acesso). Passo a passo no [manual](docs/MANUAL.md).
 
-Por baixo, é um grid de terminais reais (PTY) para shells e Claude Code, que
-também serve para qualquer trabalho com vários agentes. App desktop em Tauri 2
-(Rust + WebKitGTK no Linux, WebView2 no Windows). Guia: [docs/DEVOPS.md](docs/DEVOPS.md).
+App desktop em Tauri 2 (Rust + WebKitGTK no Linux, WebView2 no Windows).
 
 > **Windows:** testado e funcionando (2026-10-16). Como compilar e o
 > roteiro de teste: [docs/WINDOWS.md](docs/WINDOWS.md).
 
-**Como usar: [docs/MANUAL.md](docs/MANUAL.md).** Regras de segurança e onde estão no código: [docs/REGRAS.md](docs/REGRAS.md).
+**Como usar: [docs/MANUAL.md](docs/MANUAL.md).** Regras e onde estão no código: [docs/REGRAS.md](docs/REGRAS.md).
 
 Documentação: [arquitetura](docs/ARQUITETURA.md) (como funciona por
-dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e auditoria](docs/DEVOPS.md)
-· [roteiro DevOps/infra](docs/ROADMAP-DEVOPS.md)
+dentro, MCP, padrões de uso de agentes)
 · [mercado e origem das funcionalidades](docs/MERCADO.md) · [worklogs](docs/worklog/).
 
 ## O que faz
@@ -40,7 +26,7 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
 - **Grid flexível:** arraste abas para dividir, redimensione, empilhe;
   layouts 1×1, 1×2, 2×2, 3×3 e 4×4 com um clique (até 16 painéis); o **+**
   depois das abas abre mais uma, como no navegador.
-- **Duas barras laterais**, que dá para esconder: operação à esquerda,
+- **Duas barras laterais**, que dá para esconder: terminais e agentes à esquerda,
   projetos à direita. Tema claro e escuro (segue o Windows por padrão).
 - **Projetos:** escolha a pasta antes de abrir os terminais.
 - **Janela própria:** destaque um painel (botão ⧉ ou arrastando a aba para
@@ -65,34 +51,6 @@ dentro, MCP, padrões de uso de agentes) · [DevOps: agentes em clusters e audit
   **Desconectar** desfaz com `claude mcp remove`.
 - O MCP só controla os agentes que ele mesmo abriu; terminais abertos por
   você ficam fora do alcance dele.
-
-## DevOps: agentes em clusters Kubernetes
-
-- **Cluster** na barra lateral (ou `kube_context` no MCP): cada painel fica
-  preso a um contexto, com KUBECONFIG próprio e etiqueta PROD/HML/DEV.
-- **Perfis:** leitura (o que altera é negado), aprovação (pede você),
-  livre. **PROD só aceita leitura**; contexto de nome desconhecido conta
-  como PROD.
-- **Auditoria somente leitura** de Kubernetes (`k8s_audit`, `k8s_compare`)
-  e do **Azure** (`azure_audit`), pelo MCP ou por `colmeia-cli auditar` /
-  `auditar-azure`. Relatório em Markdown e PDF em `colmeia-relatorios/`,
-  comparado à rodada anterior por uma regra fixa por problema; recurso sem
-  permissão de leitura deixa só aquela verificação parcial. No cluster,
-  inclusive **GitOps** (Argo CD e Flux fora de sincronia, com erro ou
-  desfazendo mudança manual); no Azure, **Key Vault** (validades, sem ler
-  valores) e **custos** (custo subindo, reservas paradas ou vencendo,
-  quanto custam os recursos sem uso).
-- **Login do Azure só leitura** (`colmeia-cli azure-leitura login`),
-  separado do seu: a auditoria e os agentes do Azure passam a usá-lo, e o
-  Colmeia confere se os papéis da identidade só leem.
-- **Aviso por Teams ou e-mail** da auditoria agendada, só quando aparece
-  P0/P1 novo ou que piorou.
-- **Playbooks** (Auditar, Incidente, Comparar, Certificados, **Auditar Azure**)
-  com orquestrador sem acesso direto ao cluster nem ao Azure e teto de agentes
-  imposto pelo app. Os agentes do Azure só leem (`az list/show`, `rest` GET),
-  presos à assinatura, sem chaves nem segredos.
-- **Registro de auditoria** de cada comando dos agentes e **alerta de
-  credenciais** na pasta. Detalhes e limites: [docs/DEVOPS.md](docs/DEVOPS.md).
 
 ## Estrutura
 

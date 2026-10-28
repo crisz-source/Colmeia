@@ -6,7 +6,7 @@
     <title>Colmeia</title>
   </head>
   <body>
-    <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Operação">
+    <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Terminais e agentes">
       <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
 
       <section class="restore" id="restore" hidden>
@@ -15,52 +15,6 @@
         <div class="restore-actions">
           <button type="button" class="btn btn-accent" id="restore-yes">Restaurar</button>
           <button type="button" class="link" id="restore-no">Começar do zero</button>
-        </div>
-      </section>
-
-      <section class="group" id="kube-group" data-fold="cluster">
-        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Cluster</button><button type="button" class="h-action" id="audit-log" aria-label="Abrir registro de auditoria" title="Registro de auditoria dos agentes"><span class="ico" data-icon="log"></span></button></h2>
-        <div class="group-body">
-          <select class="field" id="kube-context" aria-label="Contexto do Kubernetes">
-            <option value="">Nenhum (sem cluster)</option>
-          </select>
-          <div class="kube-row" id="kube-row" hidden>
-            <label class="kube-label">Ambiente
-              <select class="field field-sm" id="kube-env" aria-label="Ambiente do contexto">
-                <option value="prod">PROD</option>
-                <option value="hml">HML</option>
-                <option value="dev">DEV</option>
-              </select>
-            </label>
-            <label class="kube-label">Perfil
-              <select class="field field-sm" id="kube-profile" aria-label="Perfil de segurança"></select>
-            </label>
-          </div>
-          <div class="kube-hint" id="kube-hint"></div>
-        </div>
-      </section>
-
-      <div class="alert alert-warn" id="cred-alert" hidden></div>
-
-      <section class="group" id="ops-group" data-fold="ops">
-        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Operação</button></h2>
-        <div class="group-body">
-          <div class="list" id="playbooks">
-            <button type="button" data-pb="auditar"><span class="ico" data-icon="shield"></span>Auditar cluster</button>
-            <button type="button" data-pb="incidente"><span class="ico" data-icon="search"></span>Investigar incidente</button>
-            <button type="button" data-pb="comparar"><span class="ico" data-icon="compare"></span>Comparar ambientes</button>
-            <button type="button" data-pb="certificados"><span class="ico" data-icon="cert"></span>Certificados</button>
-            <button type="button" data-pb="azure" data-sem-cluster><span class="ico" data-icon="cloud"></span>Auditar Azure</button>
-          </div>
-          <form class="send" id="pb-incidente" hidden>
-            <input class="field" name="sintoma" type="text" placeholder="O que está acontecendo?" autocomplete="off" />
-            <button type="submit" class="btn btn-icon" aria-label="Investigar"><span class="ico" data-icon="send"></span></button>
-          </form>
-          <form class="send" id="pb-comparar" hidden>
-            <select class="field" name="outro" id="pb-outro" aria-label="Comparar com"></select>
-            <button type="submit" class="btn btn-icon" aria-label="Comparar"><span class="ico" data-icon="send"></span></button>
-          </form>
-          <div class="kube-hint" id="ops-hint"></div>
         </div>
       </section>
 
@@ -134,7 +88,7 @@
     <dialog class="about" id="about">
       <form method="dialog">
         <h1><span class="brand-mark" id="about-mark"></span>Colmeia <span class="h-note" id="about-version"></span></h1>
-        <p>Agentes Claude para operar Kubernetes com segurança: cada agente preso a um cluster, PROD só em leitura, auditoria e registro de tudo o que eles fazem.</p>
+        <p>Grid de terminais e agentes Claude Code: abra vários Claudes e shells lado a lado, acompanhe o status de cada um e deixe um Claude dividir o trabalho entre agentes pelo MCP.</p>
         <h2>Componentes de terceiros</h2>
         <pre id="about-licenses"></pre>
         <button type="submit" class="btn">Fechar</button>

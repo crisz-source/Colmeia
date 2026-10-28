@@ -4,17 +4,16 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use colmeia_core::{resolve_program, PaneManager, SpawnSpec, Status};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::policy::{self, AzureBinding, KubeBinding, Profile};
-use crate::{credscan, kube, paths, session};
+use crate::{paths, session};
 
 pub const MAX_PANES: usize = 16;
 
@@ -48,18 +47,6 @@ pub struct PaneMeta {
     /// Id da sessão do Claude Code (dos hooks); permite `claude --resume`.
     pub claude_session: Option<String>,
     pub permission_mode: Option<String>,
-    /// Cluster ao qual o painel está preso (contexto, ambiente, perfil).
-    pub kube: Option<KubeBinding>,
-    /// Assinatura do Azure à qual o painel está preso (sempre leitura).
-    #[serde(default)]
-    pub azure: Option<AzureBinding>,
-    /// Arquivos com cara de credencial na pasta (só Claude).
-    pub credentials: Vec<String>,
-    /// Orquestrador de playbook (sem acesso direto ao cluster).
-    pub orchestrator: bool,
-    /// KUBECONFIG próprio do painel; apagado ao fechar.
-    #[serde(skip)]
-    pub kubeconfig: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,21 +71,7 @@ pub struct SpawnRequest {
     /// Tela de uma sessão anterior (shells restaurados).
     pub history: Vec<u8>,
     pub extra_args: Vec<String>,
-    /// Prende o painel a um contexto do kubeconfig (já resolvido).
-    pub kube: Option<KubeBinding>,
-    /// Prende o painel a uma assinatura do Azure (já resolvida); exclui `kube`.
-    pub azure: Option<AzureBinding>,
-    /// Orquestrador de playbook: settings sem shell/edição/web, modo
-    /// `dontAsk`, só o MCP do Colmeia (ver `playbooks.rs`).
-    pub orchestrator: bool,
-    /// Quantos agentes o orquestrador pode abrir no total (0 nos demais
-    /// painéis e no orquestrador restaurado de uma sessão anterior).
-    pub agent_budget: usize,
 }
-
-/// Quanto tempo vale a varredura de credenciais de uma pasta (abrir 16
-/// agentes na mesma pasta varre uma vez).
-const CRED_CACHE: Duration = Duration::from_secs(60);
 
 pub struct App {
     pub mgr: Arc<PaneManager>,
@@ -115,28 +88,6 @@ pub struct App {
     /// Há sessão salva esperando a decisão do usuário (restaurar ou não):
     /// até lá, nada é salvo por cima dela.
     pub restore_pending: AtomicBool,
-    cred_cache: Mutex<HashMap<PathBuf, (Instant, Vec<String>)>>,
-    /// Orquestradores de playbook: id → (teto, agentes já abertos).
-    budgets: Mutex<HashMap<String, (usize, usize)>>,
-}
-
-/// Id de cada orquestrador aberto nesta execução do app.
-static NEXT_ORCHESTRATOR: AtomicU64 = AtomicU64::new(1);
-
-/// Reserva `n` agentes no teto do orquestrador `id`, ou explica por que não.
-/// O teto vem do playbook e fica no app: o `colmeia mcp` só informa o id
-/// (do ambiente que o app pôs no orquestrador), nunca o número.
-pub fn reserve_agents(budgets: &mut HashMap<String, (usize, usize)>, id: &str, n: usize) -> Result<(), String> {
-    let Some((max, used)) = budgets.get_mut(id) else {
-        return Err("este orquestrador não pode abrir agentes (retomado de uma sessão anterior ou desconhecido): rode o playbook de novo".into());
-    };
-    if *used + n > *max {
-        return Err(format!(
-            "o playbook permite no máximo {max} agente(s) no total; já foram abertos {used} e foram pedidos mais {n}. Junte as tarefas em menos agentes"
-        ));
-    }
-    *used += n;
-    Ok(())
 }
 
 impl App {
@@ -149,26 +100,7 @@ impl App {
             spawn_lock: Mutex::new(()),
             layout: Mutex::new(None),
             restore_pending: AtomicBool::new(session::load().is_some_and(|s| !s.panes.is_empty())),
-            cred_cache: Mutex::new(HashMap::new()),
-            budgets: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Arquivos com cara de credencial em `cwd` (cache curto).
-    pub fn credentials_in(&self, cwd: &Path) -> Vec<String> {
-        let mut cache = self.cred_cache.lock().expect("cred_cache");
-        if let Some((at, hits)) = cache.get(cwd) {
-            if at.elapsed() < CRED_CACHE {
-                return hits.clone();
-            }
-        }
-        let hits = credscan::scan(cwd);
-        cache.insert(cwd.to_path_buf(), (Instant::now(), hits.clone()));
-        hits
-    }
-
-    pub fn reserve_agents(&self, orchestrator_id: &str, n: usize) -> Result<(), String> {
-        reserve_agents(&mut self.budgets.lock().expect("budgets"), orchestrator_id, n)
     }
 
     pub fn free_slots(&self) -> usize {
@@ -180,93 +112,30 @@ impl App {
         if self.free_slots() == 0 {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
-        if req.kube.is_some() && req.azure.is_some() {
-            return Err("um painel fica preso a um cluster ou a uma assinatura do Azure, não aos dois".into());
-        }
-        // Painel do Azure é sempre leitura (`AzureBinding`).
-        let profile = req.kube.as_ref().map(|k| k.profile).or(req.azure.as_ref().map(|_| Profile::Leitura));
-        // Painel preso a um cluster nunca fica sem modo explícito: o padrão
-        // das sessões interativas do Claude Code é `auto`.
-        let permission_mode = match (req.orchestrator, profile) {
-            (true, _) => Some("dontAsk".to_string()),
-            (false, Some(p)) => Some(policy::permission_mode(p, req.permission_mode.as_deref())),
-            (false, None) => req.permission_mode.clone(),
-        };
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
-                let settings = if req.orchestrator { paths::orchestrator_settings_path() } else { paths::hooks_settings_path(profile) }
-                    .map_err(|e| e.to_string())?;
+                let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
                 let mut a = vec!["--settings".to_string(), settings.display().to_string()];
-                if req.orchestrator {
-                    let mcp = paths::mcp_config_path().map_err(|e| e.to_string())?;
-                    a.extend(["--mcp-config".to_string(), mcp.display().to_string(), "--strict-mcp-config".to_string()]);
-                }
                 if let Some(sid) = &req.resume {
                     a.extend(["--resume".to_string(), sid.clone()]);
                 }
-                if let Some(m) = &permission_mode {
+                if let Some(m) = &req.permission_mode {
                     a.extend(["--permission-mode".to_string(), m.clone()]);
                 }
-                if let Some(p) = appended_prompt(req.origin, req.kube.as_ref(), req.azure.as_ref()) {
-                    a.extend(["--append-system-prompt".to_string(), p]);
+                // Agente do MCP: o aviso de sub-agente vai no system prompt.
+                if req.origin == Origin::Agent {
+                    a.extend(["--append-system-prompt".to_string(), crate::agents::SUBAGENT_PROMPT.to_string()]);
                 }
                 (claude_program()?, a)
             }
         };
         args.extend(req.extra_args);
-        let mut env = vec![
+        let env = vec![
             ("COLMEIA_SOCKET".to_string(), self.socket.clone()),
             ("PATH".to_string(), path_with_dir_of(&program)),
         ];
-        let mut env_remove: Vec<String> = CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect();
-        // Herdadas de quem abriu o app, valeriam como política deste painel.
-        env_remove.extend(POLICY_VARS.iter().map(|v| v.to_string()));
-        if let Some(n) = &req.name {
-            env.push(("COLMEIA_AGENT_NAME".into(), n.clone()));
-        }
-        if req.orchestrator {
-            // Vai para o `colmeia mcp` do orquestrador: os agentes que ele
-            // abrir são forçados a perfil leitura e contados contra o teto
-            // do playbook (`agents::spawn`).
-            let id = format!("{}-{}", std::process::id(), NEXT_ORCHESTRATOR.fetch_add(1, Ordering::SeqCst));
-            if req.agent_budget > 0 {
-                self.budgets.lock().expect("budgets").insert(id.clone(), (req.agent_budget, 0));
-            }
-            env.push(("COLMEIA_ORQUESTRADOR".into(), "1".into()));
-            env.push(("COLMEIA_ORQUESTRADOR_ID".into(), id));
-        }
-        let kubeconfig = match &req.kube {
-            Some(k) => {
-                let file = kube::pinned_kubeconfig(&k.context)?;
-                env.extend([
-                    ("KUBECONFIG".to_string(), file.display().to_string()),
-                    ("COLMEIA_KUBE_CONTEXT".to_string(), k.context.clone()),
-                    ("COLMEIA_PROFILE".to_string(), k.profile.as_str().to_string()),
-                    ("COLMEIA_ENV".to_string(), k.env.label().to_string()),
-                ]);
-                Some(file)
-            }
-            None => match &req.azure {
-                Some(az) => {
-                    let file = kube::empty_kubeconfig()?;
-                    env.extend([
-                        ("KUBECONFIG".to_string(), file.display().to_string()),
-                        ("COLMEIA_AZ_SUBSCRIPTION".to_string(), az.subscription.clone()),
-                        ("COLMEIA_PROFILE".to_string(), Profile::Leitura.as_str().to_string()),
-                        ("COLMEIA_ENV".to_string(), "AZURE".to_string()),
-                    ]);
-                    // Login só leitura do Colmeia, se configurado: o agente
-                    // não usa o `az login` do usuário (que pode escrever).
-                    if let Some(dir) = crate::azure::reader_login() {
-                        env.push(("AZURE_CONFIG_DIR".to_string(), dir.display().to_string()));
-                    }
-                    Some(file)
-                }
-                None => None,
-            },
-        };
-        let credentials = if req.kind == Kind::Claude { self.credentials_in(&req.cwd) } else { vec![] };
+        let env_remove: Vec<String> = CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect();
         let spec = SpawnSpec {
             env,
             env_remove,
@@ -278,15 +147,7 @@ impl App {
             history: req.history,
         };
         // A saída fica no histórico até a interface fazer attach.
-        let id = match self.mgr.spawn(spec, Arc::new(|_| {})) {
-            Ok(id) => id.0,
-            Err(e) => {
-                if let Some(f) = &kubeconfig {
-                    let _ = std::fs::remove_file(f);
-                }
-                return Err(e.to_string());
-            }
-        };
+        let id = self.mgr.spawn(spec, Arc::new(|_| {})).map_err(|e| e.to_string())?.0;
         let place = basename(&req.cwd);
         let what = match (&req.name, req.kind) {
             (Some(n), _) => n.clone(),
@@ -304,12 +165,7 @@ impl App {
             branch: req.branch,
             shell: req.shell,
             claude_session: req.resume,
-            permission_mode,
-            kube: req.kube,
-            azure: req.azure,
-            credentials,
-            orchestrator: req.orchestrator,
-            kubeconfig,
+            permission_mode: req.permission_mode,
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
         Ok(PaneView { meta, status: Status::Starting })
@@ -337,10 +193,7 @@ impl App {
     /// `announce`: avisa as janelas (fechamento pedido pelo MCP; quando é a
     /// interface que fecha, ela já sabe).
     pub fn close(&self, id: u64, announce: bool) -> Result<(), String> {
-        let meta = self.panes.lock().expect("painéis").remove(&id);
-        if let Some(f) = meta.and_then(|m| m.kubeconfig) {
-            let _ = std::fs::remove_file(f);
-        }
+        self.panes.lock().expect("painéis").remove(&id);
         self.mgr.close(id.into()).map_err(|e| e.to_string())?;
         if announce {
             let _ = self.handle.emit("pane-closed", id);
@@ -410,9 +263,6 @@ impl App {
                 branch: v.meta.branch,
                 claude_session: v.meta.claude_session,
                 permission_mode: v.meta.permission_mode,
-                kube: v.meta.kube,
-                azure: v.meta.azure,
-                orchestrator: v.meta.orchestrator,
                 history_file: None,
             })
             .collect();
@@ -469,9 +319,6 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT",
     "CLAUDE_AGENT_SDK_VERSION",
 ];
-
-/// Variáveis da política de cluster de um painel (lidas pelo `colmeia hook`).
-const POLICY_VARS: &[&str] = &["COLMEIA_KUBE_CONTEXT", "COLMEIA_AZ_SUBSCRIPTION", "COLMEIA_PROFILE", "COLMEIA_ENV", "COLMEIA_AGENT_NAME", "COLMEIA_ORQUESTRADOR", "COLMEIA_ORQUESTRADOR_ID"];
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).
@@ -567,20 +414,6 @@ pub fn no_console(cmd: &mut std::process::Command) -> &mut std::process::Command
 
 const CLAUDE_LOOKUP_ATTEMPTS: u32 = 10;
 
-/// Texto do `--append-system-prompt`, num argumento só: a política do
-/// cluster ou do Azure e, em agente do MCP, o aviso de sub-agente.
-fn appended_prompt(origin: Origin, kube: Option<&KubeBinding>, azure: Option<&AzureBinding>) -> Option<String> {
-    let parts: Vec<String> = [
-        kube.map(policy::system_prompt),
-        azure.map(policy::azure_system_prompt),
-        (origin == Origin::Agent).then(|| crate::agents::SUBAGENT_PROMPT.to_string()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
-}
-
 /// PATH atual com a pasta de `program` na frente. O `claude` do nvm é um
 /// script `#!/usr/bin/env node`, e o `node` mora na mesma pasta; um app
 /// aberto pelo menu do desktop não tem essa pasta no PATH.
@@ -595,40 +428,9 @@ pub fn path_with_dir_of(program: &Path) -> String {
     env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| current.to_string_lossy().into_owned())
 }
 
-/// Fora de `tests` (só unix, por causa do PTY): lógica pura, roda em todo SO.
-#[cfg(test)]
-mod prompt_tests {
-    use super::*;
-
-    #[test]
-    fn agente_do_mcp_recebe_o_aviso_de_sub_agente_junto_com_a_politica() {
-        assert_eq!(appended_prompt(Origin::User, None, None), None);
-        let p = appended_prompt(Origin::Agent, None, None).unwrap();
-        assert!(p.contains("sub-agente aberto pelo Colmeia") && p.contains("fluxo-rigoroso"), "{p}");
-        let az = AzureBinding { subscription: "id-1".into(), name: "assinatura".into() };
-        let p = appended_prompt(Origin::Agent, None, Some(&az)).unwrap();
-        assert!(p.starts_with(&policy::azure_system_prompt(&az)) && p.ends_with(crate::agents::SUBAGENT_PROMPT), "{p}");
-        assert_eq!(appended_prompt(Origin::User, None, Some(&az)).unwrap(), policy::azure_system_prompt(&az));
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn teto_do_orquestrador_conta_o_total_e_recusa_id_desconhecido() {
-        let mut b = HashMap::from([("1-1".to_string(), (4, 0))]);
-        reserve_agents(&mut b, "1-1", 3).unwrap();
-        let e = reserve_agents(&mut b, "1-1", 2).unwrap_err();
-        assert!(e.contains("no máximo 4") && e.contains("já foram abertos 3"), "{e}");
-        assert_eq!(b["1-1"], (4, 3), "pedido recusado não consome o teto");
-        reserve_agents(&mut b, "1-1", 1).unwrap();
-        assert!(reserve_agents(&mut b, "1-1", 1).is_err(), "4 de 4: acabou");
-        // Orquestrador retomado (sem teto registrado) ou id forjado.
-        assert!(reserve_agents(&mut b, "", 1).unwrap_err().contains("rode o playbook de novo"));
-        assert!(reserve_agents(&mut b, "9-9", 1).is_err());
-    }
 
     #[test]
     fn path_ganha_a_pasta_do_programa_uma_vez_so() {

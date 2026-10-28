@@ -63,21 +63,7 @@ pub fn instance() -> Option<String> {
         .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
 }
 
-/// Settings e configuração MCP do orquestrador de playbook.
-pub fn orchestrator_settings_path() -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join("hooks-settings-orquestrador.json"))
-}
-
-pub fn mcp_config_path() -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join("mcp-colmeia.json"))
-}
-
-/// Arquivo passado ao Claude com `--settings`: um sem perfil (só os hooks)
-/// e um por perfil de cluster (hooks + regras de permissão).
-pub fn hooks_settings_path(profile: Option<crate::policy::Profile>) -> io::Result<PathBuf> {
-    let name = match profile {
-        None => "hooks-settings.json".to_string(),
-        Some(p) => format!("hooks-settings-{}.json", p.as_str()),
-    };
-    Ok(runtime_dir()?.join(name))
+/// Arquivo passado ao Claude com `--settings` (os hooks de status).
+pub fn hooks_settings_path() -> io::Result<PathBuf> {
+    Ok(runtime_dir()?.join("hooks-settings.json"))
 }

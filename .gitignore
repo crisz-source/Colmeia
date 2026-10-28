@@ -6,5 +6,6 @@ node_modules/
 # Gerado pelo tauri-build a cada compilação
 /src-tauri/gen/schemas
 
-# Relatórios de auditoria têm dados dos clusters: nunca no Git.
+# Relatórios das auditorias de versões até a 0.5.0 (dados dos clusters):
+# podem ter ficado nas pastas e nunca vão para o Git.
 colmeia-relatorios/
