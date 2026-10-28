@@ -1,40 +1,4 @@
-# Colmeia
-
-**App desktop para rodar vários Claude Code e terminais lado a lado, com o
-status de cada um ao vivo, e para abrir os seus próprios agentes, cada um
-com o seu roteiro, sob demanda.**
-
-> **Instalar no Windows:** baixe o `Colmeia_<versão>_x64-setup.exe` em
-> [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório
-> é privado: precisa de acesso). Depois de instalado, o Colmeia se atualiza
-> sozinho.
-
----
-
-## O que é e que problema resolve
-
-Quem trabalha com o Claude Code em mais de uma frente ao mesmo tempo
-(revisar um cluster, investigar logs, corrigir testes) acaba com várias
-janelas de terminal soltas e sem saber qual delas terminou, qual travou e
-qual está parada esperando uma resposta. Quando o trabalho é dividido entre
-agentes, eles ficam escondidos dentro de uma conversa, sem que dê para ver
-o que cada um está fazendo.
-
-O Colmeia junta tudo numa janela:
-
-| Problema | O que o Colmeia faz |
-|---|---|
-| Vários terminais espalhados | **Grid** com até 16 terminais reais (Claude Code, PowerShell, cmd, Git Bash), em abas e divisões que você arrasta |
-| Não saber o estado de cada Claude | **Status ao vivo** em cada aba: *trabalhando*, *concluído*, *precisa de você*, com notificação do Windows quando um deles espera resposta |
-| Agentes rodando sem ninguém ver | Cada agente abre **num painel do grid**: você acompanha, responde e intervém |
-| Agentes genéricos, sem padrão | Só abre **os seus agentes**, definidos numa pasta sua, cada um com o próprio roteiro (skill) e as próprias regras |
-| Um relatório por agente, espalhados | **Relatório completo**: um HTML só, com um menu por agente e tudo o que cada um encontrou |
-| Perder o trabalho ao fechar | **Sessão salva**: ao abrir de novo, os painéis voltam e o Claude retoma a conversa |
-| Precisar de mais espaço | **Várias janelas** do Colmeia ao mesmo tempo |
-
----
-
-## O Colmeia
+# O Colmeia
 
 O Colmeia é um **aplicativo desktop para Windows** (também compila para
 Linux) que funciona como mesa de trabalho para o Claude Code. Ele não é um
@@ -61,6 +25,30 @@ Além disso:
 - **Tudo local:** os terminais, os agentes e os relatórios ficam na sua
   máquina. O Colmeia em si só fala com o GitHub, para procurar atualização
   (o Claude Code de cada painel fala com a Anthropic, como sempre).
+
+---
+
+
+## O que é e que problema resolve
+
+Quem trabalha com o Claude Code em mais de uma frente ao mesmo tempo
+(revisar um cluster, investigar logs, corrigir testes) acaba com várias
+janelas de terminal soltas e sem saber qual delas terminou, qual travou e
+qual está parada esperando uma resposta. Quando o trabalho é dividido entre
+agentes, eles ficam escondidos dentro de uma conversa, sem que dê para ver
+o que cada um está fazendo.
+
+O Colmeia junta tudo numa janela:
+
+| Problema | O que o Colmeia faz |
+|---|---|
+| Vários terminais espalhados | **Grid** com até 16 terminais reais (Claude Code, PowerShell, cmd, Git Bash), em abas e divisões que você arrasta |
+| Não saber o estado de cada Claude | **Status ao vivo** em cada aba: *trabalhando*, *concluído*, *precisa de você*, com notificação do Windows quando um deles espera resposta |
+| Agentes rodando sem ninguém ver | Cada agente abre **num painel do grid**: você acompanha, responde e intervém |
+| Agentes genéricos, sem padrão | Só abre **os seus agentes**, definidos numa pasta sua, cada um com o próprio roteiro (skill) e as próprias regras |
+| Um relatório por agente, espalhados | **Relatório completo**: um HTML só, com um menu por agente e tudo o que cada um encontrou |
+| Perder o trabalho ao fechar | **Sessão salva**: ao abrir de novo, os painéis voltam e o Claude retoma a conversa |
+| Precisar de mais espaço | **Várias janelas** do Colmeia ao mesmo tempo |
 
 ---
 
