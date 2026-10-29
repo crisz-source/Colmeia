@@ -293,3 +293,11 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
   abertura demora (o e2e já registrou cerca de 30 s esperando o
   xdg-desktop-portal pelo D-Bus), e o `--run` matava o app em exatos 30 s.
   Falta medir o tempo até a janela aparecer.
+
+## Release v0.7.9 (run 40877926706): primeira com Linux
+Jobs: windows ✅, linux ✅, release-windows ✅, release-linux ✅, manifest ✅.
+Assets: `Colmeia_0.7.9_amd64.deb` + `.sig`, `Colmeia_0.7.9_x64-setup.exe` + `.sig`, `.msi`, `latest.json`.
+O `latest.json` tem `windows-x86_64` → asset `Colmeia_0.7.9_x64-setup.exe` e
+`linux-x86_64-deb` → asset `Colmeia_0.7.9_amd64.deb`, as duas com assinatura
+(conferido pelo id dos assets na API).
+Falta: o usuário atualizar de verdade, 0.7.8 → 0.7.9, no Linux e no Windows.
