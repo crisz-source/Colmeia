@@ -240,3 +240,13 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
 - **Verificação:** `cargo check --target x86_64-unknown-linux-gnu --tests` ✅;
   a execução vem da rodada 3 (`--repeat=30`) e do CI.
 - **CI (`workflow_dispatch` 40873124700):** windows ✅, linux ✅, `attach_no_meio_da_saida_nao_perde_nem_repete_bytes ... ok` no runner Ubuntu. Falta a repetição (`--repeat=30`) na máquina do usuário.
+
+### Rodada 3 (log em `d539227`, código `4b6a265`)
+- `--deps`: jq 1.7.1 e gh 2.45.0 já estavam instalados; nada novo.
+- `cargo test --workspace` ✅ e **PTY repetido: 0 falha(s) em 30 rodadas**, o
+  que confirma a correção do teste de attach na máquina onde ele falhava.
+- `tauri build` ✅ (.deb 3,38 MiB).
+- `--run`: o app ficou aberto os 30 s (rc=124) **sem nenhuma mensagem no
+  stderr**: nenhum aviso de GTK, WebKit ou Wayland. Falta o usuário confirmar
+  que a janela não ficou em branco (o log não mostra isso).
+- `gh sem login`: o teste do `latest-json.sh` não rodou. O usuário precisa rodar `gh auth login`.
