@@ -275,15 +275,34 @@ pre {{ white-space:pre-wrap; word-break:break-word; background:var(--side); bord
 details {{ margin-bottom:10px; }}
 iframe.rep {{ width:100%; height:calc(100vh - 150px); min-height:400px; border:1px solid var(--line); border-radius:7px; background:#fff; }}
 @media (max-width:700px) {{ body {{ display:block; }} nav {{ width:auto; height:auto; position:static; }} }}
+.pdf {{ display:block; width:100%; margin:0 0 14px; padding:8px 10px; border:1px solid var(--accent); border-radius:7px; background:none; color:var(--accent); font:inherit; font-weight:600; cursor:pointer; }}
+.pdf:hover {{ background:var(--bg); }}
+#impressao {{ display:none; }}
+body.todos nav, body.todos main {{ display:none; }}
+body.todos {{ display:block; background:#fff; color:#1f2328; }}
+body.todos #impressao {{ display:block; max-width:1100px; margin:0 auto; padding:20px; }}
+.imp {{ break-before:page; }}
+.imp:first-child {{ break-before:auto; }}
+.imp-titulo {{ font:600 22px "Segoe UI",system-ui,sans-serif; margin:0 0 2px; color:#1f2328; }}
+.imp-meta {{ color:#5b6470; margin:0 0 10px; font:13px "Segoe UI",system-ui,sans-serif; }}
+.imp table {{ border-collapse:collapse; width:100%; font:13px "Segoe UI",system-ui,sans-serif; }}
+.imp th, .imp td {{ text-align:left; padding:6px 8px; border-bottom:1px solid #d8dee4; }}
+@media print {{
+  * {{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
+  nav, main {{ display:none !important; }}
+  body {{ display:block; background:#fff; color:#1f2328; }}
+  #impressao {{ display:block !important; max-width:none; padding:0; }}
+}}
 </style>
 </head>
 <body>
-<nav><h1>Relatório completo</h1><p>{date} · {n} agente(s)</p>{menu}</nav>
+<nav><h1>Relatório completo</h1><p>{date} · {n} agente(s)</p><button class="pdf" id="exportar-pdf" title="Todos os agentes, um por página: na janela de impressão, escolha Salvar como PDF">Exportar PDF</button>{menu}</nav>
 <main>
 <section class="panel" id="geral"><h2>Visão geral</h2><p class="meta">Clique num agente no menu para ver tudo o que ele encontrou.</p>
 <table><thead><tr><th>Painel</th><th>Agente</th><th>Situação</th><th>Relatório</th></tr></thead><tbody>{rows}</tbody></table></section>
 {panels}
 </main>
+<div id="impressao"></div>
 <script>
 // Sem acesso ao conteúdo (alguns navegadores em file://), fica a altura da janela com rolagem própria.
 function fit(f) {{ try {{ var h = f.contentDocument.documentElement.scrollHeight; if (h > 0) f.style.height = h + 20 + "px"; }} catch (e) {{}} }}
@@ -300,6 +319,51 @@ document.querySelectorAll("iframe").forEach(function (f) {{ f.onload = function 
 // #a0, #a1...: abre direto na aba do agente (link compartilhável).
 if (document.getElementById(location.hash.slice(1))) show(location.hash.slice(1));
 window.onhashchange = function () {{ if (document.getElementById(location.hash.slice(1))) show(location.hash.slice(1)); }};
+
+// Exportar PDF: iframe não se divide entre páginas na impressão (sairia cortado), então cada
+// relatório vai para um Shadow DOM (o CSS de um não vaza para o outro), um agente por página.
+// :root e body do relatório viram :host e .cbody, que existem dentro do Shadow DOM.
+function cssDoRelatorio(t) {{
+  return t.replace(/:root\b/g, ":host")
+    .replace(/(^|[\s,}}>])html(?=[\s,{{.:#\[>])/g, "$1:host")
+    .replace(/(^|[\s,}}>])body(?=[\s,{{.:#\[>])/g, "$1.cbody");
+}}
+function blocoImpressao(titulo, meta) {{
+  var sec = document.createElement("section");
+  sec.className = "imp";
+  var h = document.createElement("h1"); h.className = "imp-titulo"; h.textContent = titulo; sec.appendChild(h);
+  var p = document.createElement("p"); p.className = "imp-meta"; p.textContent = meta; sec.appendChild(p);
+  return sec;
+}}
+function montarImpressao() {{
+  var box = document.getElementById("impressao");
+  if (box.childElementCount) return;
+  var geral = blocoImpressao("Relatório completo", document.querySelector("nav p").textContent);
+  geral.appendChild(document.querySelector("#geral table").cloneNode(true));
+  box.appendChild(geral);
+  document.querySelectorAll(".panel").forEach(function (painel) {{
+    if (painel.id === "geral") return;
+    var sec = blocoImpressao(painel.querySelector("h2").textContent, (painel.querySelector(".meta") || {{ textContent: "" }}).textContent);
+    painel.querySelectorAll("iframe.rep, pre.answer").forEach(function (el) {{
+      var host = document.createElement("div");
+      var root = host.attachShadow({{ mode: "open" }});
+      if (el.tagName === "PRE") {{
+        root.innerHTML = "<pre style='white-space:pre-wrap;font:12px Consolas,monospace'></pre>";
+        root.firstChild.textContent = el.textContent;
+      }} else {{
+        var doc = new DOMParser().parseFromString(el.getAttribute("srcdoc"), "text/html");
+        var css = Array.prototype.map.call(doc.querySelectorAll("style"), function (s) {{ return cssDoRelatorio(s.textContent); }}).join("\n");
+        doc.querySelectorAll("script, style").forEach(function (n) {{ n.remove(); }});
+        root.innerHTML = "<style>" + css + "</style><div class='cbody'>" + doc.body.innerHTML + "</div>";
+      }}
+      sec.appendChild(host);
+    }});
+    box.appendChild(sec);
+  }});
+}}
+document.getElementById("exportar-pdf").onclick = function () {{ montarImpressao(); window.print(); }};
+// #pdf: abre já na versão de impressão (todos os agentes numa página só).
+if (location.hash === "#pdf") {{ montarImpressao(); document.body.classList.add("todos"); }}
 </script>
 </body>
 </html>
@@ -402,6 +466,7 @@ mod tests {
         assert!(h.contains("Achado &quot;P0&quot; &amp; &lt;b&gt;x&lt;/b&gt;"), "conteúdo do agente escapado uma vez: não quebra o atributo");
         assert!(h.contains("3 erros &lt;timeout&gt;"), "sem HTML: entra a resposta final");
         assert_eq!(h.matches("<iframe").count(), 1);
+        assert!(h.contains("id=\"exportar-pdf\"") && h.contains("function montarImpressao()") && h.contains("@media print"), "botão Exportar PDF");
         assert!(h.contains("&lt;style id=&quot;colmeia-padrao&quot;&gt;/* colmeia-padrao-relatorio v1 */"), "padrão aplicado ao relatório embutido");
         let i_padrao = h.find("colmeia-padrao&quot;").unwrap();
         assert!(i_padrao < h.find("&lt;/head&gt;").unwrap() && i_padrao > h.find("&lt;title&gt;").unwrap(), "depois do CSS próprio, dentro do head");

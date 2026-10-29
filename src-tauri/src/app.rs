@@ -163,6 +163,11 @@ impl App {
                             "--agent".to_string(),
                             full.clone(),
                             "--no-chrome".to_string(),
+                            // A skill manda ler references/ e rodar scripts/ da
+                            // pasta de agentes, que fica fora da pasta de
+                            // trabalho: sem isto, cada leitura pede permissão.
+                            "--add-dir".to_string(),
+                            catalog.dir.display().to_string(),
                             "--append-system-prompt-file".to_string(),
                             prompt.display().to_string(),
                         ];

@@ -329,3 +329,60 @@ de agente com scripts que dependem de origem própria pode não rodar dentro do 
 
 **Não coberto:** relatório novo de um agente real seguindo o padrão (vem na próxima rodada de agentes); os 3
 arquivos avulsos de hoje continuam com o CSS original fora do relatório completo.
+
+## v0.7.8: skills completas, gravação em reports/, Exportar PDF
+
+**Pedido:** liberar a gravação em `reports/`; instalar `references/` e `scripts/` das skills (Google Drive); comandos
+kubectl válidos na 1.37.x; botão para exportar o relatório completo em PDF.
+
+### Pacotes das skills (fora do repositório, `C:\meus-agentes`)
+- 6 arquivos baixados do Drive (5 `.zip`, 1 `.7z`), cada um numa pasta própria; conteúdo listado antes de extrair
+  (só `references/` e `scripts/`, sem `..`), todos os arquivos lidos. Scripts: só leitura (`get`, `top`,
+  `cluster-info`, `az ... list/show`, `grep/rg`), sem rede além de kubectl/az. Backup do plugin antes.
+- Instalados: k8s-cluster-audit (5 references + `audit_collector.sh`), azure-arch-audit (4 + `azure_collector.sh`),
+  log-hunter (3 + `log_collector.sh`). finops não veio com pacote.
+- `audit_collector.sh` alterado: **contexto obrigatório como argumento** (`--context`) — o original rodava no contexto
+  atual, hoje o admin da PROD; `endpoints` → `endpointslices`; `\t`/`\n` no jsonpath.
+  - **Problema:** `jsonpath` com filtro `?(@.conditions.ready==true)` falha em EndpointSlice sem endpoints ("<nil>
+    is not array or slice") — justo o caso procurado. **Solução:** `custom-columns` (mostra `<none>`) + awk.
+  - Teste real (`aks-app-prod-leitura`): código 0, 0 erros/avisos; sem argumento recusa com código 2; achou 6
+    Services sem endpoints prontos.
+- kubectl 1.37: `kubectl version --short` (removido na 1.28) → `kubectl version` no SKILL.md; `get endpoints`
+  (v1 Endpoints obsoleto desde 1.33) → `get endpointslices` no script e em `network_storage.md`. Cliente local é 1.35.7
+  (não há 1.37 aqui para testar; os comandos usados existem em ambas).
+
+### Permissões (`permissoes.json`)
+Novas em `allow`: `Edit(reports/**)`, `Write(reports/**)`, `Bash(mkdir -p reports)`, `Bash(mkdir -p reports/*)`,
+`Bash(mkdir reports)`, `Bash(sh C:/meus-agentes/skills/*/scripts/*)`, `Bash(echo *)`, `Bash(echo)`; e
+`kubectl config current-context*` / `get-contexts*` com argumentos.
+
+**Problema 1 — o agente não lia a própria skill sem pedir:** `Read C:\meus-agentes\...` fora da pasta de trabalho
+pede permissão (headless: `permission_denials`). **Causa:** o Colmeia abria o agente sem acesso à pasta de agentes.
+**Solução (Colmeia):** `--add-dir <pasta de agentes>` no `App::spawn`. Testado que o `CLAUDE.md` da pasta **não**
+entra no agente com `--add-dir` (resposta `NAO` com leitura bloqueada).
+
+**Problema 2 — continua pedindo em comando composto inventado pelo agente:** capturas da janela de teste (só ela):
+`kubectl config current-context; echo; kubectl config get-contexts -o name` (resolvido com as regras acima) e depois
+`... && sh coletor ... | tee "<scratchpad do agente>"`. `tee` grava em qualquer caminho: **não liberado**; o usuário
+aprova no painel (modo manual). Headless, sem esses compostos, o agente rodou o coletor e gravou
+`reports/coletor-teste.html` (no padrão visual) sem pedir nada.
+
+**Desvio:** a primeira execução pelo app ficou 15 min em `working` sem relatório (o `wait` não viu `needs_you`); na
+captura seguinte o painel mostrava o pedido de permissão e o badge `needs_you` aos 30 s. Não investigado a fundo:
+pendência.
+
+### Exportar PDF (relatório completo)
+- Botão "Exportar PDF" no menu → `montarImpressao()` + `window.print()`. `#pdf` abre direto a versão de impressão.
+- **Por quê não o iframe:** na impressão do Chromium um iframe não se divide entre páginas (sairia cortado). Cada
+  relatório vai para um Shadow DOM, com o CSS dele reescrito (`:root`→`:host`, `html`/`body`→`:host`/`.cbody`);
+  visão geral na 1ª página, um agente por página (`break-before: page`), `print-color-adjust: exact`.
+- Teste: Edge headless `--print-to-pdf` do relatório real (3 agentes) → 25 páginas; visão geral p.1, k8s p.2–13,
+  logs p.14–17, finops p.18–25 até o rodapé final; os três títulos presentes no texto do PDF.
+
+| # | Teste | Resultado |
+|---|---|---|
+| 1 | `cargo test` / clippy | ✅ 32 / sem aviso |
+| 2 | Coletor k8s real, com e sem contexto | ✅ 0 / 2 (recusa) |
+| 3 | Agente headless com o `--settings` do Colmeia | ✅ coletor + `reports/coletor-teste.html` sem pedir |
+| 4 | `--add-dir` não vaza `CLAUDE.md` | ✅ |
+| 5 | PDF do relatório completo | ✅ 25 páginas, sem corte |

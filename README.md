@@ -211,7 +211,7 @@ roteiro.
 
 | Quem | Recebe do Colmeia |
 |---|---|
-| **O agente** | a tarefa, o papel dele, o conteúdo das skills dele, o padrão visual de relatório e as permissões do `permissoes.json` |
+| **O agente** | a tarefa, o papel dele, o conteúdo das skills dele, o padrão visual de relatório, as permissões do `permissoes.json` e acesso de leitura à pasta de agentes (para os `references/` e `scripts/` da skill) |
 | **O Claude que pede os agentes** | a lista de agentes (nome e descrição) e o `CLAUDE.md` da pasta, com as suas regras de delegação |
 
 O `CLAUDE.md` da pasta nunca vai para os agentes, e as skills nunca vão para
@@ -386,6 +386,8 @@ o Colmeia grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes:
   `.html` novo na pasta dele.
 - **Agente sem relatório HTML:** entra com a resposta final, para nenhum
   achado ficar de fora.
+- **Exportar PDF:** botão no topo do menu. Monta todos os agentes em sequência,
+  um por página, e abre a janela de impressão: escolha **Salvar como PDF**.
 - **Agentes já fechados** também entram.
 - **Mesmo visual:** todo agente recebe o mesmo padrão de CSS para os
   relatórios, e o relatório completo aplica esse padrão também aos
