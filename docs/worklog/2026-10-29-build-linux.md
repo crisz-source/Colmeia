@@ -109,3 +109,64 @@ Abre `target/release/colmeia` por `RUN_SECS` (padrão 30) e grava o stderr
 (avisos de GTK/WebKit/Wayland só aparecem com o app aberto). rc=124
 (ainda aberto no fim do tempo) conta como sucesso. Testado com binário falso
 que fica aberto (rc=124 → OK) e um que cai com `Error 71` (rc=1 → FALHOU).
+
+### Branch `master` apagado do GitHub
+`git push origin --delete master`, com autorização do usuário. No remoto ficou só a `main`.
+
+## Paridade Windows × Linux e atualização nas duas plataformas
+
+Pedido: confirmar se toda funcionalidade do Windows existe no Linux, e fazer
+a atualização automática valer para as duas plataformas.
+
+### Paridade de funcionalidades (levantamento no código)
+Todo `#[cfg(windows)]` em `crates/` e `src-tauri/src/` tem par `#[cfg(unix)]`
+(processo, PTY, shells, socket de controle, hooks, editor, caminhos, sessão).
+O que só existe no Windows é porque não faz sentido no Linux:
+`no_console` (não há janela de console piscando), argumentos do WebView2 e a
+troca do `claude.cmd` pelo `claude.exe`. O inverso, só no Linux: a permissão
+0600 nos arquivos privados e a remoção do arquivo do socket na saída.
+Os 84 testes passaram no Linux (rodada 1).
+
+### Lacuna 1: no Linux, o app não reabria depois de atualizar
+- **Causa:** `update_now` chamava `download_and_install` e devolvia `installed`.
+  No Windows quem fecha e reabre o app é o instalador NSIS (`installMode: passive`).
+  No Linux o plugin roda `pkexec dpkg -i` (código lido em
+  `tauri-plugin-updater-2.14.1/src/updater.rs`, `install_deb`) e volta: o app
+  seguia aberto na versão velha, com o botão travado em "Baixando…".
+- **Solução:** `#[cfg(not(windows))] handle.request_restart()`. `request_restart`
+  passa pelo `RunEvent::Exit` (salva a sessão, apaga o socket) e reabre. O
+  caminho do binário fica guardado na partida (`STARTING_BINARY`, tauri-utils
+  2.10.2): o `/usr/bin/colmeia` trocado pelo dpkg é o que reabre.
+- `restart()` foi descartado: chamado da thread principal, ele pula os eventos
+  de saída, e a sessão e o socket ficariam sem tratamento.
+
+### Lacuna 2: a release só publicava o Windows
+- `build.yml`: o job `linux` passa a rodar também na tag (é o teste que libera
+  o .deb). O `release` vira `release-windows`, e entram `release-linux` (.deb +
+  `tauri signer sign`) e `manifest` (latest.json por último, com
+  `windows-x86_64` e `linux-x86_64-deb`).
+- Se o Linux falhar, o `manifest` publica só o Windows, com aviso: um Linux
+  quebrado não segura a atualização do Windows.
+- A assinatura do .deb sai do `tauri signer sign`, e não do `createUpdaterArtifacts`:
+  assim o build local do .deb, sem a chave, continua funcionando.
+- A corrida para criar a release (os dois jobs em paralelo) é tolerada: quem
+  perde tem o `create` falhando e o `view` confirmando que a release existe.
+- `scripts/latest-json.sh`: a montagem do manifesto saiu do PowerShell inline
+  para um script testável.
+
+### Pré-requisito no Linux
+O app consulta a release com `gh auth token` (repositório privado), igual ao
+Windows: precisa do `gh` instalado e logado. O `linux-build.sh` agora confere
+isso e roda o `latest-json.sh` contra a última release, só em leitura.
+
+### Testes
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | `cargo check -p colmeia` (Windows) | ✅ |
+| 2 | `bash -n` nos dois scripts | ✅ |
+| 3 | `latest-json.sh` contra a v0.7.8 real | ⛔ não rodou: sem `jq` no Windows, e o download do jq foi negado pela permissão. Vai rodar no Linux (rodada 2) |
+| 4 | `request_restart` compilando no Linux e o job linux do CI | via `workflow_dispatch` depois do push |
+
+**Não coberto:** a release de verdade com as três etapas só roda numa tag
+`v*`; a atualização ponta a ponta no Linux (pkexec → dpkg → reabrir) só dá
+para ver na primeira versão publicada depois desta.
