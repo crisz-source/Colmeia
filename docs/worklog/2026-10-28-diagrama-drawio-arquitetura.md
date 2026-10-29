@@ -48,3 +48,21 @@ na extensão "Draw.io Integration" do VS Code ou em app.diagrams.net.
 | Referenciar `img/lib/azure2/...` sem embutir | ❌ | só funciona dentro do draw.io |
 | Stencil `mxgraph.kubernetes` | ❌ | nome do stencil não confirmado; AKS (Azure) atende e foi verificado |
 | Lucide `bot` como ícone de agente | ❌ | Tabler `robot` tem o mesmo traço dos demais ícones Tabler usados |
+
+## Versão 2: as 8 ferramentas do MCP (`drawio/colmeia-arquitetura-2.drawio`)
+Pedido: incluir as 8 ferramentas que o `colmeia mcp` entrega. O arquivo 1 ficou
+intacto. Bloco novo acima da coluna da esquerda, ligado ao `colmeia mcp`, na
+ordem de uso: `available_agents`, `spawn_agents`, `list_agents`,
+`wait_for_agents`, `read_agent_result`, `send_to_agent`, `close_agent`,
+`build_full_report`.
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | Nomes iguais aos de `src-tauri/src/mcp.rs` (`grep '"name"'`) | ✅ os 8 conferem |
+| 2 | XML e referências das setas | ✅ 58 células, 10 setas, 0 quebradas |
+| 3 | 19 ícones embutidos decodificam | ✅ |
+| 4 | Prévia do layout | ✅ depois de encurtar 2 descrições que quebravam linha |
+
+Observação: a primeira releitura da prévia mostrou a imagem antiga (cache da
+leitura pelo mesmo nome de arquivo); o `.drawio` e o HTML já estavam novos
+(conferido com `grep` e horário). Ler com outro nome resolveu.
