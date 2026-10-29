@@ -211,3 +211,31 @@ novo, só com o código, sem `docs/worklog` e `excalidraw` dos clientes e com
 histórico novo.
 - **Resultado (`workflow_dispatch` 40871552994):** windows ✅, linux ✅. As 30
   checagens do e2e Linux passaram, inclusive as 12 que falhavam.
+
+### Rodada 2 (log em `f543833`)
+O log rodou sobre `465e0f9`, sem as mudanças `b385e15` e `63487d2` (o merge
+na máquina Linux veio depois). Por isso usou o script antigo: sem a checagem
+do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
+
+#### Teste intermitente: `attach_no_meio_da_saida_nao_perde_nem_repete_bytes`
+- **Sintoma:** `panicked at crates/colmeia-core/tests/pty.rs:228:9: FIM não chegou`;
+  a suíte levou 5,08 s (o `TIMEOUT` é de 5 s). Passou na rodada 1 e no CI.
+- **Causa raiz (hipótese apoiada na evidência):** corrida no teste, não no
+  produto. O `attach` é atômico: snapshot do histórico e troca do sink
+  acontecem sob o mesmo lock (`pane.rs:236`). O teste dormia 50 ms e
+  procurava o `FIM` só no que chegava depois do attach. Se o shell
+  terminasse as 20000 linhas e o `FIM` antes do attach, o `FIM` ficava no
+  snapshot e o loop esperava até o timeout.
+- **Evidência:** na rodada 1 o `cargo test` compilou por 50 s antes (máquina
+  ocupada) e o teste passou; na rodada 2 não compilou nada (`0.75s`), a
+  máquina estava ociosa e o shell foi mais rápido. O tempo de 5,08 s é o do timeout.
+- **Solução:** um `read` segura a segunda metade da saída; o teste escreve o
+  `\n` que a libera e faz o attach logo em seguida, então o `FIM` não sai
+  antes do attach. O `FIM` passa a ser procurado no snapshot mais o que veio
+  depois do attach, e a mensagem de falha mostra os dois tamanhos (se houver
+  perda real, ela aparece ali).
+- **Prevenção:** `linux-build.sh --repeat=N` roda a suíte de PTY N vezes e
+  conta as falhas (testado com `cargo` falso falhando na 2ª de 3 rodadas → `1/3`;
+  `--repeat=abc` → rc=2).
+- **Verificação:** `cargo check --target x86_64-unknown-linux-gnu --tests` ✅;
+  a execução vem da rodada 3 (`--repeat=30`) e do CI.

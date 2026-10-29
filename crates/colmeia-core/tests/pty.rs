@@ -211,11 +211,19 @@ fn close_encerra_processo_que_ignora_sighup() {
 #[test]
 fn attach_no_meio_da_saida_nao_perde_nem_repete_bytes() {
     let mgr = PaneManager::new();
-    // Escreve linhas numeradas sem parar; o attach acontece no meio.
-    let (id, _p) = sh(&mgr, "i=0; while [ $i -lt 20000 ]; do echo L$i; i=$((i+1)); done; echo FIM; sleep 1000");
+    // Escreve linhas numeradas; o attach acontece no meio. O `read` segura a
+    // segunda metade até o teste liberar: sem ele, numa máquina ociosa o shell
+    // terminava tudo (FIM incluído) antes do attach, e o FIM ficava só no
+    // snapshot (falha intermitente vista no Linux em 2026-10-29).
+    let (id, _p) = sh(
+        &mgr,
+        "i=0; while [ $i -lt 10000 ]; do echo L$i; i=$((i+1)); done; read go; \
+         while [ $i -lt 20000 ]; do echo L$i; i=$((i+1)); done; echo FIM; sleep 1000",
+    );
     std::thread::sleep(Duration::from_millis(50));
     let live = Arc::new(Mutex::new(Vec::<u8>::new()));
     let l2 = Arc::clone(&live);
+    mgr.write(id, b"\n").unwrap();
     let snapshot = mgr
         .attach(id, Arc::new(move |ev| {
             if let PaneEvent::Output(b) = ev {
@@ -224,11 +232,14 @@ fn attach_no_meio_da_saida_nao_perde_nem_repete_bytes() {
         }))
         .unwrap();
     let deadline = Instant::now() + TIMEOUT;
-    while !String::from_utf8_lossy(&live.lock().unwrap()).contains("FIM") {
-        assert!(Instant::now() < deadline, "FIM não chegou");
+    let all = loop {
+        let all = [snapshot.clone(), live.lock().unwrap().clone()].concat();
+        if String::from_utf8_lossy(&all).contains("FIM") {
+            break all;
+        }
+        assert!(Instant::now() < deadline, "FIM não chegou (snapshot {} bytes, depois do attach {})", snapshot.len(), all.len() - snapshot.len());
         std::thread::sleep(Duration::from_millis(20));
-    }
-    let all = [snapshot.clone(), live.lock().unwrap().clone()].concat();
+    };
     let text = String::from_utf8_lossy(&all);
     let nums: Vec<u32> = text.lines().filter_map(|l| l.trim().strip_prefix('L')?.parse().ok()).collect();
     assert_eq!(nums.len(), 20000, "linhas perdidas ou repetidas (snapshot tinha {} bytes)", snapshot.len());

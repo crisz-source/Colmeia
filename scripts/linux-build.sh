@@ -12,20 +12,24 @@
 #      scripts/linux-build.sh --deps     instala antes as dependências (apt)
 #      scripts/linux-build.sh --run      depois do build, abre o app por
 #                                        RUN_SECS (padrão 30) e grava o stderr
+#      scripts/linux-build.sh --repeat=N roda a suíte de PTY N vezes e conta
+#                                        as falhas (pega teste intermitente)
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOG=$ROOT/docs/linux-build/log.txt
-PUSH=0 DEPS=0 RUN=0
+PUSH=0 DEPS=0 RUN=0 REPEAT=0
 RUN_SECS=${RUN_SECS:-30}
 for a in "$@"; do
   case "$a" in
     --push) PUSH=1 ;;
     --deps) DEPS=1 ;;
     --run) RUN=1 ;;
-    *) echo "argumento desconhecido: $a (use --push, --deps e/ou --run)" >&2; exit 2 ;;
+    --repeat=*) REPEAT=${a#*=} ;;
+    *) echo "argumento desconhecido: $a (use --push, --deps, --run, --repeat=N)" >&2; exit 2 ;;
   esac
 done
+[[ $REPEAT =~ ^[0-9]+$ ]] || { echo "--repeat precisa de um número, veio: $REPEAT" >&2; exit 2; }
 
 # O log precisa chegar na main: num branch local com outro nome (ex.: master
 # de um `git init`), o push cria um branch novo no GitHub. Checa antes de
@@ -94,6 +98,15 @@ else
   step "npm ci" npm ci
   step "frontend (tsc + vite)" npm run build
   step "testes Rust" cargo test --workspace
+  if [[ $REPEAT -gt 0 ]]; then
+    falhas=0
+    for ((n = 1; n <= REPEAT; n++)); do
+      cargo test -q -p colmeia-core --test pty >"$ROOT/target/pty-rodada.txt" 2>&1 || { falhas=$((falhas + 1)); say "--- rodada $n falhou:"; grep -E "panicked|FAILED|---- " "$ROOT/target/pty-rodada.txt" | tee -a "$LOG"; }
+    done
+    say ""
+    say "=== PTY repetido: $falhas falha(s) em $REPEAT rodadas"
+    [[ $falhas -eq 0 ]] || FAILED+=("PTY repetido ($falhas/$REPEAT)")
+  fi
   step "app + .deb (tauri build)" npx tauri build
   say ""
   say "=== ARTEFATOS"
