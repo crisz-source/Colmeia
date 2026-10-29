@@ -66,3 +66,30 @@ ordem de uso: `available_agents`, `spawn_agents`, `list_agents`,
 Observação: a primeira releitura da prévia mostrou a imagem antiga (cache da
 leitura pelo mesmo nome de arquivo); o `.drawio` e o HTML já estavam novos
 (conferido com `grep` e horário). Ler com outro nome resolveu.
+
+## Versão 3: mais organizada (`drawio/colmeia-arquitetura-3.drawio`)
+Pedido: o mesmo conteúdo da versão 2, mais organizado. As versões 1 e 2 ficaram
+intactas.
+
+- 4 colunas com título, lidas da esquerda para a direita: QUEM PEDE → PONTE
+  MCP → APP COLMEIA → O QUE É LIDO.
+- Grade fixa: as 4 linhas de agente (y = 130, 268, 406, 544; altura 120)
+  alinham os cards com os alvos, e a primeira linha liga Você → Claude Code →
+  colmeia mcp → app em linha reta.
+- As 8 ferramentas ficam na coluna do MCP, uma embaixo da outra, com o nome e a
+  função.
+- As setas são numeradas de 1 a 5, e a legenda "Como um pedido anda" segue os
+  mesmos números.
+- A pasta `C:\meus-agentes` (entrada) e o relatório completo (saída) ficam
+  embaixo do app, com setas verticais (`exitX`/`entryX` calculados).
+
+| # | O que testa | Resultado |
+|---|---|---|
+| 1 | XML e referências das setas | ✅ 61 células, 10 setas, 0 quebradas |
+| 2 | 19 ícones embutidos decodificam | ✅ |
+| 3 | As 8 ferramentas estão no arquivo | ✅ 8 de 8 |
+| 4 | Prévia do layout | ✅ depois de 3 ajustes de texto (relatório, subtítulo do mcp, altura da legenda) |
+
+Problema de ferramenta: um heredoc do Bash com aspas misturadas no texto falhou
+(`unexpected EOF while looking for matching '"'`). O corpo do gerador foi
+escrito com a ferramenta de escrita de arquivo e concatenado.
