@@ -1,6 +1,6 @@
 # Colmeia: build no Linux
-data: 2026-10-29T08:47:10-03:00
-commit: 6fd1801 (Script de build no Linux com log que volta pelo Git)
+data: 2026-10-29T08:58:31-03:00
+commit: 465e0f9 (Log da rodada 1 do Linux (build verde) e --run/proteção de branch no script)
 
 === AMBIENTE
 PRETTY_NAME="Ubuntu 24.04.5 LTS"
@@ -29,7 +29,7 @@ added 28 packages, and audited 29 packages in 1s
   run `npm fund` for details
 
 found 0 vulnerabilities
-=== FIM: npm ci | rc=0 | 2 s
+=== FIM: npm ci | rc=0 | 1 s
 
 === PASSO: frontend (tsc + vite)
 $ npm run build
@@ -50,54 +50,54 @@ dist/assets/index-Bln3i7xv.js    20.02 kB │ gzip:   5.91 kB
 dist/assets/pane-CsUFprFn.js    336.70 kB │ gzip:  85.42 kB
 dist/assets/app-Bd8I-zNz.js     560.20 kB │ gzip: 111.77 kB
 
-✓ built in 288ms
-=== FIM: frontend (tsc + vite) | rc=0 | 0 s
+✓ built in 418ms
+=== FIM: frontend (tsc + vite) | rc=0 | 1 s
 
 === PASSO: testes Rust
 $ cargo test --workspace
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 50.62s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.31s
      Running unittests src/lib.rs (target/debug/deps/colmeia_lib-ca56364534ee00fa)
 
 running 37 tests
 test agents::tests::agente_sem_modo_nasce_manual_e_modos_perigosos_sao_recusados ... ok
 test agents::tests::espera_devolve_so_id_nome_e_status_sem_repetir_a_tarefa ... ok
-test agents::tests::campos_de_cluster_e_azure_sao_recusados_em_vez_de_ignorados ... ok
 test agents::tests::pedido_sem_agente_do_usuario_e_recusado ... ok
+test agents::tests::campos_de_cluster_e_azure_sao_recusados_em_vez_de_ignorados ... ok
 test app::tests::path_ganha_a_pasta_do_programa_uma_vez_so ... ok
-test atualizacao::tests::acha_o_manifesto_entre_os_assets ... ok
 test atualizacao::tests::adiamento_vale_ate_o_horario_gravado ... ok
+test atualizacao::tests::acha_o_manifesto_entre_os_assets ... ok
 test control::tests::canal_de_cada_janela ... ok
 test hook_cli::tests::settings_tem_todos_os_eventos_e_caminho_com_aspas_escapado ... ok
 test control::tests::mcp_de_fora_cai_na_primeira_janela_aberta ... ok
+test mcp::tests::initialize_aceita_a_versao_do_cliente_ou_oferece_a_estavel ... ok
+test mcp::tests::notificacao_nao_tem_resposta_e_metodo_desconhecido_da_erro ... ok
+test meus_agentes::tests::skills_do_frontmatter_em_linha_colchetes_ou_lista ... ok
+test mcp::tests::lista_as_ferramentas_com_schema ... ok
 test explorer::tests::caminho_para_fora_do_projeto_e_recusado ... ok
 test explorer::tests::link_para_dentro_do_projeto_e_aceito ... ok
-test mcp::tests::initialize_aceita_a_versao_do_cliente_ou_oferece_a_estavel ... ok
-test mcp::tests::lista_as_ferramentas_com_schema ... ok
-test meus_agentes::tests::pasta_que_nao_e_plugin_e_recusada_com_motivo ... ok
-test explorer::tests::pastas_primeiro_ordem_alfabetica_e_git_escondido ... ok
-test meus_agentes::tests::settings_junta_hooks_e_permissoes_e_recusa_outras_chaves ... ok
-test mcp::tests::ferramenta_desconhecida_e_recusada_sem_tocar_no_socket ... ok
-test meus_agentes::tests::skills_do_frontmatter_em_linha_colchetes_ou_lista ... ok
-test session::tests::layout_com_painel_que_nao_voltou_e_descartado ... ok
-test session::tests::remapeia_ids_em_paineis_e_grupos ... ok
-test session::tests::sessao_de_versao_com_cluster_ainda_carrega ... ok
-test control::tests::segunda_e_terceira_janelas_pegam_canais_proprios ... ok
-test relatorio::tests::nome_do_arquivo_nao_apaga_o_do_mesmo_dia ... ok
-test meus_agentes::tests::prompt_traz_o_conteudo_da_skill_do_agente_e_so_dela ... ok
-test relatorio::tests::caminhos_citados_na_resposta ... ok
-test mcp::tests::notificacao_nao_tem_resposta_e_metodo_desconhecido_da_erro ... ok
-test tests::argumentos_do_webview2_somam_a_variavel_aos_padroes ... ok
-test meus_agentes::tests::regras_vem_do_claude_md_da_pasta_e_tem_limite ... ok
-test relatorio::tests::html_tem_menu_por_agente_e_relatorios_embutidos_escapados ... ok
 test meus_agentes::tests::le_os_agentes_do_plugin_e_resolve_nome_curto_ou_completo ... ok
+test mcp::tests::ferramenta_desconhecida_e_recusada_sem_tocar_no_socket ... ok
+test relatorio::tests::nome_do_arquivo_nao_apaga_o_do_mesmo_dia ... ok
+test explorer::tests::pastas_primeiro_ordem_alfabetica_e_git_escondido ... ok
+test relatorio::tests::html_tem_menu_por_agente_e_relatorios_embutidos_escapados ... ok
+test relatorio::tests::caminhos_citados_na_resposta ... ok
+test tests::argumentos_do_webview2_somam_a_variavel_aos_padroes ... ok
+test session::tests::remapeia_ids_em_paineis_e_grupos ... ok
+test meus_agentes::tests::regras_vem_do_claude_md_da_pasta_e_tem_limite ... ok
+test session::tests::sessao_de_versao_com_cluster_ainda_carrega ... ok
+test meus_agentes::tests::pasta_que_nao_e_plugin_e_recusada_com_motivo ... ok
+test control::tests::segunda_e_terceira_janelas_pegam_canais_proprios ... ok
+test session::tests::layout_com_painel_que_nao_voltou_e_descartado ... ok
 test relatorio::tests::pasta_compartilhada_nao_atribui_o_mesmo_arquivo_a_dois_agentes ... ok
-test hook_cli::tests::reduz_aos_campos_usados_e_corta_resultado_gigante ... ok
-test session::tests::salva_e_carrega_com_historico_e_descarta ... ok
+test meus_agentes::tests::prompt_traz_o_conteudo_da_skill_do_agente_e_so_dela ... ok
+test meus_agentes::tests::settings_junta_hooks_e_permissoes_e_recusa_outras_chaves ... ok
 test agents::tests::worktree_fora_de_repositorio_explica_o_erro ... ok
-test explorer::tests::pasta_enorme_mostra_o_limite_e_quantos_faltam ... ok
+test session::tests::salva_e_carrega_com_historico_e_descarta ... ok
+test hook_cli::tests::reduz_aos_campos_usados_e_corta_resultado_gigante ... ok
 test agents::tests::cria_worktrees_com_nomes_unicos_e_branch_proprio ... ok
+test explorer::tests::pasta_enorme_mostra_o_limite_e_quantos_faltam ... ok
 
-test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
      Running unittests src/main.rs (target/debug/deps/colmeia-d8a3019b525858ae)
 
@@ -109,58 +109,58 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 running 24 tests
 test pane::tests::tira_a_pergunta_inicial_do_conpty ... ok
-test program::tests::acha_pelo_path ... ok
 test program::tests::caminho_absoluto_e_usado_direto ... ok
-test program::tests::acha_no_nvm_mais_novo_quando_fora_do_path ... ok
-test scrollback::tests::capacidade_zero_nao_guarda_nada ... ok
-test scrollback::tests::descarta_o_inicio_ao_estourar ... ok
 test scrollback::tests::bloco_maior_que_a_capacidade_fica_so_com_o_final ... ok
-test shells::tests::arquivo_vazio_ou_so_comentarios ... ok
+test scrollback::tests::capacidade_zero_nao_guarda_nada ... ok
+test program::tests::acha_pelo_path ... ok
+test scrollback::tests::descarta_o_inicio_ao_estourar ... ok
 test scrollback::tests::guarda_tudo_abaixo_da_capacidade ... ok
 test program::tests::ignora_arquivo_sem_permissao_de_execucao ... ok
-test status::tests::ciclo_normal_de_uma_tarefa ... ok
+test shells::tests::arquivo_vazio_ou_so_comentarios ... ok
 test shells::tests::filtra_nao_interativos_e_duplicatas ... ok
-test shells::tests::ignora_shell_listado_mas_nao_instalado ... ok
+test status::tests::ciclo_normal_de_uma_tarefa ... ok
+test program::tests::acha_no_nvm_mais_novo_quando_fora_do_path ... ok
 test status::tests::confianca_so_marca_antes_de_trabalhar_e_resolve_com_enter ... ok
 test status::tests::detector_acha_frase_com_sequencias_de_controle_no_meio ... ok
+test shells::tests::ignora_shell_listado_mas_nao_instalado ... ok
 test status::tests::detector_acha_frase_partida_entre_blocos_e_avisa_uma_vez ... ok
 test status::tests::detector_aguenta_sequencia_e_utf8_partidos_entre_blocos ... ok
 test status::tests::hook_json_do_claude_code ... ok
 test status::tests::notificacao_sem_tipo_decide_pelo_texto ... ok
-test status::tests::notificacoes_informativas_nao_mudam_o_estado ... ok
-test status::tests::processo_encerrado_e_final ... ok
-test status::tests::permissao_vira_precisa_de_voce_e_volta_a_trabalhar_ao_usar_a_ferramenta ... ok
 test status::tests::ocioso_depois_de_terminar_nao_e_pedido ... ok
+test status::tests::notificacoes_informativas_nao_mudam_o_estado ... ok
+test status::tests::permissao_vira_precisa_de_voce_e_volta_a_trabalhar_ao_usar_a_ferramenta ... ok
+test status::tests::processo_encerrado_e_final ... ok
 test status::tests::detector_ignora_texto_comum_e_osc ... ok
 
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running tests/pty.rs (target/debug/deps/pty-491a3e19cb9ab012)
 
 running 21 tests
-test cwd_inexistente_falha_com_mensagem_clara ... ok
 test operacao_em_painel_inexistente_diz_qual_painel ... ok
+test cwd_inexistente_falha_com_mensagem_clara ... ok
+test historico_permite_redesenhar_o_painel ... ok
 test hooks_mudam_status_avisam_ouvinte_e_guardam_resultado ... ok
-test dialogo_de_confianca_na_tela_vira_precisa_de_voce_e_enter_resolve ... ok
-test painel_nasce_com_historico_antes_da_saida_nova ... ok
+test processo_do_painel_nao_herda_sinais_ignorados_do_app ... ok
 test derrubar_o_manager_nao_deixa_processo_orfao ... ok
 test close_encerra_processo_parado_por_sigstop ... ok
-test historico_permite_redesenhar_o_painel ... ok
-test close_encerra_processo_que_nao_sairia_sozinho ... ok
-test cwd_com_espaco_e_acento ... ok
-test attach_depois_do_fim_entrega_historico_e_exited ... ok
-test processo_do_painel_nao_herda_sinais_ignorados_do_app ... ok
-test cada_painel_recebe_o_proprio_colmeia_pane_id ... ok
-test saida_do_processo_chega_e_codigo_de_saida_e_reportado ... ok
-test shell_interativo_recebe_o_que_e_digitado ... ok
-test resize_chega_ao_processo ... ok
-test saida_do_processo_vira_status_exited ... ok
 test variaveis_removidas_nao_chegam_ao_processo ... ok
+test saida_do_processo_chega_e_codigo_de_saida_e_reportado ... ok
+test saida_do_processo_vira_status_exited ... ok
+test painel_nasce_com_historico_antes_da_saida_nova ... ok
+test resize_chega_ao_processo ... ok
+test close_encerra_processo_que_nao_sairia_sozinho ... ok
+test attach_depois_do_fim_entrega_historico_e_exited ... ok
+test shell_interativo_recebe_o_que_e_digitado ... ok
+test cwd_com_espaco_e_acento ... ok
+test dialogo_de_confianca_na_tela_vira_precisa_de_voce_e_enter_resolve ... ok
+test cada_painel_recebe_o_proprio_colmeia_pane_id ... ok
 test painel_travado_ou_ocupado_nao_afeta_os_outros ... ok
 test attach_no_meio_da_saida_nao_perde_nem_repete_bytes ... ok
 test close_encerra_processo_que_ignora_sighup ... ok
 
-test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
 
      Running tests/pty_windows.rs (target/debug/deps/pty_windows-8da0039484260a8e)
 
@@ -188,7 +188,7 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-=== FIM: testes Rust | rc=0 | 53 s
+=== FIM: testes Rust | rc=0 | 6 s
 
 === PASSO: app + .deb (tauri build)
 $ npx tauri build
@@ -212,18 +212,18 @@ dist/assets/index-Bln3i7xv.js    20.02 kB │ gzip:   5.91 kB
 dist/assets/pane-CsUFprFn.js    336.70 kB │ gzip:  85.42 kB
 dist/assets/app-Bd8I-zNz.js     560.20 kB │ gzip: 111.77 kB
 
-✓ built in 370ms
-    Finished `release` profile [optimized] target(s) in 2m 03s
+✓ built in 265ms
+    Finished `release` profile [optimized] target(s) in 1m 14s
        Built application at: /home/usuario/colmeia/target/release/colmeia
         Info Patching /home/usuario/colmeia/target/release/colmeia with bundle type information: deb
     Bundling Colmeia_0.7.8_amd64.deb (/home/usuario/colmeia/target/release/bundle/deb/Colmeia_0.7.8_amd64.deb)
     Finished 1 bundle at:
         /home/usuario/colmeia/target/release/bundle/deb/Colmeia_0.7.8_amd64.deb (3.38 MiB)
 
-=== FIM: app + .deb (tauri build) | rc=0 | 126 s
+=== FIM: app + .deb (tauri build) | rc=0 | 78 s
 
 === ARTEFATOS
--rw-rw-r-- 1 usuario usuario 3546006 out 29 08:50 target/release/bundle/deb/Colmeia_0.7.8_amd64.deb
--rwxrwxr-x 2 usuario usuario 7021976 out 29 08:50 target/release/colmeia
+-rw-rw-r-- 1 usuario usuario 3546028 out 29 08:59 target/release/bundle/deb/Colmeia_0.7.8_amd64.deb
+-rwxrwxr-x 2 usuario usuario 7021976 out 29 08:59 target/release/colmeia
 
 RESULTADO: OK, todos os passos passaram
