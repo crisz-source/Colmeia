@@ -1,7 +1,7 @@
 # Build do Colmeia no Linux, em rodadas por log no Git
 
 - **Data:** 2026-10-29
-- **Status:** parcial (aguardando a primeira rodada na máquina Linux)
+- **Status:** parcial (build e testes verdes no Linux; falta abrir o app)
 - **Arquivos tocados:** `scripts/linux-build.sh`, `docs/linux-build/log.txt` (gerado no Linux)
 
 ## Objetivo
@@ -71,3 +71,41 @@ RESULTADO: FALHOU em: testes Rust (rc=101)
 
 ## Rodadas
 <!-- uma subseção por log analisado -->
+
+### Rodada 1 (log em `2e5f9b9`, branch `master`)
+Ubuntu 24.04.5, Wayland, rustc 1.99.0, Node 20.20.0, webkit2gtk-4.1 2.52.6.
+
+| Passo | rc | Tempo |
+|---|---|---|
+| `npm ci` | 0 | 2 s |
+| frontend (tsc + vite) | 0 | 0 s |
+| `cargo test --workspace` | 0 | 53 s: 37 + 24 + 21 (PTY) + 2 testes, 0 falhas |
+| `npx tauri build` | 0 | 126 s: `Colmeia_0.7.8_amd64.deb` (3,4 MiB), binário 6,7 MiB |
+
+Os 32 commits desde o último verde (`db9e4a0`) não quebraram o Linux.
+
+#### Problema: o log chegou num branch novo `master`, com 189 arquivos virando executáveis
+- **Sintoma:** `git pull` na main não trouxe o log; `git ls-remote` mostrou
+  `refs/heads/master` (criado por esse push) com o commit `2e5f9b9` "execucao feita",
+  que além do log traz `mode change 100644 => 100755` em 189 arquivos.
+- **Causa raiz:** do lado Linux, o checkout local estava num branch `master`
+  (padrão do `git init`/clone sem branch), não `main`; o push enviou para
+  `origin/master`. Os bits de execução vêm de os arquivos estarem com `+x` na
+  cópia do Linux (padrão de pasta copiada de NTFS/zip) e de um `git add` de tudo,
+  não só do log (o `--push` do script só adiciona o log).
+  *Inferido do commit; a origem exata da cópia não foi confirmada.*
+- **Solução:** na main entrou só o `docs/linux-build/log.txt` (`git checkout origin/master -- <log>`);
+  as mudanças de modo ficaram de fora. O `--push` agora recusa branch diferente de
+  `main` antes do build e envia com `git push origin main`.
+- **Prevenção:** a proteção no script (testada: branch `teste-tmp` → rc=2 com a instrução).
+
+#### Observação
+- O binário Linux tem 6,7 MiB, contra 5,7 MiB no Windows; o requisito do produto
+  fala em ~5 MB. Fica como pendência, não bloqueia.
+- Aviso do Tauri sobre identificador terminado em `.app`: afeta só macOS.
+
+#### Mudança para a rodada 2: `--run`
+Abre `target/release/colmeia` por `RUN_SECS` (padrão 30) e grava o stderr
+(avisos de GTK/WebKit/Wayland só aparecem com o app aberto). rc=124
+(ainda aberto no fim do tempo) conta como sucesso. Testado com binário falso
+que fica aberto (rc=124 → OK) e um que cai com `Error 71` (rc=1 → FALHOU).

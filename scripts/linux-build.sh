@@ -10,18 +10,31 @@
 # Uso: scripts/linux-build.sh            só compila e grava o log
 #      scripts/linux-build.sh --push     também faz commit e push do log
 #      scripts/linux-build.sh --deps     instala antes as dependências (apt)
+#      scripts/linux-build.sh --run      depois do build, abre o app por
+#                                        RUN_SECS (padrão 30) e grava o stderr
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOG=$ROOT/docs/linux-build/log.txt
-PUSH=0 DEPS=0
+PUSH=0 DEPS=0 RUN=0
+RUN_SECS=${RUN_SECS:-30}
 for a in "$@"; do
   case "$a" in
     --push) PUSH=1 ;;
     --deps) DEPS=1 ;;
-    *) echo "argumento desconhecido: $a (use --push e/ou --deps)" >&2; exit 2 ;;
+    --run) RUN=1 ;;
+    *) echo "argumento desconhecido: $a (use --push, --deps e/ou --run)" >&2; exit 2 ;;
   esac
 done
+
+# O log precisa chegar na main: num branch local com outro nome (ex.: master
+# de um `git init`), o push cria um branch novo no GitHub. Checa antes de
+# gastar o build inteiro.
+BRANCH=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)
+if [[ $PUSH -eq 1 && $BRANCH != main ]]; then
+  echo "--push só no branch main; o atual é '$BRANCH'. Rode: git fetch origin && git checkout -B main origin/main" >&2
+  exit 2
+fi
 
 # Mesma lista do job linux do .github/workflows/build.yml (sem os do e2e).
 APT_PKGS="build-essential curl file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev"
@@ -46,6 +59,7 @@ step() {
   local t0=$SECONDS
   "$@" 2>&1 | grep --line-buffered -vE '^\s+(Compiling|Checking|Downloaded|Downloading|Fresh) ' | tee -a "$LOG"
   local rc=${PIPESTATUS[0]}
+  LAST_RC=$rc
   say "=== FIM: $name | rc=$rc | $((SECONDS - t0)) s"
   [[ $rc -eq 0 ]] || FAILED+=("$name (rc=$rc)")
 }
@@ -86,6 +100,19 @@ else
   ls -la target/release/colmeia target/release/bundle/deb/*.deb 2>&1 | tee -a "$LOG"
 fi
 
+# Abre o app de verdade: avisos do GTK/WebKit (Wayland, GPU, portal) só
+# aparecem aqui. rc 124 = ainda estava aberto quando o tempo acabou (bom);
+# outro rc = fechou ou caiu antes.
+if [[ $RUN -eq 1 && -x target/release/colmeia ]]; then
+  say ""
+  say "(abrindo o Colmeia por $RUN_SECS s: confira se a janela aparece e não fica em branco)"
+  step "app aberto por $RUN_SECS s" timeout "$RUN_SECS" target/release/colmeia
+  if [[ $LAST_RC -eq 124 ]]; then
+    unset "FAILED[$(( ${#FAILED[@]} - 1 ))]"
+    say "(rc=124: o app seguia aberto ao fim do tempo, como esperado)"
+  fi
+fi
+
 say ""
 if [[ ${#FAILED[@]} -eq 0 ]]; then
   say "RESULTADO: OK, todos os passos passaram"
@@ -94,7 +121,7 @@ else
 fi
 
 if [[ $PUSH -eq 1 ]]; then
-  git add "$LOG" && git commit -m "Log do build no Linux ($(git rev-parse --short HEAD))" -- "$LOG" && git push
+  git add "$LOG" && git commit -m "Log do build no Linux ($(git rev-parse --short HEAD))" -- "$LOG" && git push origin main
 fi
 
 [[ ${#FAILED[@]} -eq 0 ]]
