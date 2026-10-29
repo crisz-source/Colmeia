@@ -85,8 +85,8 @@ intactas.
 
 | # | O que testa | Resultado |
 |---|---|---|
-| 1 | XML e referências das setas | ✅ 61 células, 10 setas, 0 quebradas |
-| 2 | 19 ícones embutidos decodificam | ✅ |
+| 1 | XML e referências das setas | ✅ 61 células, 9 setas, 0 quebradas |
+| 2 | 17 ícones embutidos decodificam | ✅ |
 | 3 | As 8 ferramentas estão no arquivo | ✅ 8 de 8 |
 | 4 | Prévia do layout | ✅ depois de 3 ajustes de texto (relatório, subtítulo do mcp, altura da legenda) |
 
