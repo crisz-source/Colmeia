@@ -1,7 +1,8 @@
 # Build e testes a cada push no main (que mexa em código), a cada tag e à
-# mão. Na tag `v*`, depois dos testes, gera os instaladores do Windows e
-# publica na release da tag (cria a release com a mensagem da tag, se ainda
-# não existir). Repositório privado: minutos de Windows contam em dobro na
+# mão. Na tag `v*`, depois dos testes, gera os instaladores do Windows e o
+# .deb do Linux, publica na release da tag (cria a release com a mensagem da
+# tag, se ainda não existir) e por último o latest.json com as plataformas
+# publicadas. Repositório privado: minutos de Windows contam em dobro na
 # cota do GitHub Actions, por isso docs e diagramas não disparam.
 name: build
 
@@ -21,9 +22,10 @@ concurrency:
 
 jobs:
   linux:
-    # Só Windows por enquanto (pedido do usuário em 2026-10-18): o Linux roda
-    # só quando disparado à mão (Actions > build > Run workflow). Verde em db9e4a0.
-    if: github.event_name == 'workflow_dispatch'
+    # No push só Windows (pedido do usuário em 2026-10-18). O Linux roda à mão
+    # (Actions > build > Run workflow) e na tag, onde é o teste que libera o
+    # .deb da release (pedido de 2026-10-29: atualizar Windows e Linux).
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -120,7 +122,7 @@ jobs:
           path: e2e-out
           if-no-files-found: ignore
 
-  release:
+  release-windows:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows]
     runs-on: windows-2025
@@ -150,23 +152,78 @@ jobs:
           # O checkout traz só o commit; sem o objeto da tag anotada, o
           # --notes-from-tag usaria a mensagem do commit (visto na v0.7.0).
           git fetch --force origin "refs/tags/$($env:TAG):refs/tags/$($env:TAG)"
+          # O job do Linux corre em paralelo e pode criar a release antes:
+          # o create que perde a corrida falha, e o view confirma que existe.
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG }
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG; gh release view $env:TAG > $null }
           $setup = Get-Item target/release/bundle/nsis/*-setup.exe
           $files = @($setup) + @(Get-ChildItem target/release/bundle/msi/*.msi)
           gh release upload $env:TAG $files.FullName "$($setup.FullName).sig" --clobber
           Get-FileHash $files.FullName -Algorithm SHA256 | Format-Table Hash, Path -AutoSize
-          # latest.json por último: o app só vê a versão nova quando o
-          # instalador já está na release. A URL é a da API (repositório
-          # privado: o app baixa com o token do `gh` da máquina).
-          $api = ((gh release view $env:TAG --json assets | ConvertFrom-Json).assets | Where-Object name -eq $setup.Name).apiUrl
-          if (-not $api) { throw "asset $($setup.Name) não apareceu na release" }
-          $manifest = [ordered]@{
-            version   = $env:TAG.TrimStart('v')
-            notes     = (gh release view $env:TAG --json body --jq .body) -join "`n"
-            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            platforms = @{ "windows-x86_64" = @{ signature = (Get-Content "$($setup.FullName).sig" -Raw).Trim(); url = $api } }
-          }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content latest.json -Encoding utf8
-          Get-Content latest.json
-          gh release upload $env:TAG latest.json --clobber
+
+  release-linux:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependências do sistema (Tauri)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+      - run: npm ci
+      - name: .deb assinado para a atualização automática
+        # O atualizador baixa o próprio .deb e o instala com `pkexec dpkg -i`;
+        # a assinatura é a do .deb inteiro. Assinado pelo `tauri signer`
+        # (e não pelo createUpdaterArtifacts) para o build local do .deb, sem
+        # a chave, continuar funcionando.
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npx tauri build --bundles deb
+          deb=$(ls target/release/bundle/deb/*.deb)
+          npx tauri signer sign "$deb"
+          test -s "$deb.sig"
+      - name: Publicar na release da tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --notes-from-tag --title "$TAG" \
+            || gh release view "$TAG" >/dev/null
+          deb=$(ls target/release/bundle/deb/*.deb)
+          gh release upload "$TAG" "$deb" "$deb.sig" --clobber
+          sha256sum "$deb"
+
+  manifest:
+    # latest.json por último: o app só vê a versão nova quando o instalador
+    # já está na release. Se só o Linux falhar, o Windows ainda é publicado
+    # (o script deixa o Linux de fora com um aviso).
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.release-windows.result == 'success' }}
+    needs: [release-windows, release-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: latest.json com as plataformas publicadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          scripts/latest-json.sh "$TAG" > latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --clobber

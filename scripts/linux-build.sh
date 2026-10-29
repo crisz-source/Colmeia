@@ -37,7 +37,7 @@ if [[ $PUSH -eq 1 && $BRANCH != main ]]; then
 fi
 
 # Mesma lista do job linux do .github/workflows/build.yml (sem os do e2e).
-APT_PKGS="build-essential curl file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev"
+APT_PKGS="jq gh build-essential curl file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev"
 
 # Sem cores ANSI: o log é lido como texto, não num terminal.
 export NO_COLOR=1 CARGO_TERM_COLOR=never FORCE_COLOR=0
@@ -98,6 +98,28 @@ else
   say ""
   say "=== ARTEFATOS"
   ls -la target/release/colmeia target/release/bundle/deb/*.deb 2>&1 | tee -a "$LOG"
+fi
+
+# Atualização automática: o app consulta a release com o token do `gh`
+# (repositório privado), então o gh logado é pré-requisito. O latest-json.sh
+# é o mesmo do job manifest do CI, rodado aqui só em leitura contra a última
+# release.
+say ""
+say "=== ATUALIZAÇÃO (gh)"
+if ! command -v gh >/dev/null; then
+  say "gh AUSENTE: sem ele o Colmeia não acha atualizações. sudo apt install gh && gh auth login"
+  FAILED+=("gh ausente")
+elif ! gh auth status >/dev/null 2>&1; then
+  say "gh sem login: rode gh auth login"
+  FAILED+=("gh sem login")
+else
+  say "gh: $(gh --version | head -1), logado"
+  if command -v jq >/dev/null; then
+    TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+    step "latest.json da $TAG (só leitura)" scripts/latest-json.sh "$TAG"
+  else
+    say "jq ausente: teste do latest-json.sh pulado (sudo apt install jq)"
+  fi
 fi
 
 # Abre o app de verdade: avisos do GTK/WebKit (Wayland, GPU, portal) só

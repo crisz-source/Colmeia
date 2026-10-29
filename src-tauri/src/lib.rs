@@ -376,6 +376,12 @@ async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force:
         return Ok(json!({ "downloaded": bytes.len(), "version": update.version }));
     }
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("não foi possível atualizar: {e}"))?;
+    // No Windows o instalador fecha o app e o abre de novo. No Linux o
+    // `dpkg -i` troca os arquivos com o app aberto e nada o reabre: a saída
+    // normal (RunEvent::Exit salva a sessão e apaga o socket) e o reinício
+    // ficam com o Tauri.
+    #[cfg(not(windows))]
+    handle.request_restart();
     Ok(json!({ "installed": update.version }))
 }
 
