@@ -239,3 +239,4 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
   `--repeat=abc` → rc=2).
 - **Verificação:** `cargo check --target x86_64-unknown-linux-gnu --tests` ✅;
   a execução vem da rodada 3 (`--repeat=30`) e do CI.
+- **CI (`workflow_dispatch` 40873124700):** windows ✅, linux ✅, `attach_no_meio_da_saida_nao_perde_nem_repete_bytes ... ok` no runner Ubuntu. Falta a repetição (`--repeat=30`) na máquina do usuário.
