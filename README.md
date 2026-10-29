@@ -128,6 +128,23 @@ No Claude Code elas aparecem com o prefixo do servidor, por exemplo
 ferramentas do protocolo MCP (`initialize`, `tools/list`, `tools/call`); não
 oferece recursos nem prompts.
 
+### Por que consome pouco
+
+O Colmeia só repassa a saída dos terminais e espera avisos; quem pesa são os
+Claudes que ele abre. Medido no Windows com `scripts/monitor-uso.ps1`: a
+janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
+
+- **Tauri, não Electron:** a interface usa o WebView2 que já vem no Windows,
+  sem embutir um Chromium; o núcleo é Rust nativo.
+- **Executável de ~5 MB:** compilado para tamanho (`opt-level = "s"`, LTO,
+  `strip`).
+- **Nada fica perguntando:** cada painel tem uma thread que dorme até chegar
+  saída, repassa e volta a dormir; o status vem dos hooks, sem ler a tela.
+- **Memória com teto:** histórico de 2 MB por painel, até 16 painéis (32 MB no
+  pior caso).
+- **Tela sem desperdício:** a saída vai em binário até o terminal, e
+  redimensionar faz no máximo um ajuste por quadro.
+
 ---
 
 ## Instalar
