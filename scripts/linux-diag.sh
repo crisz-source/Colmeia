@@ -47,6 +47,11 @@ say "=== AMBIENTE GRÁFICO"
   echo "DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}"
   echo "SSH_CONNECTION=${SSH_CONNECTION:-} TERM_PROGRAM=${TERM_PROGRAM:-} VSCODE_IPC_HOOK_CLI=${VSCODE_IPC_HOOK_CLI:+definido}"
   echo "variáveis GDK/WEBKIT/GTK já definidas: $(env | grep -E '^(GDK|WEBKIT|GTK|LIBGL|__GL|__NV)' | tr '\n' ' ')"
+  # Terminal de app snap (ex.: VS Code do snap) herda variáveis que apontam
+  # para as bibliotecas do snap e quebram apps GTK abertos dali.
+  echo "variáveis de snap: $(env | grep -E '^(SNAP|GIO_MODULE_DIR|GSETTINGS_SCHEMA_DIR|LOCPATH|GTK_EXE_PREFIX|GTK_IM_MODULE_FILE)' | cut -c1-120 | tr '\n' ' ')"
+  echo "XDG_DATA_DIRS=${XDG_DATA_DIRS:-}"
+  echo "pai deste terminal: $(ps -o comm= -p "$(ps -o ppid= -p $PPID | tr -d ' ')" 2>/dev/null) / $(ps -o comm= -p $PPID 2>/dev/null)"
   echo "GPU: $(lspci 2>/dev/null | grep -iE 'vga|3d|display' | tr '\n' ';')"
   echo "driver nvidia: $(cat /proc/driver/nvidia/version 2>/dev/null | head -1)"
   echo "socket wayland: $(ls -la "$SOCK_DIR/${WAYLAND_DISPLAY:-wayland-0}" 2>&1)"

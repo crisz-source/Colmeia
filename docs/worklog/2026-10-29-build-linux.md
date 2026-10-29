@@ -271,3 +271,20 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
       `request_restart` instalado (instalar o .deb atual, publicar a próxima tag, testar).
 - [ ] Usuário confirmar que a janela não fica em branco no Wayland (o `--run` não mostrou nenhum aviso).
 - [ ] Binário Linux com 6,7 MiB, contra a meta de ~5 MB.
+
+## Janela não aparece no Linux (aberto)
+- **Sintoma:** com `--run` (rodada 3) o app ficou 30 s aberto (rc=124), sem
+  nenhuma linha no stderr, e o usuário confirma que a janela não apareceu em momento nenhum.
+- **Descartado pelo código:** a janela da configuração é visível (sem
+  `visible: false`, nenhum `hide()`), o `setup` só registra estado e abre o canal, e um
+  socket velho é removido pelo `bind`, então não impede a abertura.
+- **Hipóteses, em ordem:**
+  1. O terminal do VS Code do snap herda `GTK_PATH`/`GIO_MODULE_DIR`/`SNAP*`
+     e quebra o GTK do app. O usuário roda os scripts pelo terminal do VS Code.
+  2. O WebKit não desenha no Wayland ou na GPU (DMA-BUF/compositing, comum com NVIDIA).
+  3. O processo trava antes de criar a janela.
+- **Instrumento:** `scripts/linux-diag.sh` testa 5 variantes (padrão, sem
+  DMA-BUF, sem compositing, X11, debug do GLib). Para cada uma grava se o
+  canal responde ao ping (só responde depois do setup), se os processos do
+  WebKit nasceram, o wchan das threads, o stderr, e pergunta ao usuário se a
+  janela apareceu. Também registra as variáveis de snap e o processo pai do terminal.
