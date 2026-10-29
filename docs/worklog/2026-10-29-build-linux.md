@@ -1,7 +1,7 @@
 # Build do Colmeia no Linux, em rodadas por log no Git
 
 - **Data:** 2026-10-29
-- **Status:** parcial (build e testes verdes no Linux; falta abrir o app)
+- **Status:** concluído (falta só a primeira atualização real, na próxima tag)
 - **Arquivos tocados:** `scripts/linux-build.sh`, `docs/linux-build/log.txt` (gerado no Linux)
 
 ## Objetivo
@@ -250,3 +250,24 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
   stderr**: nenhum aviso de GTK, WebKit ou Wayland. Falta o usuário confirmar
   que a janela não ficou em branco (o log não mostra isso).
 - `gh sem login`: o teste do `latest-json.sh` não rodou. O usuário precisa rodar `gh auth login`.
+
+### Rodada 4 (log em `88a3d6b`, código `a3809ce`): tudo verde
+- `gh` 2.45.0 logado.
+- `scripts/latest-json.sh v0.7.8` contra a release real (só leitura), rc=0. Saiu `windows-x86_64` e o aviso
+  `release v0.7.8 sem o .deb assinado: o latest.json sai só com o Windows`,
+  como esperado: a v0.7.8 é anterior ao job `release-linux`.
+- Comparado com o `latest.json` publicado na v0.7.8: `signature`, `url` e
+  `version` iguais. O script reproduz o manifesto que o PowerShell gerava.
+- `RESULTADO: OK, todos os passos passaram`.
+
+## Estado final
+- O Linux compila, testa e gera o `.deb` na máquina do usuário e no CI (e2e incluído).
+- Na próxima tag `v*`: `release-windows` + `release-linux` (.deb assinado) e
+  `manifest`, com `windows-x86_64` e `linux-x86_64-deb`. O app no Linux
+  atualiza com `pkexec dpkg -i` e reabre (`request_restart`).
+
+## Pendências
+- [ ] Primeira atualização real no Linux: só na versão seguinte à que tiver o
+      `request_restart` instalado (instalar o .deb atual, publicar a próxima tag, testar).
+- [ ] Usuário confirmar que a janela não fica em branco no Wayland (o `--run` não mostrou nenhum aviso).
+- [ ] Binário Linux com 6,7 MiB, contra a meta de ~5 MB.
