@@ -209,3 +209,5 @@ credencial em texto puro (os valores das credenciais nunca foram gravados no rep
 Não houve rodada pública de releases nem de Actions. Para publicar algo no futuro: um repositório
 novo, só com o código, sem `docs/worklog` e `excalidraw` dos clientes e com
 histórico novo.
+- **Resultado (`workflow_dispatch` 40871552994):** windows ✅, linux ✅. As 30
+  checagens do e2e Linux passaram, inclusive as 12 que falhavam.
