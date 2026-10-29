@@ -1,0 +1,108 @@
+# Colmeia: diagnóstico da janela no Linux
+data: 2026-10-29T10:01:07-03:00
+commit: 17bd20a
+binário: -rwxrwxr-x 2 usuario usuario 7022232 out 29 09:53 /home/usuario/colmeia/target/release/colmeia
+
+=== AMBIENTE GRÁFICO
+XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=ubuntu:GNOME DESKTOP_SESSION=ubuntu
+DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000
+SSH_CONNECTION= TERM_PROGRAM=vscode VSCODE_IPC_HOOK_CLI=
+variáveis GDK/WEBKIT/GTK já definidas: GTK_MODULES=gail:atk-bridge GDK_BACKEND=wayland 
+variáveis de snap: 
+XDG_DATA_DIRS=/usr/share/ubuntu:/usr/share/gnome:/home/usuario/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share/:/usr/share/:/var/lib/snapd/desktop
+pai deste terminal: code / bash
+GPU: 00:02.0 VGA compatible controller: Intel Corporation AlderLake-S GT1 (rev 0c);
+driver nvidia: 
+socket wayland: srwxrwxr-x 1 usuario usuario 0 out 19 09:03 /run/user/1000/wayland-0
+colmeia já rodando antes do teste: 3394465 /usr/bin/colmeia;3403473 /usr/bin/colmeia mcp;
+sockets do colmeia: total 4;drwx------  2 usuario usuario  640 out 29 09:57 .;drwx------ 23 usuario usuario 1600 out 29 09:06 ..;srwxrwxr-x  1 usuario usuario    0 out 29 09:57 colmeia.sock;-rw-------  1 usuario usuario 1656 out 29 09:57 hooks-settings.json;srwxrwxr-x  1 usuario usuario    0 out 29 08:48 teste-fora-2988274-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:58 teste-fora-3055189-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:17 teste-fora-3160470-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:29 teste-fora-3225894-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:31 teste-fora-3242729-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:42 teste-fora-3308633-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:51 teste-fora-3362006-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:48 teste-seq-2988274-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:48 teste-seq-2988274-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:48 teste-seq-2988274.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:58 teste-seq-3055189-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:58 teste-seq-3055189-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 08:58 teste-seq-3055189.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:17 teste-seq-3160470-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:17 teste-seq-3160470-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:17 teste-seq-3160470.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:29 teste-seq-3225894-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:29 teste-seq-3225894-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:29 teste-seq-3225894.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:31 teste-seq-3242729-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:31 teste-seq-3242729-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:31 teste-seq-3242729.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:42 teste-seq-3308633-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:42 teste-seq-3308633-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:42 teste-seq-3308633.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:51 teste-seq-3362006-2.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:51 teste-seq-3362006-3.sock;srwxrwxr-x  1 usuario usuario    0 out 29 09:51 teste-seq-3362006.sock;
+
+=== VARIANTE: padrão
+env: (nenhuma)
+processo: vivo (pid 3414944)
+filhos: 3414986 WebKitNetworkPr;3415005 WebKitWebProces;
+WebKit:       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess 
+threads (comm: wchan): colmeia: do_poll.constprop.0; pool-spawner: futex_wait_queue; gmain: do_poll.constprop.0; pool-colmeia: futex_wait_queue; gdbus: do_poll.constprop.0; dconf worker: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: futex_wait_queue; colmeia: futex_wait_queue; ebsiteDataStore: do_poll.constprop.0; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; PressureMonitor: futex_wait_queue; colmeia-control: __skb_wait_for_more_packets; ReceiveQueue: do_poll.constprop.0; ReceiveQueue: do_poll.constprop.0; VBlankMonitor: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: ep_poll; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; tokio-rt-worker: futex_wait_queue; 
+socket: /run/user/1000/colmeia/colmeia-2.sock
+ping: {"ok":true,"result":{"app":"colmeia","version":"0.7.8"}}
+janela apareceu (resposta do usuário): s
+stderr (0 linhas, até 40):
+
+=== VARIANTE: sem DMA-BUF
+env: WEBKIT_DISABLE_DMABUF_RENDERER=1
+processo: vivo (pid 3417100)
+filhos: 3417122 WebKitNetworkPr;3417124 WebKitWebProces;
+WebKit:       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess 
+threads (comm: wchan): colmeia: do_poll.constprop.0; pool-spawner: futex_wait_queue; gmain: do_poll.constprop.0; pool-colmeia: futex_wait_queue; dconf worker: do_poll.constprop.0; gdbus: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: futex_wait_queue; colmeia: futex_wait_queue; ebsiteDataStore: do_poll.constprop.0; PressureMonitor: futex_wait_queue; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; colmeia-control: __skb_wait_for_more_packets; ReceiveQueue: do_poll.constprop.0; ReceiveQueue: do_poll.constprop.0; VBlankMonitor: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: ep_poll; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; 
+socket: /run/user/1000/colmeia/colmeia-2.sock
+ping: {"ok":true,"result":{"app":"colmeia","version":"0.7.8"}}
+janela apareceu (resposta do usuário): s
+stderr (0 linhas, até 40):
+
+=== VARIANTE: sem compositing
+env: WEBKIT_DISABLE_COMPOSITING_MODE=1
+processo: vivo (pid 3423350)
+filhos: 3423384 WebKitNetworkPr;3423386 WebKitWebProces;
+WebKit:       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess 
+threads (comm: wchan): colmeia: do_poll.constprop.0; pool-spawner: futex_wait_queue; gmain: do_poll.constprop.0; pool-colmeia: futex_wait_queue; gdbus: do_poll.constprop.0; dconf worker: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: futex_wait_queue; colmeia: futex_wait_queue; ebsiteDataStore: do_poll.constprop.0; PressureMonitor: futex_wait_queue; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; colmeia-control: __skb_wait_for_more_packets; ReceiveQueue: do_poll.constprop.0; ReceiveQueue: do_poll.constprop.0; VBlankMonitor: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: ep_poll; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; 
+socket: /run/user/1000/colmeia/colmeia-2.sock
+ping: {"ok":true,"result":{"app":"colmeia","version":"0.7.8"}}
+janela apareceu (resposta do usuário): s
+stderr (0 linhas, até 40):
+
+=== VARIANTE: X11 (XWayland)
+env: GDK_BACKEND=x11
+processo: vivo (pid 3429472)
+filhos: 3429492 WebKitNetworkPr;3429517 WebKitWebProces;
+WebKit:       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess 
+threads (comm: wchan): colmeia: do_poll.constprop.0; pool-spawner: futex_wait_queue; gmain: do_poll.constprop.0; gdbus: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: futex_wait_queue; ebsiteDataStore: do_poll.constprop.0; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; PressureMonitor: futex_wait_queue; colmeia: futex_wait_queue; pool-colmeia: futex_wait_queue; colmeia-control: __skb_wait_for_more_packets; ReceiveQueue: do_poll.constprop.0; ReceiveQueue: do_poll.constprop.0; threaded-ml: do_poll.constprop.0; VBlankMonitor: futex_wait_queue; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: ep_poll; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; 
+socket: /run/user/1000/colmeia/colmeia-2.sock
+ping: {"ok":true,"result":{"app":"colmeia","version":"0.7.8"}}
+janela apareceu (resposta do usuário): s
+stderr (0 linhas, até 40):
+
+=== VARIANTE: padrão com debug do GLib
+env: G_MESSAGES_DEBUG=all
+processo: vivo (pid 3432001)
+filhos: 3432047 WebKitNetworkPr;3432066 WebKitWebProces;
+WebKit:       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess       2 /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitWebProcess 
+threads (comm: wchan): colmeia: do_poll.constprop.0; pool-spawner: futex_wait_queue; gmain: do_poll.constprop.0; pool-colmeia: futex_wait_queue; dconf worker: do_poll.constprop.0; gdbus: do_poll.constprop.0; colmeia: do_poll.constprop.0; colmeia: futex_wait_queue; colmeia: futex_wait_queue; ebsiteDataStore: do_poll.constprop.0; colmeia:disk$0: futex_wait_queue; colmeia:sh0: futex_wait_queue; PressureMonitor: futex_wait_queue; colmeia-control: __skb_wait_for_more_packets; ReceiveQueue: do_poll.constprop.0; ReceiveQueue: do_poll.constprop.0; VBlankMonitor: futex_wait_queue; tokio-rt-worker: ep_poll; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; tokio-rt-worker: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; colmei:traceq0: futex_wait_queue; colmeia:gdrv0: futex_wait_queue; tokio-rt-worker: futex_wait_queue; 
+socket: /run/user/1000/colmeia/colmeia-2.sock
+ping: {"ok":true,"result":{"app":"colmeia","version":"0.7.8"}}
+janela apareceu (resposta do usuário): s
+stderr (33 linhas, até 40):
+(colmeia:3432001): GLib-GIO-DEBUG: 10:03:58.590: Using cross-namespace EXTERNAL authentication (this will deadlock if server is GDBus < 2.73.3)
+(colmeia:3432001): GLib-GIO-DEBUG: 10:03:58.590: _g_io_module_get_default: Found default implementation dconf (DConfSettingsBackend) for ‘gsettings-backend’
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/interface/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/peripherals/mouse/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/sound/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/privacy/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/wm/preferences/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/settings-daemon/plugins/xsettings/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/a11y/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.590: watch_fast: "/org/gnome/desktop/a11y/interface/" (establishing: 0, active: 0)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/interface/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/peripherals/mouse/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/sound/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/privacy/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/wm/preferences/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/settings-daemon/plugins/xsettings/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/a11y/" (establishing: 1)
+(colmeia:3432001): dconf-DEBUG: 10:03:58.591: watch_established: "/org/gnome/desktop/a11y/interface/" (establishing: 1)
+(colmeia:3432001): GLib-DEBUG: 10:03:58.607: unsetenv() is not thread-safe and should not be used after threads are created
+(colmeia:3432001): GLib-GIO-DEBUG: 10:03:58.610: _g_io_module_get_default: Found default implementation gvfs (GDaemonVfs) for ‘gio-vfs’
+(colmeia:3432001): GLib-DEBUG: 10:03:58.648: unsetenv() is not thread-safe and should not be used after threads are created
+(colmeia:3432001): Gtk-DEBUG: 10:03:58.648: Connecting to session manager
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.749: Failed to initialize portal (GNetworkMonitorPortal) for gio-network-monitor: Not using portals
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.749: Using cross-namespace EXTERNAL authentication (this will deadlock if server is GDBus < 2.73.3)
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.751: _g_io_module_get_default: Found default implementation networkmanager (GNetworkMonitorNM) for ?gio-network-monitor?
+(colmeia:3432001): GLib-GIO-DEBUG: 10:03:58.782: Using cross-namespace EXTERNAL authentication (this will deadlock if server is GDBus < 2.73.3)
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.783: Failed to initialize portal (GPowerProfileMonitorPortal) for gio-power-profile-monitor: Not using portals
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.783: _g_io_module_get_default: Found default implementation dbus (GPowerProfileMonitorDBus) for ?gio-power-profile-monitor?
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.784: Using cross-namespace EXTERNAL authentication (this will deadlock if server is GDBus < 2.73.3)
+(process:3432047): GLib-GIO-DEBUG: 10:03:58.786: _g_io_module_get_default: Found default implementation gvfs (GDaemonVfs) for ?gio-vfs?
+(process:3432066): GLib-GIO-DEBUG: 10:03:58.809: Failed to initialize portal (GPowerProfileMonitorPortal) for gio-power-profile-monitor: Not using portals
+(process:3432066): GLib-GIO-DEBUG: 10:03:58.809: _g_io_module_get_default: Found default implementation dbus (GPowerProfileMonitorDBus) for ‘gio-power-profile-monitor’
+(process:3432066): GLib-GIO-DEBUG: 10:03:58.810: Using cross-namespace EXTERNAL authentication (this will deadlock if server is GDBus < 2.73.3)
+
+=== FIM
