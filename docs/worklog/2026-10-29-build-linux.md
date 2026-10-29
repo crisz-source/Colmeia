@@ -288,3 +288,8 @@ do `gh` e sem o `--run`. O build e o .deb passaram. Falhou 1 teste.
   canal responde ao ping (só responde depois do setup), se os processos do
   WebKit nasceram, o wchan das threads, o stderr, e pergunta ao usuário se a
   janela apareceu. Também registra as variáveis de snap e o processo pai do terminal.
+- **Atualização:** pelo mesmo terminal do VS Code, a janela abriu depois da
+  instalação do .deb. Isso enfraquece a hipótese 1 (snap). Hipótese nova: a
+  abertura demora (o e2e já registrou cerca de 30 s esperando o
+  xdg-desktop-portal pelo D-Bus), e o `--run` matava o app em exatos 30 s.
+  Falta medir o tempo até a janela aparecer.
