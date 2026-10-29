@@ -170,3 +170,42 @@ isso e roda o `latest-json.sh` contra a última release, só em leitura.
 **Não coberto:** a release de verdade com as três etapas só roda numa tag
 `v*`; a atualização ponta a ponta no Linux (pkexec → dpkg → reabrir) só dá
 para ver na primeira versão publicada depois desta.
+
+## CI Linux (`workflow_dispatch` 40870567242): Windows ✅, Linux ❌ no e2e
+
+Build, `cargo test` e `tauri build --debug` passaram no runner Ubuntu, então
+o `request_restart` compila no Linux. Falharam 12 checagens do e2e.
+
+### e2e Linux desatualizado em relação ao produto
+- **Sintoma:** `spawn_agents falhou: argumentos inválidos: missing field \`agent\``
+  (7 checagens), mais as falhas em cascata que dependiam daqueles agentes
+  (`Cannot read properties of undefined (reading 'b')`, alerta não aparece,
+  `no such element`), e `segunda instância ... spawnSync ... ETIMEDOUT`.
+- **Causa raiz:** o `tests/e2e/colmeia.mjs` teve a última mudança na 0.4.0
+  (`4cc0ffe`). Depois disso o produto mudou duas vezes sem que o teste Linux
+  acompanhasse, porque o job ficou desligado desde 2026-10-18:
+  - desde a v0.7.0 (`9f9d9e6`) o `spawn_agents` só abre os agentes de um
+    plugin do usuário, com o campo `agent` obrigatório;
+  - desde a 0.7.4 (`d5d80f8`) uma segunda instância abre a própria janela
+    (canal 2) em vez de só trazer a primeira para frente e sair.
+  O `ui-windows.mjs`, mantido, já cria o plugin de teste.
+- **Solução:** o `colmeia.mjs` passa a criar o mesmo plugin de teste (agente
+  `auditor`, com `config.json` `agents_dir`), põe `agent: "auditor"` nos 7
+  `spawn_agents`, e a checagem da segunda instância passa a esperar o
+  comportamento atual: ela segue aberta depois de 3 s e a primeira não cai.
+  Só a janela 1 salva a sessão, então a segunda não interfere nos testes de
+  sessão que vêm depois.
+- **Prevenção:** o job linux agora roda em toda tag e libera o .deb; um e2e
+  desatualizado volta a aparecer antes da release.
+- **Verificação:** `node --check` ✅; o resultado do e2e vem de um novo `workflow_dispatch`.
+
+## Repositório ficou público por um tempo (2026-10-29)
+O usuário tornou o repositório público e o devolveu a privado logo depois
+(`gh repo view` → `PRIVATE`; 0 forks). Neste intervalo ficaram visíveis
+(conteúdo atual e histórico): achados de auditoria da Cliente ainda sem
+correção, IPs públicos (VM builder com NSG aberto, ingress do AKS PROD),
+nomes de Key Vaults, storages, resource groups e clusters, e as pendências de
+credencial em texto puro (os valores das credenciais nunca foram gravados no repo).
+Não houve rodada pública de releases nem de Actions. Para publicar algo no futuro: um repositório
+novo, só com o código, sem `docs/worklog` e `excalidraw` dos clientes e com
+histórico novo.

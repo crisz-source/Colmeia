@@ -10,6 +10,15 @@ import { createInterface } from "node:readline";
 const BIN = process.env.COLMEIA_BIN;
 const OUT = process.env.E2E_OUT;
 const TMP = process.env.E2E_TMP;
+// Plugin de agentes de teste, já configurado: desde a 0.7.0 o spawn_agents só
+// abre agentes do usuário (mesmo plugin do tests/e2e/ui-windows.mjs).
+const PLUGIN = join(TMP, "meus-agentes");
+mkdirSync(join(PLUGIN, ".claude-plugin"), { recursive: true });
+mkdirSync(join(PLUGIN, "agents"), { recursive: true });
+mkdirSync(process.env.COLMEIA_DATA_DIR, { recursive: true });
+writeFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "meus-agentes" }));
+writeFileSync(join(PLUGIN, "agents", "auditor.md"), "---\nname: auditor\ndescription: Auditor de teste\n---\nVocê é o auditor de teste.");
+writeFileSync(join(process.env.COLMEIA_DATA_DIR, "config.json"), JSON.stringify({ agents_dir: PLUGIN }));
 const DRIVER = "http://127.0.0.1:4444";
 // Chave fixa do W3C WebDriver para referência de elemento.
 const EL = "element-6066-11e4-a52e-4f735466cecf";
@@ -204,9 +213,9 @@ try {
   await check("spawn_agents abre 3 agentes, cada um com sua tarefa", async () => {
     const r = await mcp.ok("spawn_agents", {
       agents: [
-        { task: "tarefa A", name: "agente-a" },
-        { task: "tarefa B PERMISSAO", name: "agente-b" },
-        { task: "tarefa C", name: "agente-c" },
+        { agent: "auditor", task: "tarefa A", name: "agente-a" },
+        { agent: "auditor", task: "tarefa B PERMISSAO", name: "agente-b" },
+        { agent: "auditor", task: "tarefa C", name: "agente-c" },
       ],
     });
     agents = Object.fromEntries(r.agents.map((a) => [a.name.slice(-1), a.id]));
@@ -277,7 +286,7 @@ try {
   });
 
   await check("worktree=true dá a cada agente seu próprio branch", async () => {
-    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa wt", name: "wt-teste" }], worktree: true, cwd: repo });
+    const r = await mcp.ok("spawn_agents", { agents: [{ agent: "auditor", task: "tarefa wt", name: "wt-teste" }], worktree: true, cwd: repo });
     const a = r.agents[0];
     const branches = execFileSync("git", ["-C", repo, "branch", "--list", "colmeia/*"]).toString();
     if (!branches.includes("colmeia/wt-teste") || !existsSync(join(a.cwd, ".git"))) throw new Error(`${branches} ${a.cwd}`);
@@ -287,7 +296,7 @@ try {
   });
 
   await check("diálogo de confiança: precisa de você até o usuário responder", async () => {
-    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa T", name: "confianca" }], cwd: untrusted });
+    const r = await mcp.ok("spawn_agents", { agents: [{ agent: "auditor", task: "tarefa T", name: "confianca" }], cwd: untrusted });
     const id = r.agents[0].id;
     const w = await mcp.ok("wait_for_agents", { ids: [id], timeout_seconds: 15 });
     const st = w.agents[0].status;
@@ -323,7 +332,7 @@ try {
 
   await check("recarregar a interface reconstrói o grid a partir do backend", async () => {
     const before = (await tabIds()).sort();
-    const r = await mcp.ok("spawn_agents", { agents: [{ task: "durante o recarregamento", name: "recarga" }] });
+    const r = await mcp.ok("spawn_agents", { agents: [{ agent: "auditor", task: "durante o recarregamento", name: "recarga" }] });
     // A marca some quando a página nova carrega: sem ela, a espera abaixo
     // poderia ser satisfeita pela página antiga.
     await until("aba nova na página antiga", async () => (await tabIds()).includes(r.agents[0].id));
@@ -382,12 +391,16 @@ try {
     return `${entry.command} ${entry.args.join(" ")}`;
   });
 
-  await check("segunda instância só traz a primeira para frente", async () => {
-    const t0 = Date.now();
-    const out = execFileSync(BIN, [], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
-    const ms = Date.now() - t0;
+  // Desde a 0.7.4 cada instância é uma janela com o seu canal (só a 1 salva
+  // a sessão): a segunda fica aberta como "Colmeia 2", sem tocar na primeira.
+  await check("segunda instância abre a própria janela sem derrubar a primeira", async () => {
+    const second = spawn(BIN, [], { stdio: "ignore" });
+    await sleep(3000);
+    const code = second.exitCode;
+    second.kill();
     if (!appPid()) throw new Error("a primeira morreu");
-    return `saiu em ${ms} ms ${out.trim()}`;
+    if (code !== null) throw new Error(`a segunda saiu sozinha com ${code}`);
+    return "segunda janela aberta e fechada";
   });
 
   await check("preset menor nunca fecha painel", async () => {
@@ -412,7 +425,7 @@ try {
   let saved;
 
   await check("fechar com agente trabalhando pede confirmação; cancelar mantém tudo", async () => {
-    const r = await mcp.ok("spawn_agents", { agents: [{ task: "tarefa DEMORADA", name: "demorado" }] });
+    const r = await mcp.ok("spawn_agents", { agents: [{ agent: "auditor", task: "tarefa DEMORADA", name: "demorado" }] });
     await until("demorado trabalhando", async () => (await badgeOf(r.agents[0].id)) === "working");
     await closeMain();
     await until("diálogo de confirmação", () => js("return document.querySelector('#confirm-close').open"));
