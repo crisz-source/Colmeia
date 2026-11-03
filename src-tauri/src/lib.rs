@@ -375,7 +375,8 @@ async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force:
         let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| format!("download: {e}"))?;
         return Ok(json!({ "downloaded": bytes.len(), "version": update.version }));
     }
-    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| format!("não foi possível atualizar: {e}"))?;
+    // Sem prefixo: o aviso já mostra "Não foi possível atualizar: <erro>".
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
     // No Windows o instalador fecha o app e o abre de novo. No Linux o
     // `dpkg -i` troca os arquivos com o app aberto e nada o reabre: a saída
     // normal (RunEvent::Exit salva a sessão e apaga o socket) e o reinício

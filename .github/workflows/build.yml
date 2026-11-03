@@ -185,14 +185,16 @@ jobs:
         # O atualizador baixa o próprio .deb e o instala com `pkexec dpkg -i`;
         # a assinatura é a do .deb inteiro. Assinado pelo `tauri signer`
         # (e não pelo createUpdaterArtifacts) para o build local do .deb, sem
-        # a chave, continuar funcionando.
+        # a chave, continuar funcionando. O `--app-version` grava a versão na
+        # assinatura: o app tem `requireSignedVersion` e recusa assinatura sem
+        # ela (a v0.7.9 saiu assim e o Linux não atualizava).
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npx tauri build --bundles deb
           deb=$(ls target/release/bundle/deb/*.deb)
-          npx tauri signer sign "$deb"
+          npx tauri signer sign --app-version "$(jq -r .version src-tauri/tauri.conf.json)" "$deb"
           test -s "$deb.sig"
       - name: Publicar na release da tag
         env:

@@ -17,9 +17,21 @@ api_url() { jq -r --arg n "$1" '.assets[] | select(.name == $n) | .apiUrl' <<<"$
 has() { jq -e --arg n "$1" 'any(.assets[]; .name == $n)' <<<"$release" >/dev/null; }
 signature() { gh release download "$TAG" --pattern "$1" --output - | tr -d '\r\n'; }
 
+# A versão gravada na assinatura (`version:` do comentário confiável). O app
+# tem `requireSignedVersion`: sem ela, ou com outra, ele recusa a atualização.
+signed_version() { base64 -d <<<"$1" | sed -n 's/^trusted comment: .*\tversion:\([^\t]*\).*$/\1/p'; }
+
 platforms='{}'
 add() {
-  platforms=$(jq --arg k "$1" --arg s "$(signature "$2.sig")" --arg u "$(api_url "$2")" \
+  local sig
+  sig=$(signature "$2.sig")
+  local got
+  got=$(signed_version "$sig")
+  if [[ $got != "${TAG#v}" ]]; then
+    echo "$2.sig assinada para a versão '${got:-nenhuma}', não ${TAG#v}: assine com \`tauri signer sign --app-version ${TAG#v}\`" >&2
+    exit 1
+  fi
+  platforms=$(jq --arg k "$1" --arg s "$sig" --arg u "$(api_url "$2")" \
     '. + {($k): {signature: $s, url: $u}}' <<<"$platforms")
 }
 
