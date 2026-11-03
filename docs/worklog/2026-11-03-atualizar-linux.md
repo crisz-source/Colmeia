@@ -99,4 +99,11 @@ de verdade em lugar nenhum.
 ## Pendências
 - [ ] Publicar a v0.7.10 com a correção.
 - [ ] Repetir o `click.sh` no WSL contra a v0.7.10 e conferir `dpkg -l colmeia` = 0.7.10 e reabertura.
-- [ ] Usuário atualizar 0.7.8 → 0.7.10 na máquina dele (pede senha pelo `pkexec`).
+- [ ] Usuário atualizar 0.7.9 → 0.7.10 pelo botão na máquina dele (pede senha pelo `pkexec`).
+
+## 2026-11-03: contorno na máquina do usuário
+O usuário instalou a 0.7.9 à mão (`gh release download v0.7.9 ... -p
+'Colmeia_0.7.9_amd64.deb'` + `sudo apt install ./Colmeia_0.7.9_amd64.deb`); o
+`dpkg` não confere a assinatura do atualizador. Confirmado por ele: o app
+mostra 0.7.9. Antes disso, um `git pull` no repositório não mudava o app
+instalado (só o código-fonte), o que pareceu "continua 0.7.8".
