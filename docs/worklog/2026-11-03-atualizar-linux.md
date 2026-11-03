@@ -1,7 +1,7 @@
 # "Atualizar agora" não faz nada no Linux
 
 - **Data:** 2026-11-03
-- **Status:** corrigido no código; falta publicar uma release nova (v0.7.10) e repetir o teste nela
+- **Status:** concluído; v0.7.11 publicada e atualização 0.7.8 → 0.7.11 testada no Ubuntu do WSL; falta o teste na máquina do usuário
 - **Arquivos tocados:** `.github/workflows/build.yml`, `scripts/latest-json.sh`, `src-tauri/src/lib.rs`
 
 ## Objetivo
@@ -97,9 +97,9 @@ de verdade em lugar nenhum.
 | Reassinar o .deb da v0.7.9 | ❌ descartada | a chave privada só está no CI; rodar o workflow de novo usa o `build.yml` da tag antiga |
 
 ## Pendências
-- [ ] Publicar a v0.7.10 com a correção.
-- [ ] Repetir o `click.sh` no WSL contra a v0.7.10 e conferir `dpkg -l colmeia` = 0.7.10 e reabertura.
-- [ ] Usuário atualizar 0.7.9 → 0.7.10 pelo botão na máquina dele (pede senha pelo `pkexec`).
+- [x] Publicar a correção (saiu como v0.7.11, ver abaixo).
+- [x] Repetir o `click.sh` no WSL: 0.7.8 → 0.7.11 instalado e reaberto.
+- [ ] Usuário atualizar 0.7.9 → 0.7.11 pelo botão na máquina dele (lá o `pkexec` pede senha; no WSL o `sudo` não pede).
 
 ## 2026-11-03: contorno na máquina do usuário
 O usuário instalou a 0.7.9 à mão (`gh release download v0.7.9 ... -p
@@ -123,3 +123,40 @@ instalado (só o código-fonte), o que pareceu "continua 0.7.8".
   Perguntado, o usuário quer manter assim. Nada mudou no código.
 - **Pendente na máquina dele:** `notify-send` (descarta o "Não perturbe") e o
   teste com a janela atrás de outra.
+
+## 2026-11-03: release v0.7.11
+### Tag v0.7.10 sem release
+- **Sintoma:** CI da tag v0.7.10 (run 41706567076) falhou no e2e do Windows
+  ("clicar num agente abre o painel dele", timeout esperando a aba) e do Linux
+  (`spawn_agents falhou: o agente auditor não abre sem permissões: crie
+  .../meus-agentes/permissoes.json`). Nenhum job de release rodou.
+- **Causa raiz:** `6ccb847` (outra sessão, meus-agentes 0.4.0) passou a
+  recusar agente sem arquivo de permissões (antes, `NotFound => Ok(settings)`).
+  Os plugins de teste do e2e (`tests/e2e/colmeia.mjs`, `ui-windows.mjs`) não
+  tinham o arquivo. A regra é intencional (worklog `2026-11-03-meus-agentes-v040.md`).
+- **Solução:** `permissoes.json` com `{"permissions":{"allow":[]}}` na raiz dos
+  dois plugins de teste (commit `e2e: permissoes.json nos plugins de teste`).
+  CI do main (41706845704): windows ✅ 14 de 14.
+- **Decisão:** mover a tag v0.7.10 foi bloqueado (apagar tag remota); o usuário
+  escolheu publicar como v0.7.11. A tag v0.7.10 fica sem release; o
+  atualizador só olha `releases/latest`.
+
+### Resultado
+- Run 41708731942: linux, windows, release-windows, release-linux, manifest ✅.
+- Assinaturas:
+  ```
+  Colmeia_0.7.11_amd64.deb.sig:     timestamp:1793736769	file:Colmeia_0.7.11_amd64.deb	version:0.7.11
+  Colmeia_0.7.11_x64-setup.exe.sig: timestamp:1793737063	file:Colmeia_0.7.11_x64-setup.exe	version:0.7.11
+  ```
+  `latest.json`: `0.7.11`, `windows-x86_64` e `linux-x86_64-deb`.
+- Teste de ponta a ponta no WSL (0.7.8 reinstalado, clique em "Atualizar agora"):
+  ```
+  Unpacking colmeia (0.7.11) over (0.7.8) ...
+  Setting up colmeia (0.7.11) ...
+  ii  colmeia  0.7.11  amd64
+  20404 /usr/bin/colmeia        # reaberto pelo request_restart (caminho completo)
+  "serverInfo":{"name":"colmeia","version":"0.7.11"}
+  ```
+  Captura depois do reinício: app aberto, sem o aviso (já na última versão).
+- **Não coberto:** o pedido de senha do `pkexec` numa sessão GNOME de verdade
+  (no WSL não há agente do polkit; o plugin caiu no `sudo`, que lá não pede senha).
