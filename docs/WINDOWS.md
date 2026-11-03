@@ -27,8 +27,8 @@ cargo test -p colmeia-core          # inclui os testes de ConPTY (tests/pty_wind
 cargo test -p colmeia               # backend
 npm run tauri build                 # gera os instaladores
 ```
-Instaladores em `target\release\bundle\nsis\Colmeia_0.7.9_x64-setup.exe` e
-`target\release\bundle\msi\Colmeia_0.7.9_x64_en-US.msi`.
+Instaladores em `target\release\bundle\nsis\Colmeia_0.7.10_x64-setup.exe` e
+`target\release\bundle\msi\Colmeia_0.7.10_x64_en-US.msi`.
 
 O `tauri build` assina o instalador para a atualização automática e pede a
 chave privada nas variáveis `TAURI_SIGNING_PRIVATE_KEY` (conteúdo de
