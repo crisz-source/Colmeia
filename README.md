@@ -228,7 +228,7 @@ roteiro.
 
 | Quem | Recebe do Colmeia |
 |---|---|
-| **O agente** | a tarefa, o papel dele, o conteúdo das skills dele, o padrão visual de relatório, as permissões do `permissoes.json` e acesso de leitura à pasta de agentes (para os `references/` e `scripts/` da skill) |
+| **O agente** | a tarefa, o papel dele, o conteúdo das skills dele, o padrão visual de relatório, as permissões dele (`permissoes/<agente>.json`, ou o `permissoes.json` da raiz) e acesso de leitura à pasta de agentes (para os `references/` e `scripts/` da skill) |
 | **O Claude que pede os agentes** | a lista de agentes (nome e descrição) e o `CLAUDE.md` da pasta, com as suas regras de delegação |
 
 O `CLAUDE.md` da pasta nunca vai para os agentes, e as skills nunca vão para
@@ -258,7 +258,8 @@ o agente certo, entrega as skills e aplica as permissões.
          SKILL.md                         o roteiro de cada skill
          scripts\  references\            arquivos de apoio da skill (opcional)
      CLAUDE.md                            opcional: regras de quem escolhe e delega
-     permissoes.json                      opcional: o que os agentes podem rodar
+     permissoes<agente>.json             o que cada agente pode rodar (ou permissoes.json)
+     permissoes.json                      o que todos podem rodar (se faltar o do agente)
    ```
 
 2. `.claude-plugin\plugin.json`: o nome da pasta de agentes (só letras,
@@ -308,8 +309,9 @@ o agente certo, entrega as skills e aplica as permissões.
    `${CLAUDE_SKILL_DIR}` vira o caminho da pasta da skill, para ela usar
    arquivos de apoio (`scripts/`, `references/`).
 
-5. `permissoes.json` (opcional): o que todos os agentes da pasta podem ou
-   não podem rodar:
+5. Permissões: `permissoes<agente>.json` (o `name` do agente) vale só
+   para ele; sem esse arquivo, vale o `permissoes.json` da raiz, para todos.
+   **Agente sem nenhum dos dois não abre.** Formato:
 
    ```json
    {
@@ -357,7 +359,15 @@ o agente certo, entrega as skills e aplica as permissões.
 
 Se algo estiver fora do formato, o Colmeia diz o quê: pasta sem
 `plugin.json`, nome inválido, skill listada sem `SKILL.md`, ou
-`permissoes.json` com chave diferente de `permissions`.
+arquivo de permissões com chave diferente de `permissions` ou agente sem
+nenhum arquivo de permissões.
+
+Se `permissoesonte.json` declarar `raiz_plugin` diferente da pasta
+escolhida, as regras de caminho geradas para aquela pasta não casariam com
+a real (e um agente leria a skill do outro, porque o Colmeia libera leitura
+da pasta de agentes). O Colmeia troca o caminho nas regras ao abrir cada
+agente, sem editar os arquivos, e mostra o aviso em **Meus agentes** (passe
+o mouse sobre a linha da pasta).
 
 ---
 
@@ -401,6 +411,11 @@ o Colmeia grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes:
 - **Como o Colmeia acha cada relatório:** o agente termina a resposta com
   `RELATORIO: <caminho>` para cada arquivo que gravou. Sem essa linha, vale um
   `.html` novo na pasta dele.
+- **Dados do relatório:** uma linha `DADOS: <caminho>.json` aponta o JSON
+  do relatório (`meus-agentes/relatorio@1`). `read_agent_result` devolve em
+  `data` o resumo validado: contagem por severidade, destaque, tendência
+  (novos/resolvidos) e `fora_do_escopo`, que o Claude mostra ao usuário como
+  sugestão, sem acionar outro agente sozinho.
 - **Agente sem relatório HTML:** entra com a resposta final, para nenhum
   achado ficar de fora.
 - **Exportar PDF:** botão no topo do menu. Monta todos os agentes em sequência,

@@ -149,7 +149,7 @@ impl App {
                     Some(asked) => {
                         let catalog = crate::meus_agentes::current()?;
                         let full = catalog.resolve(asked)?;
-                        let settings = catalog.write_settings()?;
+                        let settings = catalog.write_settings(&full)?;
                         let prompt = catalog.write_prompt(&full, subagent)?;
                         // --no-chrome: sem ele, o Claude Code 2.1.312 abre
                         // perguntando se usa o navegador do usuário, antes

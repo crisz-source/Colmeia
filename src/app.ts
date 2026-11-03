@@ -128,6 +128,8 @@ interface MyAgents {
   dir: string | null;
   agents?: { name: string; description: string }[];
   error?: string;
+  /** Problemas da pasta que não impedem abrir (raiz_plugin, permissões). */
+  avisos?: string[];
 }
 
 let mineKey = "";
@@ -153,8 +155,11 @@ async function renderMine(): Promise<void> {
   $("#mine").replaceChildren(...items);
   $("#mine").hidden = items.length === 0;
   const note = $("#mine-note");
-  note.textContent = !info.dir ? "Nenhuma pasta escolhida: use o ícone de pasta ao lado do título." : (info.error ?? `Pasta: ${basename(info.dir)}`);
-  note.title = info.dir ?? "";
+  const avisos = info.avisos ?? [];
+  note.textContent = !info.dir
+    ? "Nenhuma pasta escolhida: use o ícone de pasta ao lado do título."
+    : (info.error ?? `Pasta: ${basename(info.dir)}${avisos.length ? ` · ${avisos.length} aviso(s): passe o mouse` : ""}`);
+  note.title = [info.dir ?? "", ...avisos].join("\n\n");
 }
 
 async function openAgent(name: string): Promise<void> {

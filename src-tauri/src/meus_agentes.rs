@@ -2,9 +2,17 @@
 //! código do Colmeia (`.claude-plugin/plugin.json`, `agents/*.md`,
 //! `skills/`, `permissoes.json`). O MCP só abre agentes daqui.
 //!
-//! As permissões ficam em `permissoes.json` e vão junto com os hooks num só
-//! arquivo de `--settings`: o Claude Code ignora `permissions` dentro de um
-//! plugin e, com dois `--settings`, vale só o último (testado no 2.1.312).
+//! As permissões de cada agente ficam em `permissoes/<agente>.json` (plugin
+//! 0.4.0+) ou, em plugin antigo, no `permissoes.json` da raiz, e vão junto
+//! com os hooks num só arquivo de `--settings`: o Claude Code ignora
+//! `permissions` dentro de um plugin e, com dois `--settings`, vale só o
+//! último (testado no 2.1.312). Agente sem nenhum dos dois não abre.
+//!
+//! As regras de caminho dos arquivos por agente são geradas com o caminho de
+//! `permissoes/fonte.json` (`raiz_plugin`). Com o plugin noutra pasta, elas
+//! não casariam com o caminho real e o isolamento entre skills sumiria; o
+//! Colmeia troca o caminho na memória (os `.json` gerados não são editados:
+//! os testes do plugin comparam com `fonte.json`) e avisa em `avisos`.
 //!
 //! As skills do agente (`skills:` no frontmatter) também vão por aqui: o
 //! Claude Code só as pré-carrega quando o agente roda como subagente
@@ -52,6 +60,59 @@ pub struct Catalog {
     pub dir: PathBuf,
     pub plugin: String,
     pub agents: Vec<AgentDef>,
+    /// Problemas da pasta que não impedem abrir os agentes (vão para a seção
+    /// Meus agentes e para `available_agents`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub avisos: Vec<String>,
+    /// `raiz_plugin` de `permissoes/fonte.json`, quando difere da pasta real:
+    /// as regras de caminho são traduzidas dele para `dir`.
+    #[serde(skip)]
+    raiz_declarada: Option<String>,
+}
+
+/// `raiz_plugin` de `permissoes/fonte.json`, se houver.
+fn raiz_plugin(dir: &Path) -> Option<String> {
+    let raw = fs::read(dir.join("permissoes").join("fonte.json")).ok()?;
+    let v: Value = serde_json::from_slice(&raw).ok()?;
+    v["raiz_plugin"].as_str().map(|s| s.trim_end_matches(['/', '\\']).to_string()).filter(|s| !s.is_empty())
+}
+
+/// Caminho com `/`, sem barra no fim; no Windows, sem diferença de caixa.
+fn normaliza(p: &str) -> String {
+    let p = p.replace('\\', "/");
+    let p = p.trim_end_matches('/');
+    if cfg!(windows) {
+        p.to_lowercase()
+    } else {
+        p.to_string()
+    }
+}
+
+/// As formas em que `gerar.py` escreve a raiz nas regras: a absoluta do
+/// Claude Code `//c/x`, `C:/x` (que também cobre `//C:/x`) e `C:\x`.
+fn formas(raiz: &str) -> [String; 3] {
+    let fwd = raiz.replace('\\', "/");
+    let bs = fwd.replace('/', "\\");
+    let b = fwd.as_bytes();
+    let abs = if b.len() > 1 && b[1] == b':' { format!("//{}{}", fwd[..1].to_lowercase(), &fwd[2..]) } else { format!("/{fwd}") };
+    [abs, fwd, bs]
+}
+
+/// Troca a raiz declarada pela real em cada regra.
+fn traduz_regras(perm: &mut Value, de: &str, para: &str) {
+    let pares: Vec<(String, String)> = formas(de).into_iter().zip(formas(para)).collect();
+    for lista in ["allow", "deny", "ask"] {
+        let Some(regras) = perm.get_mut(lista).and_then(Value::as_array_mut) else { continue };
+        for r in regras.iter_mut() {
+            if let Some(s) = r.as_str() {
+                let mut t = s.to_string();
+                for (velho, novo) in &pares {
+                    t = t.replace(velho.as_str(), novo);
+                }
+                *r = Value::String(t);
+            }
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -123,7 +184,28 @@ pub fn load(dir: &Path) -> Result<Catalog, String> {
         return Err(format!("{} não tem nenhum agente (.md)", agents_dir.display()));
     }
     agents.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Catalog { dir: dir.to_path_buf(), plugin, agents })
+    let mut avisos = Vec::new();
+    let raiz_declarada = raiz_plugin(dir).filter(|r| normaliza(r) != normaliza(&dir.display().to_string()));
+    if let Some(r) = &raiz_declarada {
+        avisos.push(format!(
+            "permissoes/fonte.json declara raiz_plugin \"{r}\", mas a pasta é {}. O Colmeia ajusta os caminhos das regras ao abrir cada agente; \
+para os arquivos valerem também fora do Colmeia, troque raiz_plugin e rode python3 permissoes/gerar.py.",
+            dir.display()
+        ));
+    }
+    let por_agente = dir.join("permissoes");
+    let raiz_json = dir.join("permissoes.json").is_file();
+    for a in &agents {
+        if por_agente.join(format!("{}.json", a.name)).is_file() {
+            continue;
+        }
+        if !raiz_json {
+            avisos.push(format!("{}: sem permissoes/{}.json nem permissoes.json; o agente não abre sem permissões.", a.name, a.name));
+        } else if por_agente.is_dir() {
+            avisos.push(format!("{}: sem permissoes/{}.json; usa o permissoes.json da raiz (a união de todos).", a.name, a.name));
+        }
+    }
+    Ok(Catalog { dir: dir.to_path_buf(), plugin, agents, avisos, raiz_declarada })
 }
 
 /// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
@@ -231,15 +313,29 @@ impl Catalog {
         Some(format!("{}\n\n[cortado: o CLAUDE.md passa de {} KB]", &text[..cut], MAX_RULES / 1024))
     }
 
-    /// Hooks do Colmeia mais o `permissions` de `permissoes.json`.
-    pub fn settings_json(&self, exe: &str) -> Result<Value, String> {
+    /// Arquivo de permissões do agente: `permissoes/<agente>.json`; sem ele,
+    /// `permissoes.json` da raiz (plugin antigo).
+    pub fn permissions_file(&self, short: &str) -> Result<PathBuf, String> {
+        let proprio = self.dir.join("permissoes").join(format!("{short}.json"));
+        if proprio.is_file() {
+            return Ok(proprio);
+        }
+        let raiz = self.dir.join("permissoes.json");
+        if raiz.is_file() {
+            return Ok(raiz);
+        }
+        Err(format!(
+            "o agente {short} não abre sem permissões: crie {} (ou {} para todos os agentes)",
+            proprio.display(),
+            raiz.display()
+        ))
+    }
+
+    /// Hooks do Colmeia mais o `permissions` do arquivo do agente.
+    pub fn settings_json(&self, exe: &str, short: &str) -> Result<Value, String> {
         let mut settings = hook_cli::settings_json(exe);
-        let file = self.dir.join("permissoes.json");
-        let raw = match fs::read(&file) {
-            Ok(r) => r,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(settings),
-            Err(e) => return Err(format!("{}: {e}", file.display())),
-        };
+        let file = self.permissions_file(short)?;
+        let raw = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("{}: JSON inválido: {e}", file.display()))?;
         // Só `permissions`: um `hooks` aqui substituiria os do Colmeia e o
         // status dos agentes pararia sem aviso.
@@ -247,18 +343,23 @@ impl Catalog {
         if let Some(k) = obj.keys().find(|k| *k != "permissions") {
             return Err(format!("{}: só a chave \"permissions\" é aceita (veio \"{k}\")", file.display()));
         }
-        if let Some(p) = obj.get("permissions") {
-            settings["permissions"] = p.clone();
+        let mut p = obj.get("permissions").cloned().ok_or_else(|| format!("{}: falta a chave \"permissions\"", file.display()))?;
+        if let Some(de) = &self.raiz_declarada {
+            traduz_regras(&mut p, de, &self.dir.display().to_string());
         }
+        settings["permissions"] = p;
         Ok(settings)
     }
 
-    /// Grava o `--settings` dos agentes. Regravado a cada painel aberto:
-    /// mudar `permissoes.json` vale no próximo agente, sem reiniciar o app.
-    pub fn write_settings(&self) -> Result<PathBuf, String> {
+    /// Grava o `--settings` de um agente. Um arquivo por agente: cada um tem
+    /// as suas permissões, e o Claude Code lê o arquivo depois de aberto.
+    /// Regravado a cada painel: mudar as permissões vale no próximo agente,
+    /// sem reiniciar o app.
+    pub fn write_settings(&self, full: &str) -> Result<PathBuf, String> {
+        let short = full.split(':').next_back().unwrap_or(full);
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "colmeia".into());
-        let json = serde_json::to_vec_pretty(&self.settings_json(&exe)?).map_err(|e| e.to_string())?;
-        let path = paths::runtime_dir().map_err(|e| e.to_string())?.join("agents-settings.json");
+        let json = serde_json::to_vec_pretty(&self.settings_json(&exe, short)?).map_err(|e| e.to_string())?;
+        let path = paths::runtime_dir().map_err(|e| e.to_string())?.join(format!("agents-settings-{short}.json"));
         session::write_atomic(&path, &json).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(path)
     }
@@ -377,17 +478,80 @@ mod tests {
     fn settings_junta_hooks_e_permissoes_e_recusa_outras_chaves() {
         let d = plugin("perm");
         let c = load(&d).unwrap();
-        let s = c.settings_json("colmeia").unwrap();
-        assert!(s.get("permissions").is_none());
-        assert_eq!(s["hooks"].as_object().unwrap().len(), 8);
+        let e = c.settings_json("colmeia", "k8s-auditor").unwrap_err();
+        assert!(e.contains("não abre sem permissões") && e.contains("k8s-auditor.json"), "sem permissões o agente não abre: {e}");
+        assert_eq!(c.avisos.len(), 2, "{:?}", c.avisos);
 
         fs::write(d.join("permissoes.json"), r#"{"permissions":{"deny":["Bash(kubectl delete *)"]}}"#).unwrap();
-        let s = c.settings_json("colmeia").unwrap();
+        let s = c.settings_json("colmeia", "k8s-auditor").unwrap();
         assert_eq!(s["permissions"], json!({"deny":["Bash(kubectl delete *)"]}));
         assert_eq!(s["hooks"].as_object().unwrap().len(), 8);
+        assert!(load(&d).unwrap().avisos.is_empty(), "plugin antigo, só com a raiz: sem aviso");
 
         fs::write(d.join("permissoes.json"), r#"{"permissions":{},"hooks":{}}"#).unwrap();
-        assert!(c.settings_json("colmeia").unwrap_err().contains("\"hooks\""));
+        assert!(c.settings_json("colmeia", "k8s-auditor").unwrap_err().contains("\"hooks\""));
+        fs::write(d.join("permissoes.json"), r#"{}"#).unwrap();
+        assert!(c.settings_json("colmeia", "k8s-auditor").unwrap_err().contains("falta a chave"));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn arquivo_do_agente_vence_o_da_raiz_e_falta_dele_cai_na_raiz() {
+        let d = plugin("por-agente");
+        fs::create_dir_all(d.join("permissoes")).unwrap();
+        fs::write(d.join("permissoes.json"), r#"{"permissions":{"allow":["Bash(az *)","Bash(kubectl get *)"]}}"#).unwrap();
+        fs::write(d.join("permissoes/k8s-auditor.json"), r#"{"permissions":{"allow":["Bash(kubectl get *)"],"deny":["Bash(az *)"]}}"#).unwrap();
+        let c = load(&d).unwrap();
+        let k = c.settings_json("colmeia", "k8s-auditor").unwrap();
+        assert_eq!(k["permissions"]["deny"], json!(["Bash(az *)"]));
+        assert_eq!(c.permissions_file("k8s-auditor").unwrap(), d.join("permissoes/k8s-auditor.json"));
+        assert_eq!(c.permissions_file("log-hunter").unwrap(), d.join("permissoes.json"));
+        assert_eq!(c.avisos.len(), 1, "{:?}", c.avisos);
+        assert!(c.avisos[0].starts_with("log-hunter: sem permissoes/log-hunter.json; usa o permissoes.json"), "{:?}", c.avisos);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn raiz_plugin_diferente_da_pasta_traduz_os_caminhos_e_avisa() {
+        let d = plugin("raiz");
+        fs::create_dir_all(d.join("permissoes")).unwrap();
+        fs::write(d.join("permissoes/fonte.json"), r#"{"raiz_plugin":"C:/meus-agentes"}"#).unwrap();
+        fs::write(
+            d.join("permissoes/k8s-auditor.json"),
+            r#"{"permissions":{"allow":["Bash(sh C:/meus-agentes/skills/k8s-cluster-audit/scripts/*)","Bash(sh C:\\meus-agentes\\skills\\k8s-cluster-audit\\scripts\\*)","Read(//c/meus-agentes/skills/k8s-cluster-audit/**)","Read(//C:/meus-agentes/skills/k8s-cluster-audit/**)"],"deny":["Read(//c/meus-agentes/skills/log-hunter/**)","Bash(*skills/log-hunter/*)","Bash(az *)"]}}"#,
+        )
+        .unwrap();
+        fs::write(d.join("permissoes/log-hunter.json"), r#"{"permissions":{}}"#).unwrap();
+        let c = load(&d).unwrap();
+        assert_eq!(c.avisos.len(), 1, "{:?}", c.avisos);
+        assert!(c.avisos[0].contains("raiz_plugin \"C:/meus-agentes\""), "{:?}", c.avisos);
+        let p = &c.settings_json("colmeia", "k8s-auditor").unwrap()["permissions"];
+        let real = d.display().to_string();
+        let [abs, fwd, bs] = formas(&real);
+        assert_eq!(
+            p["allow"],
+            json!([
+                format!("Bash(sh {fwd}/skills/k8s-cluster-audit/scripts/*)"),
+                format!("Bash(sh {bs}\\skills\\k8s-cluster-audit\\scripts\\*)"),
+                format!("Read({abs}/skills/k8s-cluster-audit/**)"),
+                format!("Read(//{fwd}/skills/k8s-cluster-audit/**)"),
+            ])
+        );
+        assert_eq!(p["deny"], json!([format!("Read({abs}/skills/log-hunter/**)"), "Bash(*skills/log-hunter/*)", "Bash(az *)"]));
+
+        // Mesma pasta (outra barra/caixa): nada a traduzir, sem aviso.
+        let decl = if cfg!(windows) { real.replace('\\', "/").to_uppercase() } else { real.clone() };
+        fs::write(d.join("permissoes/fonte.json"), json!({ "raiz_plugin": format!("{decl}/") }).to_string()).unwrap();
+        let c = load(&d).unwrap();
+        assert!(c.avisos.is_empty(), "{:?}", c.avisos);
+        assert!(c.raiz_declarada.is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn formas_da_raiz_iguais_as_do_gerar_py() {
+        assert_eq!(formas("C:/meus-agentes"), ["//c/meus-agentes", "C:/meus-agentes", "C:\\meus-agentes"]);
+        assert_eq!(formas(r"D:\a b\x"), ["//d/a b/x", "D:/a b/x", "D:\\a b\\x"]);
+        assert_eq!(formas("/home/u/p")[0], "//home/u/p");
     }
 }

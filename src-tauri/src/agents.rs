@@ -24,8 +24,8 @@ pub const SUBAGENT_PROMPT: &str = "Você é um sub-agente aberto pelo Colmeia: o
 Faça apenas a tarefa recebida e termine com a resposta no formato que ela pedir. \
 Não carregue a skill fluxo-rigoroso nem outra de processo, e não escreva plano, worklog, diagrama Excalidraw nem resumo de processo: isso fica com quem abriu você. \
 Se a tarefa alterar código, rode os testes do que mudou e cite a saída na resposta. \
-Se gravar relatório em arquivo (HTML, por exemplo), termine a resposta com uma linha `RELATORIO: <caminho completo do arquivo>` para cada um: \
-é assim que o relatório chega a quem abriu você.";
+Se gravar relatório em arquivo (HTML, por exemplo), termine a resposta com uma linha `RELATORIO: <caminho completo do arquivo>` para cada um, \
+e uma linha `DADOS: <caminho completo>` para cada JSON de dados do relatório: é assim que eles chegam a quem abriu você.";
 
 // Campo desconhecido é erro: um `kube_context` de quem lembra da 0.5.0
 // abriria um agente sem cluster preso, sem ninguém saber.
@@ -65,8 +65,16 @@ pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Va
             let id = agent_id(app, &args["id"])?;
             let v = app.view(id).ok_or("agente não encontrado")?;
             let result = app.mgr.last_result(id.into()).ok().flatten();
-            let reports = crate::relatorio::mentioned(result.as_deref().unwrap_or_default(), &v.meta.cwd);
-            Ok(json!({ "id": id, "status": v.status, "result": result, "reports": reports }))
+            let text = result.as_deref().unwrap_or_default();
+            let reports = crate::relatorio::mentioned(text, &v.meta.cwd);
+            // Linhas DADOS: JSON validado e resumido. É dado do agente: os
+            // itens de fora_do_escopo são sugestões para o usuário decidir.
+            let names: Option<Vec<String>> = crate::meus_agentes::current().ok().map(|c| c.agents.into_iter().map(|a| a.name).collect());
+            let data: Vec<Value> = crate::relatorio::data_mentioned(text, &v.meta.cwd)
+                .iter()
+                .map(|p| crate::relatorio::data_summary(p, names.as_deref()))
+                .collect();
+            Ok(json!({ "id": id, "status": v.status, "result": result, "reports": reports, "data": data }))
         }
         "build_full_report" => full_report(app, &args, caller_cwd),
         "send_to_agent" => {

@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use serde_json::{json, Value};
+
 /// Arquivos gerados por esta ferramenta: nunca entram como relatório de agente.
 const PREFIX: &str = "relatorio-completo_";
 /// Até onde procurar `.html` novos na pasta do agente (pasta, reports/, ...).
@@ -113,6 +115,178 @@ pub fn mentioned(text: &str, cwd: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Maior JSON de dados lido (contagens e resumo; acima disso, só o erro).
+const MAX_DADOS: u64 = 5 * 1024 * 1024;
+/// Maior texto copiado do JSON para a resposta do MCP (é dado do agente).
+const MAX_TEXTO: usize = 500;
+/// Versão do formato dos dados que o Colmeia entende.
+const SCHEMA_DADOS: &str = "meus-agentes/relatorio@1";
+const SEVERIDADES: [(&str, &str); 5] = [("Crítico", "critico"), ("Alto", "alto"), ("Médio", "medio"), ("Baixo", "baixo"), ("Info", "info")];
+const CONFIANCAS: [&str; 3] = ["Confirmado", "Potencial", "Inconclusivo"];
+const OBRIGATORIOS: [&str; 10] = ["schema", "agente", "tipo", "escopo", "data", "resumo", "achados", "fora_do_escopo", "limitacoes", "comparacao"];
+/// Marcas de segredo não mascarado (subconjunto do `validate_report.py` do
+/// plugin, sem regex).
+const SEGREDOS: [&str; 3] = ["AccountKey=", "PRIVATE KEY-----", "ghp_"];
+
+/// Arquivos de dados citados em linhas `DADOS: <caminho>.json` que existem.
+pub fn data_mentioned(text: &str, cwd: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim().trim_start_matches(['-', '*', ' ', '`']);
+        let Some(raw) = ["DADOS:", "Dados:"].iter().find_map(|k| l.strip_prefix(k)) else { continue };
+        let raw = raw.trim().trim_matches(|c: char| "`'\"<>()[]*".contains(c)).trim_end_matches(['.', ',', ';', ':']);
+        if raw.is_empty() {
+            continue;
+        }
+        let p = PathBuf::from(raw);
+        let p = if p.is_absolute() { p } else { cwd.join(p) };
+        let json = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if json && p.is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn corta(s: &str) -> String {
+    match s.char_indices().nth(MAX_TEXTO) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+fn escopo_valido(s: &str) -> bool {
+    let mut cs = s.chars();
+    cs.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+fn data_valida(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+/// Erros do relatório JSON contra `meus-agentes/relatorio@1`: as mesmas
+/// regras do `tests/validate_report.py` do plugin, menos as listas fixas de
+/// agente e tipo (o agente é conferido contra o catálogo, se vier).
+pub fn validate_data(v: &Value, texto: &str, agentes: Option<&[String]>) -> Vec<String> {
+    let mut erros: Vec<String> = OBRIGATORIOS.iter().filter(|k| v.get(**k).is_none()).map(|k| format!("campo obrigatório ausente: {k}")).collect();
+    if !erros.is_empty() {
+        return erros;
+    }
+    if v["schema"] != SCHEMA_DADOS {
+        erros.push(format!("schema deve ser '{SCHEMA_DADOS}'"));
+    }
+    let agente = v["agente"].as_str().unwrap_or_default();
+    if let Some(lista) = agentes.filter(|l| !l.iter().any(|a| a == agente)) {
+        erros.push(format!("agente desconhecido: {agente:?} (a pasta tem {})", lista.join(", ")));
+    }
+    if v["tipo"].as_str().is_none_or(str::is_empty) {
+        erros.push("tipo deve ser texto não vazio".into());
+    }
+    if !v["escopo"].as_str().is_some_and(escopo_valido) {
+        erros.push("escopo deve ser minúsculo, sem espaços".into());
+    }
+    if !v["data"].as_str().is_some_and(data_valida) {
+        erros.push("data deve ser AAAA-MM-DD".into());
+    }
+    let mut contagem = [0u64; 5];
+    let mut fps = HashSet::new();
+    let achados = v["achados"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !v["achados"].is_array() {
+        erros.push("achados deve ser uma lista".into());
+    }
+    for (i, a) in achados.iter().enumerate() {
+        for k in ["id", "fingerprint", "titulo", "severidade", "confianca", "evidencia", "recomendacao"] {
+            if a.get(k).is_none() {
+                erros.push(format!("achado {i}: campo ausente {k}"));
+            }
+        }
+        match SEVERIDADES.iter().position(|(s, _)| a["severidade"] == *s) {
+            Some(n) => contagem[n] += 1,
+            None => erros.push(format!("achado {i}: severidade inválida {}", a["severidade"])),
+        }
+        if !CONFIANCAS.iter().any(|c| a["confianca"] == *c) {
+            erros.push(format!("achado {i}: confiança inválida {}", a["confianca"]));
+        }
+        let fp = a["fingerprint"].as_str().unwrap_or_default();
+        if !fp.contains('|') || fp != fp.to_lowercase() {
+            erros.push(format!("achado {i}: fingerprint deve ser '<categoria>|<recurso>' em minúsculas"));
+        }
+        if !fps.insert(fp.to_string()) {
+            erros.push(format!("achado {i}: fingerprint duplicado {fp}"));
+        }
+    }
+    for (n, (_, chave)) in SEVERIDADES.iter().enumerate() {
+        if v["resumo"][chave].as_u64() != Some(contagem[n]) {
+            erros.push(format!("resumo.{chave}={} não bate com os achados ({})", v["resumo"][chave], contagem[n]));
+        }
+    }
+    for k in ["relatorio_anterior", "novos", "resolvidos", "persistentes"] {
+        if v["comparacao"].get(k).is_none() {
+            erros.push(format!("comparacao.{k} ausente"));
+        }
+    }
+    if SEGREDOS.iter().any(|s| texto.contains(s)) {
+        erros.push("possível segredo não mascarado no JSON".into());
+    }
+    erros
+}
+
+/// Resumo de um relatório JSON para quem abriu o agente: validação,
+/// contagem por severidade, destaque, tendência e `fora_do_escopo`. Só
+/// números e textos curtos: o conteúdo é dado do agente, nunca instrução.
+pub fn data_summary(path: &Path, agentes: Option<&[String]>) -> Value {
+    let falha = |e: String| json!({ "arquivo": path, "valido": false, "erros": [e] });
+    match fs::metadata(path) {
+        Ok(m) if m.len() > MAX_DADOS => return falha(format!("arquivo passa de {} MB", MAX_DADOS / 1024 / 1024)),
+        Err(e) => return falha(e.to_string()),
+        _ => {}
+    }
+    let texto = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => return falha(e.to_string()),
+    };
+    let v: Value = match serde_json::from_str(&texto) {
+        Ok(v) => v,
+        Err(e) => return falha(format!("JSON inválido: {e}")),
+    };
+    let erros = validate_data(&v, &texto, agentes);
+    let txt = |x: &Value| x.as_str().map(corta);
+    let qtd = |x: &Value| x.as_array().map(Vec::len);
+    let resumo: serde_json::Map<String, Value> = SEVERIDADES.iter().map(|(_, k)| (k.to_string(), v["resumo"][k].clone())).collect();
+    let fora: Vec<Value> = v["fora_do_escopo"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .take(20)
+        .map(|f| json!({ "agente": txt(&f["agente"]), "item": txt(&f["item"]) }))
+        .collect();
+    let c = &v["comparacao"];
+    json!({
+        "arquivo": path,
+        "valido": erros.is_empty(),
+        "erros": erros,
+        "agente": txt(&v["agente"]),
+        "tipo": txt(&v["tipo"]),
+        "escopo": txt(&v["escopo"]),
+        "data": txt(&v["data"]),
+        "resumo": resumo,
+        "destaque": txt(&v["resumo"]["destaque"]),
+        "achados": qtd(&v["achados"]),
+        "comparacao": {
+            "relatorio_anterior": txt(&c["relatorio_anterior"]),
+            "novos": qtd(&c["novos"]),
+            "resolvidos": qtd(&c["resolvidos"]),
+            "persistentes": qtd(&c["persistentes"]),
+            "pioraram": qtd(&c["pioraram"]),
+            "melhoraram": qtd(&c["melhoraram"]),
+        },
+        "fora_do_escopo": fora,
+    })
 }
 
 /// `.html` gravados na pasta do agente depois que ele abriu.
@@ -382,6 +556,63 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("reports")).unwrap();
         d
+    }
+
+    /// Relatório de exemplo do plugin meus-agentes v0.4.0 (tests/fixtures).
+    const EXEMPLO: &str = include_str!("../tests/fixtures/relatorio-exemplo.json");
+
+    #[test]
+    fn linhas_dados_viram_resumo_validado() {
+        let d = dir("dados");
+        fs::write(d.join("reports/finops-app-hml-2026-11-03.json"), EXEMPLO).unwrap();
+        fs::write(d.join("reports/finops-app-hml-2026-11-03.html"), "<html></html>").unwrap();
+        let txt = "Pronto.\nRELATORIO: reports/finops-app-hml-2026-11-03.html\nDADOS: reports/finops-app-hml-2026-11-03.json\nDADOS: reports/nao-existe.json\n- DADOS: `reports/finops-app-hml-2026-11-03.html`";
+        let dados = data_mentioned(txt, &d);
+        assert_eq!(dados, [d.join("reports/finops-app-hml-2026-11-03.json")], "só .json que existe, sem repetir");
+        assert_eq!(mentioned(txt, &d), [d.join("reports/finops-app-hml-2026-11-03.html")], "DADOS: não vira relatório HTML");
+
+        let agentes: Vec<String> = ["finops-azure", "k8s-auditor"].map(String::from).to_vec();
+        let r = data_summary(&dados[0], Some(&agentes));
+        assert_eq!(r["valido"], true, "{r}");
+        assert_eq!(r["escopo"], "app-hml");
+        assert_eq!(r["resumo"], json!({"critico":0,"alto":1,"medio":1,"baixo":0,"info":1}));
+        assert_eq!(r["destaque"], "Economia estimada: US$ 610–780/mês");
+        assert_eq!(r["achados"], 3);
+        assert_eq!(r["fora_do_escopo"].as_array().unwrap().len(), 1, "{r}");
+
+        let r = data_summary(&dados[0], Some(&["log-hunter".to_string()]));
+        assert_eq!(r["valido"], false);
+        assert!(r["erros"][0].as_str().unwrap().starts_with("agente desconhecido"), "{r}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dados_invalidos_listam_os_erros() {
+        let mut v: Value = serde_json::from_str(EXEMPLO).unwrap();
+        assert!(validate_data(&v, EXEMPLO, None).is_empty());
+        v["resumo"]["alto"] = json!(5);
+        v["escopo"] = json!("App HML");
+        v["data"] = json!("03/11/2026");
+        v["achados"][1]["severidade"] = json!("Grave");
+        v["achados"][2]["fingerprint"] = v["achados"][0]["fingerprint"].clone();
+        let texto = format!("{v} AccountKey=abcdefgh12345678");
+        let e = validate_data(&v, &texto, None);
+        for esperado in ["escopo deve ser", "data deve ser", "severidade inválida", "fingerprint duplicado", "resumo.alto=5", "resumo.medio=1", "possível segredo"] {
+            assert!(e.iter().any(|x| x.contains(esperado)), "faltou {esperado:?} em {e:?}");
+        }
+        v.as_object_mut().unwrap().remove("comparacao");
+        assert_eq!(validate_data(&v, "", None), ["campo obrigatório ausente: comparacao"]);
+
+        let d = dir("dados-ruins");
+        fs::write(d.join("reports/x.json"), "{ quebrado").unwrap();
+        let r = data_summary(&d.join("reports/x.json"), None);
+        assert_eq!(r["valido"], false);
+        assert!(r["erros"][0].as_str().unwrap().starts_with("JSON inválido"), "{r}");
+        let longo = json!({ "fora_do_escopo": [{ "agente": "x", "item": "é".repeat(2000) }] });
+        fs::write(d.join("reports/longo.json"), longo.to_string()).unwrap();
+        let r = data_summary(&d.join("reports/longo.json"), None);
+        assert_eq!(r["fora_do_escopo"][0]["item"].as_str().unwrap().chars().count(), MAX_TEXTO + 1, "texto do agente cortado");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
