@@ -37,6 +37,9 @@ mkdirSync(join(PLUGIN, ".claude-plugin"), { recursive: true });
 mkdirSync(join(PLUGIN, "agents"), { recursive: true });
 mkdirSync(join(TMP, "data"), { recursive: true });
 writeFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "meus-agentes" }));
+// Desde a meus-agentes 0.4.0 agente sem permissões não abre: um permissoes.json
+// na raiz vale para todos os agentes de teste.
+writeFileSync(join(PLUGIN, "permissoes.json"), JSON.stringify({ permissions: { allow: [] } }));
 writeFileSync(join(PLUGIN, "agents", "k8s-auditor.md"), "---\nname: k8s-auditor\ndescription: Auditor de teste\n---\nVocê é...");
 writeFileSync(join(TMP, "data", "config.json"), JSON.stringify({ agents_dir: PLUGIN }));
 

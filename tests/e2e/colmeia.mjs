@@ -17,6 +17,9 @@ mkdirSync(join(PLUGIN, ".claude-plugin"), { recursive: true });
 mkdirSync(join(PLUGIN, "agents"), { recursive: true });
 mkdirSync(process.env.COLMEIA_DATA_DIR, { recursive: true });
 writeFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "meus-agentes" }));
+// Desde a meus-agentes 0.4.0 agente sem permissões não abre: um permissoes.json
+// na raiz vale para todos os agentes de teste.
+writeFileSync(join(PLUGIN, "permissoes.json"), JSON.stringify({ permissions: { allow: [] } }));
 writeFileSync(join(PLUGIN, "agents", "auditor.md"), "---\nname: auditor\ndescription: Auditor de teste\n---\nVocê é o auditor de teste.");
 writeFileSync(join(process.env.COLMEIA_DATA_DIR, "config.json"), JSON.stringify({ agents_dir: PLUGIN }));
 const DRIVER = "http://127.0.0.1:4444";
