@@ -107,3 +107,19 @@ O usuário instalou a 0.7.9 à mão (`gh release download v0.7.9 ... -p
 `dpkg` não confere a assinatura do atualizador. Confirmado por ele: o app
 mostra 0.7.9. Antes disso, um `git pull` no repositório não mudava o app
 instalado (só o código-fonte), o que pareceu "continua 0.7.8".
+
+## 2026-11-03: "precisa de você" sem notificação no Linux (não é defeito)
+- **Relato:** com um agente precisando do usuário, nenhuma notificação aparecia.
+- **Reprodução no WSL** (`scratchpad/notif.sh` em Xvfb/X11 e `notif-wl.sh` no
+  Wayland do WSLg): Claude simulado com `PERMISSAO`, foco em outra janela,
+  `dbus-monitor` no barramento. Nos dois backends o app chamou
+  `org.freedesktop.Notifications.Notify` com "Um agente precisa de você" /
+  "pede: pede permissão". O envio funciona.
+  (Primeira tentativa inválida: o `fake-claude.py` do checkout do Windows tem
+  CRLF, `env: 'python3\r'`; usei a cópia do clone no WSL.)
+- **Causa:** o usuário estava com a janela do Colmeia em foco. Por desenho
+  (`src/notify.ts`, `flush`: `document.hasFocus()`), com foco não há
+  notificação do sistema; avisam o título, o selo e a lista de Agentes.
+  Perguntado, o usuário quer manter assim. Nada mudou no código.
+- **Pendente na máquina dele:** `notify-send` (descarta o "Não perturbe") e o
+  teste com a janela atrás de outra.
