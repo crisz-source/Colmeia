@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "colmeia"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "chrono",
  "colmeia-core",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "colmeia-core"
-version = "0.7.10"
+version = "0.7.11"
 dependencies = [
  "libc",
  "portable-pty",
