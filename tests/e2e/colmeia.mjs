@@ -324,7 +324,9 @@ try {
     await until("histórico na janela nova", () => js(`return document.querySelector('.xterm-rows')?.textContent.includes('eco-${userShell}')`));
     const title = await js("return document.querySelector('.popout-title').textContent");
     await shot("04-janela-destacada");
-    await click("#dock");
+    // Devolver destrói esta janela: clicar pelo WebDriver às vezes perde a
+    // resposta ("no such window") e o teste nem volta à janela principal.
+    await js("setTimeout(() => document.querySelector('#dock').click(), 0); return true");
     await wd("POST", s("/window"), { handle: main });
     await until("1 janela", async () => (await wd("GET", s("/window/handles"))).length === 1);
     await until("voltou ao grid", async () => (await tabIds()).includes(userShell));

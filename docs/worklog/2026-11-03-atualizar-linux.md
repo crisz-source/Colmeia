@@ -160,3 +160,23 @@ instalado (só o código-fonte), o que pareceu "continua 0.7.8".
   Captura depois do reinício: app aberto, sem o aviso (já na última versão).
 - **Não coberto:** o pedido de senha do `pkexec` numa sessão GNOME de verdade
   (no WSL não há agente do polkit; o plugin caiu no `sudo`, que lá não pede senha).
+
+## 2026-11-04: release v0.7.12 (versão no rodapé)
+### Job do Linux falhou e a release saiu só com o Windows
+- **Sintoma:** run 41822563853: `linux: failure`, `release-linux: skipped`,
+  `manifest: success`; `latest.json` só com `windows-x86_64`. No e2e, `❌ destacar
+  em janela própria e devolver ao grid`: `POST .../element/.../click → 404: no
+  such window`, seguido de todos os testes seguintes com o mesmo erro.
+- **Causa raiz:** corrida no teste, não no app. `click("#dock")` chama
+  `dock_pane`, que faz `w.destroy()` na janela onde o WebDriver está. Se ela
+  some antes da resposta do clique, vem `no such window`, e o teste para antes
+  de voltar à janela principal: a sessão fica numa janela que não existe.
+- **Como cheguei nela:** a captura `04-janela-destacada.png` existe, e o único
+  clique depois dela é o `#dock`; `dock_pane` em `lib.rs` destrói a janela; o
+  diff v0.7.11..v0.7.12 não toca em janelas destacadas; `driver.log` e
+  `dbus.log` sem crash. Não houve reprodução isolada (WebKitWebDriver não tem
+  pacote no Ubuntu 26.04 do WSL): a causa vem dessa leitura.
+- **Solução:** `tests/e2e/colmeia.mjs` clica por `setTimeout` em JS, mesmo
+  recurso do teste de recarregar, para o clique ocorrer depois da resposta.
+- **Release:** `gh run rerun 41822563853 --failed` para publicar o .deb na
+  própria v0.7.12 (a tag fica como está, com o teste antigo).
