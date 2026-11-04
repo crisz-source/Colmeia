@@ -403,9 +403,6 @@ function renderConnect(): void {
 
 // --- Rodapé ------------------------------------------------------------
 function renderFooter(): void {
-  const active = projects.active;
-  $("#where").textContent = active ? basename(active) : "Pasta pessoal (~)";
-  $("#where").title = active ?? state.home;
   const n = workspace?.count ?? 0;
   $("#count").textContent = n === 0 ? "" : `${n} painel(is)`;
 }
@@ -528,7 +525,8 @@ export async function runMain(): Promise<void> {
   paintIcons();
 
   notifier = new Notifier(say);
-  void invoke<{ window: number }>("app_info").then((i) => {
+  void invoke<{ version: string; window: number }>("app_info").then((i) => {
+    $("#app-version").textContent = `v${i.version}`;
     notifier.setWindow(i.window);
     notifier.count(progress(workspace.views()).needsYou);
   });

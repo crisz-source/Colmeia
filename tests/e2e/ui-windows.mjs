@@ -12,7 +12,7 @@
 //   E2E_OUT=pasta dos prints            (padrão: e2e-out)
 //   node tests/e2e/ui-windows.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -106,6 +106,12 @@ try {
     if (!r.projetosNaDireita || r.projetosNaEsquerda || r.central || !r.toolbar) throw new Error(JSON.stringify(r));
     await shot("01-escuro-vazio");
     return `esq ${Math.round(r.left.width)}px | centro ${Math.round(r.main.width)}px | dir ${Math.round(r.right.width)}px`;
+  });
+
+  await check("rodapé mostra a versão do Colmeia", async () => {
+    const esperada = `v${JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "src-tauri", "tauri.conf.json"), "utf8")).version}`;
+    await until("versão no rodapé", async () => (await js("return document.querySelector('#app-version').textContent")) === esperada);
+    return esperada;
   });
 
   await check("Novo terminal junta Claude e os shells", async () => {

@@ -490,12 +490,6 @@ li[aria-expanded] > .tree-row .tree-icon {
   font-size: 11.5px;
 }
 
-#where {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .foot-msg {
   padding: 0 14px;
   color: var(--accent);

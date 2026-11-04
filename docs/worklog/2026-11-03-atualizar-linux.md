@@ -1,7 +1,7 @@
 # "Atualizar agora" não faz nada no Linux
 
 - **Data:** 2026-11-03
-- **Status:** concluído; v0.7.11 publicada e atualização 0.7.8 → 0.7.11 testada no Ubuntu do WSL; falta o teste na máquina do usuário
+- **Status:** concluído; v0.7.11 publicada e atualização 0.7.8 → 0.7.11 testada no Ubuntu do WSL; confirmado pelo usuário na máquina dele
 - **Arquivos tocados:** `.github/workflows/build.yml`, `scripts/latest-json.sh`, `src-tauri/src/lib.rs`
 
 ## Objetivo
@@ -99,7 +99,7 @@ de verdade em lugar nenhum.
 ## Pendências
 - [x] Publicar a correção (saiu como v0.7.11, ver abaixo).
 - [x] Repetir o `click.sh` no WSL: 0.7.8 → 0.7.11 instalado e reaberto.
-- [ ] Usuário atualizar 0.7.9 → 0.7.11 pelo botão na máquina dele (lá o `pkexec` pede senha; no WSL o `sudo` não pede).
+- [x] Usuário atualizar 0.7.9 → 0.7.11 pelo botão na máquina dele: funcionou (relato dele em 2026-11-04).
 
 ## 2026-11-03: contorno na máquina do usuário
 O usuário instalou a 0.7.9 à mão (`gh release download v0.7.9 ... -p
@@ -121,7 +121,7 @@ instalado (só o código-fonte), o que pareceu "continua 0.7.8".
   (`src/notify.ts`, `flush`: `document.hasFocus()`), com foco não há
   notificação do sistema; avisam o título, o selo e a lista de Agentes.
   Perguntado, o usuário quer manter assim. Nada mudou no código.
-- **Pendente na máquina dele:** `notify-send` (descarta o "Não perturbe") e o
+- **Ainda pendente na máquina dele (2026-11-04):** `notify-send` (descarta o "Não perturbe") e o
   teste com a janela atrás de outra.
 
 ## 2026-11-03: release v0.7.11
