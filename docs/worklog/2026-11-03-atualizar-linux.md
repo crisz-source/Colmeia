@@ -185,4 +185,4 @@ instalado (só o código-fonte), o que pareceu "continua 0.7.8".
   `linux-x86_64-deb`. CI do main com o teste corrigido (41825028681): linux ✅,
   windows ✅. Uma rodada verde não prova o fim de uma corrida intermitente;
   a prova é o clique não depender mais da resposta da janela destruída.
-- **Não coberto:** atualização 0.7.11 → 0.7.12 pelo botão; falta o usuário testar.
+- **Atualização 0.7.11 → 0.7.12 pelo botão no Linux:** funcionou na máquina do usuário (relato dele em 2026-11-04).
