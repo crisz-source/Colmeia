@@ -170,7 +170,7 @@ try {
     userClaude = (await tabIds()).find((i) => i !== userShell);
     await until("2 processos", () => paneProcs().length === 2);
     await until("Claude ocioso (SessionStart)", async () => (await badgeOf(userClaude)) === "idle");
-    await until("seção Agentes", () => js("return !document.querySelector('#agents-group').hidden"));
+    await until("resumo dos agentes", () => js("return document.querySelector('#agents-summary').textContent.includes('de 1')"));
     return `badge shell=${await badgeOf(userShell)}, claude=${await badgeOf(userClaude)}`;
   });
 
@@ -350,36 +350,6 @@ try {
     await mcp.ok("close_agent", { id: r.agents[0].id });
     await until("aba some", async () => !(await tabIds()).includes(r.agents[0].id));
     return `${after.length} painéis depois do reload`;
-  });
-
-  await check("explorador: abrir projeto mostra a árvore; clicar abre no editor", async () => {
-    mkdirSync(join(repo, "src"), { recursive: true });
-    mkdirSync(join(repo, "docs"), { recursive: true });
-    writeFileSync(join(repo, "src", "main.go"), "package main\n");
-    writeFileSync(join(repo, "README.md"), "# projeto\n");
-    writeFileSync(join(repo, "docs", "guia.md"), "guia\n");
-    // O seletor de pasta é nativo (não dá para clicar via WebDriver): o
-    // projeto entra pelo mesmo armazenamento que o seletor usa.
-    await js(`localStorage.setItem("colmeia.projects", JSON.stringify([${JSON.stringify(repo)}]));
-      localStorage.setItem("colmeia.activeProject", JSON.stringify(${JSON.stringify(repo)}));
-      window.__antiga = true; setTimeout(() => location.reload(), 0); return true`);
-    await until("página nova", () => js("return window.__antiga !== true && !!document.querySelector('#launch [data-kind=shell]')"), 20000);
-    await until("árvore", () => js("return document.querySelectorAll('#explorer-tree .tree-row').length > 0"));
-    const top = await js("return [...document.querySelectorAll('#explorer-tree .tree > li > .tree-row')].map(b => b.dataset.path)");
-    if (JSON.stringify(top) !== JSON.stringify(["docs", "src", "README.md"])) throw new Error(`raiz: ${JSON.stringify(top)} (.git deveria estar escondido)`);
-    await click('#explorer-tree .tree-row[data-path="src"]');
-    await until("src expandida", () => js(`return !!document.querySelector('#explorer-tree .tree-row[data-path="src/main.go"]')`));
-    await shot("10-explorador");
-    await click('#explorer-tree .tree-row[data-path="src/main.go"]');
-    const log = join(TMP, "editor.log");
-    await until("editor chamado", () => existsSync(log) && readFileSync(log, "utf8").includes("main.go"));
-    const opened = readFileSync(log, "utf8").trim();
-    if (opened !== join(repo, "src", "main.go")) throw new Error(`abriu: ${opened}`);
-    await click('#explorer-tree .tree-row[data-path="src"]');
-    await until("src recolhida", () => js(`return !document.querySelector('#explorer-tree .tree-row[data-path="src/main.go"]')`));
-    // Volta ao normal para os testes seguintes.
-    await js(`localStorage.removeItem("colmeia.activeProject"); localStorage.removeItem("colmeia.projects"); return true`);
-    return `raiz ${top.join(", ")}; editor abriu ${opened}`;
   });
 
   await check("conectar e desconectar do Claude Code (config temporária)", async () => {

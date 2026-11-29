@@ -6,7 +6,7 @@
     <title>Colmeia</title>
   </head>
   <body>
-    <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Terminais e agentes">
+    <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Agentes e histórico">
       <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
 
       <section class="restore" id="restore" hidden>
@@ -18,27 +18,21 @@
         </div>
       </section>
 
-      <section class="group" id="launch-group" data-fold="launch">
-        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Novo terminal</button></h2>
-        <div class="group-body">
-          <div class="list" id="launch" role="radiogroup" aria-label="O que abrir"></div>
-        </div>
-      </section>
+      <div class="alert alert-side" id="needs-you" hidden></div>
 
-      <section class="group" id="mine-group" data-fold="mine">
+      <section class="group group-mine" id="mine-group" data-fold="mine">
         <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Meus agentes</button><button type="button" class="h-action" id="mine-dir" aria-label="Escolher a pasta dos agentes" title="Escolher a pasta dos agentes"><span class="ico" data-icon="folder"></span></button></h2>
         <div class="group-body">
-          <div class="list" id="mine" aria-label="Meus agentes" hidden></div>
+          <div class="mine" id="mine" aria-label="Meus agentes" hidden></div>
           <div class="mine-note" id="mine-note"></div>
         </div>
       </section>
 
-      <section class="group" id="agents-group" data-fold="agents" hidden>
-        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Agentes</button></h2>
+      <section class="group group-history" id="history-group" data-fold="history">
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Histórico</button></h2>
+        <div class="agents-summary" id="agents-summary"></div>
         <div class="group-body">
-          <div class="agents-summary" id="agents-summary"></div>
-          <div class="alert" id="needs-you" hidden></div>
-          <ul class="agents" id="agents"></ul>
+          <ul class="history" id="history" aria-label="Sessões dos agentes"></ul>
         </div>
       </section>
 
@@ -63,6 +57,8 @@
       <header class="toolbar">
         <button type="button" class="tool" id="toggle-left" data-side="left" aria-pressed="true" title="Ocultar a barra da esquerda" aria-label="Barra da esquerda"><span class="ico" data-icon="sidebarLeft"></span></button>
         <div class="tool-sep"></div>
+        <div class="tool-seg launch" id="launch" role="radiogroup" aria-label="Novo terminal"></div>
+        <div class="tool-sep"></div>
         <div class="tool-seg" id="layouts" role="group" aria-label="Layout do grid">
           <button type="button" class="tool" data-layout="1x1" title="1×1: um terminal" aria-label="Grade 1 por 1"></button>
           <button type="button" class="tool" data-layout="1x2" title="1×2: dois lado a lado" aria-label="Grade 1 por 2"></button>
@@ -72,26 +68,9 @@
         </div>
         <div class="tool-fill"></div>
         <button type="button" class="tool" id="theme-toggle"></button>
-        <div class="tool-sep"></div>
-        <button type="button" class="tool" id="toggle-right" data-side="right" aria-pressed="true" title="Ocultar a barra da direita" aria-label="Barra da direita"><span class="ico" data-icon="sidebarRight"></span></button>
       </header>
       <main class="workspace" id="workspace"></main>
     </div>
-
-    <aside class="sidebar sidebar-right" id="sidebar-right" aria-label="Projetos">
-      <section class="group group-grow" id="projects-group">
-        <h2>Projetos <button type="button" class="h-action" id="add-project" aria-label="Abrir projeto" title="Abrir projeto"><span class="ico" data-icon="plus"></span></button></h2>
-        <ul class="projects" id="projects"></ul>
-        <div class="explorer" id="explorer" hidden>
-          <div class="explorer-head">
-            <span class="explorer-title" id="explorer-title"></span>
-            <button type="button" class="h-action" id="explorer-refresh" aria-label="Atualizar arquivos" title="Atualizar arquivos"><span class="ico" data-icon="refresh"></span></button>
-            <button type="button" class="h-action" id="explorer-editor" aria-label="Abrir projeto no editor" title="Abrir projeto no editor"><span class="ico" data-icon="popout"></span></button>
-          </div>
-          <div class="explorer-tree" id="explorer-tree"></div>
-        </div>
-      </section>
-    </aside>
 
     <dialog class="about" id="about">
       <form method="dialog">

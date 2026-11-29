@@ -229,6 +229,10 @@ impl App {
             started_at: session::now(),
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());
+        // Agente retomado: a sessão já existe e o hook não a anuncia como nova.
+        if let (Some(s), Some(a)) = (&meta.claude_session, &meta.agent) {
+            crate::historico::record(s, a, &meta.cwd, meta.task.as_deref());
+        }
         Ok(PaneView { meta, status: Status::Starting })
     }
 
@@ -289,14 +293,36 @@ impl App {
             match panes.get_mut(&id) {
                 Some(m) if m.kind == Kind::Claude && m.claude_session.as_deref() != Some(session) => {
                     m.claude_session = Some(session.to_string());
-                    true
+                    Some(m.clone())
                 }
-                _ => false,
+                _ => None,
             }
         };
-        if changed {
+        if let Some(m) = changed {
+            // Só os agentes de Meus agentes entram no histórico.
+            if let Some(agent) = &m.agent {
+                crate::historico::record(session, agent, &m.cwd, m.task.as_deref());
+                let _ = self.handle.emit("history-changed", ());
+            }
             self.autosave();
         }
+    }
+
+    /// Prompt enviado ou resposta terminada num agente: sobe no histórico.
+    pub fn touch_history(&self, id: u64, transcript: Option<&str>) {
+        let session = {
+            let panes = self.panes.lock().expect("painéis");
+            panes.get(&id).filter(|m| m.agent.is_some()).and_then(|m| m.claude_session.clone())
+        };
+        if let Some(s) = session {
+            crate::historico::touch(&s, transcript);
+            let _ = self.handle.emit("history-changed", ());
+        }
+    }
+
+    /// Painel aberto com esta sessão do Claude, se houver.
+    pub fn pane_with_session(&self, session: &str) -> Option<u64> {
+        self.panes.lock().expect("painéis").values().find(|m| m.claude_session.as_deref() == Some(session)).map(|m| m.id)
     }
 
     pub fn set_layout(&self, layout: serde_json::Value) {

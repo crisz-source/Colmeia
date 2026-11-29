@@ -3,7 +3,7 @@ mod app;
 mod atualizacao;
 mod connect;
 mod control;
-mod explorer;
+mod historico;
 mod hook_cli;
 mod mcp;
 mod meus_agentes;
@@ -210,15 +210,58 @@ fn app_info(app: State<'_, App>) -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION"), "exe": exe_path(), "window": app.window_no })
 }
 
+/// Sessões guardadas dos agentes, mais recente primeiro; `pane` é o painel
+/// aberto com a sessão, se houver.
 #[tauri::command]
-async fn list_dir(root: String, path: String) -> Result<explorer::Listing, String> {
-    explorer::list(&root, &path)
+async fn agent_history(app: State<'_, App>) -> Result<Vec<Value>, String> {
+    Ok(historico::list()
+        .into_iter()
+        .map(|e| {
+            let pane = app.pane_with_session(&e.session);
+            let name = e.agent.rsplit(':').next().unwrap_or(&e.agent).to_string();
+            json!({
+                "session": e.session,
+                "agent": e.agent,
+                "name": name,
+                "cwd": e.cwd,
+                "title": e.task.or(e.title),
+                "started_at": e.started_at,
+                "updated_at": e.updated_at,
+                "pane": pane,
+            })
+        })
+        .collect())
 }
 
-/// Abre o arquivo no editor externo; devolve o nome do editor usado.
+/// Reabre a conversa de um agente com `claude --resume`, na pasta original.
 #[tauri::command]
-async fn open_in_editor(root: String, path: String) -> Result<String, String> {
-    explorer::open_in_editor(&root, &path)
+async fn resume_history(app: State<'_, App>, session: String) -> Result<PaneView, String> {
+    if let Some(id) = app.pane_with_session(&session) {
+        return app.view(id).ok_or_else(|| "painel sumiu".into());
+    }
+    let e = historico::find(&session).ok_or("sessão não está no histórico")?;
+    if !e.cwd.is_dir() {
+        return Err(format!("a pasta {} não existe mais", e.cwd.display()));
+    }
+    app.spawn(SpawnRequest {
+        kind: Kind::Claude,
+        shell: None,
+        cwd: e.cwd,
+        origin: Origin::User,
+        name: None,
+        task: e.task,
+        branch: None,
+        permission_mode: None,
+        agent: Some(e.agent),
+        resume: Some(e.session),
+        history: vec![],
+        extra_args: vec![],
+    })
+}
+
+#[tauri::command]
+fn forget_history(session: String) {
+    historico::forget(&session);
 }
 
 /// A interface manda o layout a cada mudança; vira o salvamento automático.
@@ -456,6 +499,9 @@ fn control_handler(handle: AppHandle) -> control::Handler {
                 if let Some(sid) = req["event"]["session_id"].as_str() {
                     app.set_claude_session(id, sid);
                 }
+                if matches!(req["event"]["hook_event_name"].as_str(), Some("UserPromptSubmit" | "Stop")) {
+                    app.touch_history(id, req["event"]["transcript_path"].as_str());
+                }
                 let Some(ev) = HookEvent::from_hook_json(&req["event"]) else { return Ok(json!({ "ignored": true })) };
                 let status = app.mgr.apply_hook(id.into(), &ev).map_err(|e| e.to_string())?;
                 Ok(json!({ "status": status }))
@@ -591,8 +637,9 @@ pub fn run() {
             restore_session,
             discard_session,
             confirm_quit,
-            list_dir,
-            open_in_editor,
+            agent_history,
+            resume_history,
+            forget_history,
             my_agents,
             set_agents_dir,
             update_check,

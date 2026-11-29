@@ -101,10 +101,10 @@ button {
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 236px;
+  width: 264px;
   flex: none;
   background: var(--side);
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .sidebar-left {
@@ -113,16 +113,18 @@ button {
 
 /* O rodapé desce até o fim; as seções ficam em cima. */
 .sidebar-left .foot {
+  flex: none;
   margin-top: auto;
 }
 
-.sidebar-right {
-  width: 252px;
-  border-left: 1px solid var(--border);
+.brand,
+.restore,
+.alert-side {
+  flex: none;
 }
 
-.sidebar-right .group-grow {
-  padding-top: 12px;
+.alert-side {
+  margin: 8px 12px 0;
 }
 
 .brand {
@@ -205,16 +207,31 @@ button {
   color: var(--text);
 }
 
-/* Lista: o que abrir */
-.list {
+/* Meus agentes: em cima, até 40% da barra; rola se a lista for longa. */
+.group-mine {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+  max-height: 40%;
+  min-height: 0;
 }
 
-.list button {
+.group-mine > .group-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mine {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-y: auto;
+}
+
+.mine button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -227,17 +244,139 @@ button {
   cursor: pointer;
 }
 
-.list button:last-child {
+.mine button {
+  flex: none;
+}
+
+.mine button:last-child {
   border-bottom: 0;
 }
 
-.list button:hover {
+.mine button:hover {
   background: var(--hover);
 }
 
-.list button[aria-checked="true"] {
-  background: var(--hover);
-  box-shadow: inset 2px 0 0 var(--accent);
+/* Histórico: o resto da barra, rolando por dentro. */
+.group-history {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 120px;
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+
+.group-history.folded {
+  flex: none;
+  min-height: 0;
+}
+
+.group-history > .group-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -6px;
+  overflow-y: auto;
+}
+
+.agents-summary {
+  margin: -3px 0 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-summary:empty,
+.group-history.folded .agents-summary {
+  display: none;
+}
+
+.history {
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+
+.history-empty {
+  padding: 4px 6px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.hist {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.hist:hover,
+.hist.open {
+  background: var(--raised);
+}
+
+.hist-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hist-agent {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-when {
+  flex: none;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-remove {
+  display: none;
+  padding: 4px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.hist:hover .hist-remove,
+.hist-remove:focus-visible {
+  display: inline-flex;
+}
+
+.hist:hover .hist-when {
+  display: none;
+}
+
+.hist-remove:hover {
+  color: var(--danger);
 }
 
 .mine-note {
@@ -267,186 +406,6 @@ button {
 button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
-}
-
-/* Explorador de arquivos do projeto ativo */
-/* Projetos ocupa a barra da direita inteira: a árvore rola dentro dela. Se
-   nem o mínimo couber, a barra rola. */
-.group-grow {
-  display: flex;
-  flex: 1 0 260px;
-  flex-direction: column;
-  min-height: 260px;
-  overflow: hidden;
-}
-
-.explorer {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  margin-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.explorer-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 7px 2px 4px;
-}
-
-.explorer-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.explorer-tree {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.tree,
-.tree ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tree-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  height: 24px;
-  padding-right: 6px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  font-size: 12.5px;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.tree-row:hover {
-  background: var(--raised);
-}
-
-.tree-row:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-
-.tree-chevron {
-  display: inline-flex;
-  width: 12px;
-  flex: none;
-  color: var(--faint);
-}
-
-.tree-icon {
-  display: inline-flex;
-  flex: none;
-  color: var(--muted);
-}
-
-.tree-row[aria-expanded] .tree-icon,
-li[aria-expanded] > .tree-row .tree-icon {
-  color: var(--accent);
-}
-
-.tree-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.tree-note {
-  height: 22px;
-  color: var(--faint);
-  font-size: 11.5px;
-  line-height: 22px;
-}
-
-.projects-empty .btn {
-  width: 100%;
-}
-
-/* Projetos */
-.projects {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.projects-empty {
-  color: var(--faint);
-  font-size: 12px;
-}
-
-.project {
-  display: flex;
-  align-items: center;
-  border-radius: 6px;
-}
-
-.project:hover,
-.project.active {
-  background: var(--raised);
-}
-
-.project.active .project-pick .ico {
-  color: var(--accent);
-}
-
-.project-pick {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-
-.project-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-remove {
-  display: inline-flex;
-  padding: 4px;
-  margin-right: 4px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--faint);
-  cursor: pointer;
-  opacity: 0;
-}
-
-.project:hover .project-remove,
-.project-remove:focus-visible {
-  opacity: 1;
-}
-
-.project-remove:hover {
-  color: var(--danger);
 }
 
 /* Rodapé */
@@ -555,6 +514,20 @@ li[aria-expanded] > .tree-row .tree-icon {
 .tool-seg {
   display: flex;
   gap: 2px;
+}
+
+.tool-label {
+  gap: 6px;
+  width: auto;
+  padding: 0 9px 0 7px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.launch .tool[aria-checked="true"] {
+  border-color: var(--border);
+  background: var(--raised);
+  color: var(--text);
 }
 
 .tool-sep {
@@ -884,56 +857,6 @@ li[aria-expanded] > .tree-row .tree-icon {
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
-}
-
-.agents-summary {
-  margin: -3px 0 7px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.agents-summary:empty {
-  display: none;
-}
-
-.agents {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.agent-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-row:hover {
-  background: var(--raised);
-}
-
-.agent-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-state {
-  color: var(--muted);
-  font-size: 11.5px;
 }
 
 .alert {

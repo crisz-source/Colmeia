@@ -47,7 +47,7 @@ Anote o resultado de cada item (✅ / ❌ e, se falhar, um print ou a mensagem).
 | # | Teste | Esperado |
 |---|---|---|
 | 1 | `cargo test -p colmeia-core` | Todos passam, inclusive os 5 de `pty_windows` |
-| 2 | Abrir o app | Barra da esquerda, grid com barra de ferramentas, barra da direita (Projetos); em **Novo terminal** aparecem Claude e `pwsh`/`powershell`/`cmd`/`git bash`/`wsl` (os instalados) |
+| 2 | Abrir o app | Barra da esquerda (Meus agentes e Histórico) e grid com barra de ferramentas; na barra de cima aparecem Claude e `pwsh`/`powershell`/`cmd`/`git bash`/`wsl` (os instalados) |
 | 3 | Abrir um terminal de cada shell | Prompt aparece; digitar funciona; cores; redimensionar a janela ajusta o terminal |
 | 4 | Clicar em **Claude** | O Claude Code abre no painel. Se der "não encontrado", anote como o Claude foi instalado |
 | 5 | Layout 2×2 e 1×2; **+** depois das abas; esconder as barras; tema ☀/☾ | 4 painéis do mesmo tamanho; 1×2 lado a lado; o **+** abre aba no mesmo grupo; o grid ocupa a largura; tema muda também nos terminais |
@@ -60,7 +60,7 @@ Anote o resultado de cada item (✅ / ❌ e, se falhar, um print ou a mensagem).
 | 12 | Destacar um painel (⧉) e "Devolver ao grid" | Janela própria com o histórico; volta ao grid sem reiniciar |
 | 13 | Fechar o app com um agente trabalhando | Pergunta "Há 1 agente trabalhando. Fechar mesmo?" |
 | 14 | Fechar e abrir de novo → **Restaurar** | Mesmo layout; Claude com a conversa (`--resume`); shells com a tela de antes |
-| 15 | **Projetos → +** (escolher uma pasta) | Árvore de arquivos; clicar num arquivo abre no VS Code (ou no programa padrão) |
+| 15 | Abrir um agente de Meus agentes, mandar uma mensagem e fechar o painel | A sessão aparece no **Histórico** com a mensagem como título; clicar retoma a conversa |
 | 16 | Abrir o Colmeia uma segunda vez | Não abre outra janela; traz a existente para frente |
 
 ## O que é diferente no Windows (e por quê)

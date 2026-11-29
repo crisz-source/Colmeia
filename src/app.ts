@@ -3,11 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { DockviewGroupPanel } from "dockview-core";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
-import { Explorer } from "./explorer";
 import { icons } from "./icons";
 import { Notifier } from "./notify";
 import type { Kind, PaneView, Status } from "./pane";
-import { basename, Projects } from "./projects";
 import { progress, statusLabel } from "./status";
 import { currentTheme, onThemeChange, setTheme, type Theme } from "./theme";
 import { MAX_PANES, Workspace } from "./workspace";
@@ -21,6 +19,11 @@ interface McpStatus {
   connected: boolean;
   points_here: boolean;
   command: string | null;
+}
+
+/** Último nome do caminho; aceita `/` e `\\` (Windows). */
+function basename(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -61,13 +64,11 @@ function say(text: string): void {
 }
 
 let workspace: Workspace;
-let projects: Projects;
-let explorer: Explorer;
 let notifier: Notifier;
 
 /** Abre `n` terminais do tipo escolhido; com `group`, como abas dele. */
 async function openPanes(n: number, group?: DockviewGroupPanel): Promise<number> {
-  const cwd = projects.active ?? state.home;
+  const cwd = state.home;
   let opened = 0;
   for (let i = 0; i < n; i++) {
     if (workspace.count >= MAX_PANES) break;
@@ -95,10 +96,9 @@ function renderLaunch(): void {
     b.type = "button";
     b.setAttribute("role", "radio");
     b.dataset.kind = kind;
-    if (shell) {
-      b.dataset.shell = shell.path;
-      b.title = shell.path;
-    }
+    b.className = "tool tool-label";
+    b.title = shell ? `Novo ${label}: ${shell.path}` : "Novo Claude";
+    if (shell) b.dataset.shell = shell.path;
     const checked = kind === state.kind && (kind === "claude" || shell?.path === state.shell);
     b.setAttribute("aria-checked", String(checked));
     b.innerHTML = `<span class="ico${kind === "claude" ? " ico-accent" : ""}">${icon}</span><span></span>`;
@@ -165,7 +165,7 @@ async function renderMine(): Promise<void> {
 async function openAgent(name: string): Promise<void> {
   if (workspace.count >= MAX_PANES) return say(`Limite de ${MAX_PANES} painéis.`);
   try {
-    const view = await invoke<PaneView>("spawn_pane", { kind: "claude", cwd: projects.active ?? state.home, agent: name });
+    const view = await invoke<PaneView>("spawn_pane", { kind: "claude", cwd: state.home, agent: name });
     await workspace.add(view);
   } catch (e) {
     say(`Não foi possível abrir ${name}: ${e}`);
@@ -207,19 +207,16 @@ function wireLayout(): void {
 
 // --- Barras laterais, seções recolhíveis e tema --------------------------
 function wireSidebars(): void {
-  for (const side of ["left", "right"] as const) {
-    const bar = $(`#sidebar-${side}`);
-    const btn = $(`#toggle-${side}`);
-    const where = side === "left" ? "da esquerda" : "da direita";
-    const show = (visible: boolean) => {
-      bar.hidden = !visible;
-      btn.setAttribute("aria-pressed", String(visible));
-      btn.title = `${visible ? "Ocultar" : "Mostrar"} a barra ${where}`;
-      prefs.set(`sidebar.${side}`, visible ? "" : "hidden");
-    };
-    show(prefs.get(`sidebar.${side}`) !== "hidden");
-    btn.addEventListener("click", () => show(bar.hidden !== false));
-  }
+  const bar = $("#sidebar-left");
+  const btn = $("#toggle-left");
+  const show = (visible: boolean) => {
+    bar.hidden = !visible;
+    btn.setAttribute("aria-pressed", String(visible));
+    btn.title = `${visible ? "Ocultar" : "Mostrar"} a barra da esquerda`;
+    prefs.set("sidebar.left", visible ? "" : "hidden");
+  };
+  show(prefs.get("sidebar.left") !== "hidden");
+  btn.addEventListener("click", () => show(bar.hidden !== false));
 }
 
 function wireFolds(): void {
@@ -272,14 +269,15 @@ function renderEmpty(host: HTMLElement): void {
   host.querySelector("button")!.addEventListener("click", () => void openPanes(1));
 }
 
-// --- Agentes -----------------------------------------------------------
+// --- Agentes e histórico ---------------------------------------------
+/** Resumo no título do Histórico e o alerta de quem precisa de você. */
 function renderAgents(): void {
   const views = workspace.views().filter((v) => v.kind === "claude");
-  $("#agents-group").hidden = views.length === 0;
   const p = progress(views);
-  const parts = [`${p.done} de ${p.total} concluído${p.total === 1 ? "" : "s"}`];
+  const parts = [];
+  if (p.total) parts.push(`${p.done} de ${p.total} concluído${p.total === 1 ? "" : "s"}`);
   if (p.needsYou) parts.push(`${p.needsYou} precisa${p.needsYou === 1 ? "" : "m"} de você`);
-  $("#agents-summary").textContent = views.length ? parts.join(" · ") : "";
+  $("#agents-summary").textContent = parts.join(" · ");
 
   const needing = views.filter((v) => v.status.state === "needs_you");
   const alert = $("#needs-you");
@@ -295,56 +293,96 @@ function renderAgents(): void {
       return b;
     }),
   );
+  paintIcons(alert);
+  paintHistory();
+}
 
-  $("#agents").replaceChildren(
-    ...views.map((v) => {
+interface HistoryEntry {
+  session: string;
+  agent: string;
+  name: string;
+  cwd: string;
+  title: string | null;
+  started_at: number;
+  updated_at: number;
+  pane: number | null;
+}
+
+let history: HistoryEntry[] = [];
+let historyTimer = 0;
+
+/** Relê o histórico do disco (sessão nova, painel fechado, foco na janela). */
+function refreshHistory(delay = 0): void {
+  clearTimeout(historyTimer);
+  historyTimer = window.setTimeout(async () => {
+    try {
+      history = await invoke<HistoryEntry[]>("agent_history");
+    } catch (e) {
+      say(`Não foi possível ler o histórico: ${e}`);
+    }
+    paintHistory();
+  }, delay);
+}
+
+function ago(secs: number): string {
+  const d = Math.max(0, Date.now() / 1000 - secs);
+  if (d < 60) return "agora";
+  if (d < 3600) return `${Math.floor(d / 60)}m`;
+  if (d < 86400) return `${Math.floor(d / 3600)}h`;
+  if (d < 86400 * 30) return `${Math.floor(d / 86400)}d`;
+  return new Date(secs * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+/** Uma linha por sessão: agente, título, há quanto tempo e, se aberta, o
+ * estado ao vivo. Clicar vai ao painel ou retoma a conversa. */
+function paintHistory(): void {
+  const ul = $("#history");
+  if (history.length === 0) {
+    ul.innerHTML = `<li class="history-empty">As conversas dos seus agentes aparecem aqui para retomar depois.</li>`;
+    return;
+  }
+  ul.replaceChildren(
+    ...history.map((h) => {
+      const view = h.pane != null ? workspace.view(h.pane) : undefined;
       const li = document.createElement("li");
-      li.innerHTML = `<button type="button" class="agent-row"><span class="badge" aria-hidden="true"></span><span class="agent-name"></span><span class="agent-state"></span></button>`;
-      li.querySelector<HTMLElement>(".badge")!.dataset.state = v.status.state;
-      li.querySelector(".agent-name")!.textContent = v.name ?? v.title;
-      li.querySelector(".agent-state")!.textContent = shortState(v.status);
-      li.querySelector<HTMLButtonElement>(".agent-row")!.title = v.task ?? v.title;
-      li.querySelector("button")!.addEventListener("click", () => workspace.focus(v.id));
+      li.className = "hist" + (view ? " open" : "");
+      li.innerHTML = `
+        <button type="button" class="hist-pick"><span class="hist-agent"></span><span class="hist-title"></span><span class="hist-when"></span><span class="badge" aria-hidden="true"></span></button>
+        <button type="button" class="hist-remove" aria-label="Tirar do histórico" title="Tirar do histórico">${icons.close}</button>`;
+      li.querySelector(".hist-agent")!.textContent = h.name;
+      li.querySelector(".hist-title")!.textContent = h.title ?? "sem mensagem";
+      li.querySelector(".hist-when")!.textContent = ago(h.updated_at);
+      const badge = li.querySelector<HTMLElement>(".badge")!;
+      if (view) badge.dataset.state = view.status.state;
+      else badge.hidden = true;
+      const pick = li.querySelector<HTMLButtonElement>(".hist-pick")!;
+      const where = view ? `aberta: ${shortState(view.status)}` : "clique para retomar";
+      pick.title = `${h.title ?? "Sessão sem mensagem"}\n${h.agent} · ${h.cwd}\n${new Date(h.updated_at * 1000).toLocaleString("pt-BR")} · ${where}`;
+      pick.addEventListener("click", () => void openHistory(h));
+      li.querySelector(".hist-remove")!.addEventListener("click", async () => {
+        await invoke("forget_history", { session: h.session }).catch(() => undefined);
+        refreshHistory();
+      });
       return li;
     }),
   );
-  paintIcons($("#agents-group"));
+}
+
+async function openHistory(h: HistoryEntry): Promise<void> {
+  if (h.pane != null && workspace.view(h.pane)) return workspace.focus(h.pane);
+  if (workspace.count >= MAX_PANES) return say(`Limite de ${MAX_PANES} painéis.`);
+  try {
+    const view = await invoke<PaneView>("resume_history", { session: h.session });
+    if (!workspace.view(view.id)) await workspace.add(view);
+    workspace.focus(view.id);
+    refreshHistory();
+  } catch (e) {
+    say(`Não foi possível retomar ${h.name}: ${e}`);
+  }
 }
 
 function shortState(s: Status): string {
   return s.state === "needs_you" ? "precisa de você" : statusLabel(s).replace(/ \(.*\)$/, "");
-}
-
-// --- Projetos ----------------------------------------------------------
-function renderProjects(): void {
-  const ul = $("#projects");
-  const active = projects.active;
-  $("#explorer").hidden = !active;
-  $("#explorer-title").textContent = active ? basename(active) : "";
-  $("#explorer-title").title = active ?? "";
-  explorer?.setRoot(active);
-  if (projects.all.length === 0) {
-    ul.innerHTML = `<li class="projects-empty"><button type="button" class="btn" id="open-project-empty">${icons.folder}<span>Abrir projeto</span></button></li>`;
-    $("#open-project-empty").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
-  } else {
-    ul.replaceChildren(
-      ...projects.all.map((path) => {
-        const li = document.createElement("li");
-        li.className = "project" + (path === projects.active ? " active" : "");
-        li.innerHTML = `
-          <button type="button" class="project-pick"><span class="ico" data-icon="folder"></span><span class="project-name"></span></button>
-          <button type="button" class="project-remove" aria-label="Remover da lista">${icons.close}</button>`;
-        const pick = li.querySelector<HTMLButtonElement>(".project-pick")!;
-        pick.title = path;
-        li.querySelector(".project-name")!.textContent = basename(path);
-        pick.addEventListener("click", () => projects.select(path === projects.active ? null : path));
-        li.querySelector(".project-remove")!.addEventListener("click", () => projects.remove(path));
-        return li;
-      }),
-    );
-  }
-  paintIcons(ul);
-  renderFooter();
 }
 
 // --- Conexão com o Claude Code ------------------------------------------
@@ -530,10 +568,6 @@ export async function runMain(): Promise<void> {
     notifier.setWindow(i.window);
     notifier.count(progress(workspace.views()).needsYou);
   });
-  explorer = new Explorer($("#explorer-tree"), say);
-  $("#explorer-refresh").addEventListener("click", () => void explorer.refresh());
-  $("#explorer-editor").addEventListener("click", () => void explorer.openInEditor());
-  projects = new Projects(() => renderProjects());
   workspace = new Workspace($("#workspace"), {
     onChange,
     renderEmpty,
@@ -548,18 +582,22 @@ export async function runMain(): Promise<void> {
   wireLayout();
   wireAbout();
   wireUpdate();
-  $("#add-project").addEventListener("click", () => void projects.pick().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
 
   await listen<{ id: number; status: Status }>("pane-status", (e) => {
     workspace.setStatus(e.payload.id, e.payload.status);
     const view = workspace.view(e.payload.id);
     if (view) notifier.status(view);
   });
-  await listen<PaneView>("pane-created", (e) => void workspace.add(e.payload));
+  await listen<PaneView>("pane-created", (e) => {
+    void workspace.add(e.payload);
+    refreshHistory(300);
+  });
   await listen<number>("pane-closed", (e) => {
     workspace.forget(e.payload);
     notifier.forget(e.payload);
+    refreshHistory(300);
   });
+  await listen("history-changed", () => refreshHistory(300));
   await listen<number>("pane-popped", (e) => workspace.detach(e.payload));
   await listen<number>("pane-docked", (e) => void workspace.dock(e.payload));
   // Depois dos ouvintes: painéis criados antes desta janela carregar (ex.:
@@ -582,8 +620,13 @@ export async function runMain(): Promise<void> {
   $("#mine-dir").addEventListener("click", () => void pickAgentsDir().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
   void renderMine();
   // Agente novo na pasta aparece ao voltar para a janela, sem reiniciar.
-  window.addEventListener("focus", () => void renderMine());
-  renderProjects();
+  window.addEventListener("focus", () => {
+    void renderMine();
+    refreshHistory();
+  });
+  // "5m" envelhece sozinho.
+  window.setInterval(paintHistory, 60_000);
+  refreshHistory();
   onChange();
   void refreshMcp();
   if (workspace.count === 0) void offerRestore();

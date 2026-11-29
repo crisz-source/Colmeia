@@ -162,12 +162,14 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
 
 ## Usar o Colmeia
 
-1. **Projetos** (barra direita) → **+** → escolha a pasta de trabalho. Os
-   terminais e agentes abrem nela.
-2. **Novo terminal** (barra esquerda) → **Claude** ou um shell. Os botões de
-   layout (1×1 a 4×4) abrem vários de uma vez.
-3. Acompanhe o status em cada aba e na seção **Agentes**. Quando um painel
-   *precisa de você*, clique em **Ir** e responda.
+1. **Meus agentes** (barra esquerda) → clique num agente para abri-lo. Os
+   botões **Claude** e de cada shell, na barra de cima, abrem um terminal; os
+   de layout (1×1 a 4×4) abrem vários de uma vez.
+2. **Histórico** (embaixo de Meus agentes): cada conversa de um agente fica
+   guardada. Clique para voltar ao painel ou, se ele já fechou, retomar a
+   conversa (`claude --resume`) na pasta onde ela aconteceu.
+3. Acompanhe o status em cada aba e no ponto ao lado de cada sessão do
+   Histórico. Quando um painel *precisa de você*, clique em **Ir** e responda.
 4. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
    como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
 

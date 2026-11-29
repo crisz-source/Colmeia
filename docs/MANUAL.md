@@ -62,9 +62,9 @@ recolhe ou abre; o app lembra disso.
 
 | Seção | Para que serve |
 |---|---|
-| **Novo terminal** | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
-| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta do projeto ativo. Agente novo na pasta aparece ao voltar para a janela do Colmeia |
-| **Agentes** | Status de cada Claude: *trabalhando*, *concluído*, *precisa de você* (com **Ir**, que leva ao painel) |
+| Alerta | Aparece quando um Claude *precisa de você*; **Ir** leva ao painel |
+| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta pessoal. Agente novo na pasta aparece ao voltar para a janela do Colmeia |
+| **Histórico** | Cada conversa dos seus agentes: agente, primeira mensagem e há quanto tempo. Sessão aberta tem o ponto de status (*trabalhando*, *concluído*, *precisa de você*) e o clique leva ao painel; sessão fechada é retomada com `claude --resume` na pasta original. O **×** tira a sessão da lista (a conversa continua no Claude Code). Guarda as 200 mais recentes |
 | Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
 
 **Várias janelas:** abra o Colmeia de novo pelo menu Iniciar para ter outra
@@ -74,14 +74,12 @@ agentes nela mesma; um Claude de fora usa a primeira janela aberta.
 Antes de **Atualizar agora**, feche as outras janelas: o instalador troca o
 programa que elas estão usando.
 
-Barra da direita: **Projetos**. O **+** escolhe a pasta de trabalho (os
-terminais e agentes abrem nela) e embaixo aparece a árvore de arquivos.
-
 Barra de ferramentas, acima do grid:
 
 | Botão | O que faz |
 |---|---|
-| Barra (nas pontas) | O primeiro e o último botão escondem ou mostram a barra lateral daquele lado |
+| Barra | O primeiro botão esconde ou mostra a barra lateral |
+| Claude / shells | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
 | Layouts | 1×1, 1×2 (dois lado a lado), 2×2, 3×3, 4×4 (até 16 painéis). Completa até o número do layout e reorganiza; nunca fecha painel |
 | ☀ / ☾ | Tema claro ou escuro. Sem escolha, segue o tema do Windows |
 
@@ -95,7 +93,7 @@ conversa, o shell volta com a tela de antes) ou **Começar do zero**.
 pasta), o título da janela mostra quantos estão esperando
 ("Colmeia — 2 precisam de você"). Com a janela sem foco, vem também uma
 notificação do Windows e o ícone pisca na barra de tarefas. Clicar na
-notificação não leva ao painel: use **Ir** na seção Agentes.
+notificação não leva ao painel: use **Ir** no alerta da barra da esquerda.
 
 ## 4. Seus agentes e o MCP
 

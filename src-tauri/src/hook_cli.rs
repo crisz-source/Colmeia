@@ -28,6 +28,8 @@ const KEEP: &[&str] = &[
     "last_assistant_message",
     "source",
     "reason",
+    // Só o caminho: o Colmeia lê dele a primeira mensagem para o histórico.
+    "transcript_path",
 ];
 
 pub fn run() -> i32 {

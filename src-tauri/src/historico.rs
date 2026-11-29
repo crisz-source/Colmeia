@@ -1,0 +1,248 @@
+//! Histórico das sessões dos agentes do usuário: cada conversa de um agente
+//! de Meus agentes fica guardada (id da sessão do Claude, agente, pasta) para
+//! reabrir depois com `claude --resume`. Fica em `historico.json`, na mesma
+//! pasta da sessão salva.
+//!
+//! O título é a primeira mensagem do usuário, lida do transcript local do
+//! Claude Code; o texto do prompt nunca passa pelo hook.
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::session;
+
+/// Sessões guardadas; as mais antigas saem primeiro.
+const MAX_ENTRIES: usize = 200;
+const TITLE_CHARS: usize = 90;
+/// Quanto do transcript ler atrás da primeira mensagem.
+const MAX_TRANSCRIPT_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    /// Id da sessão do Claude Code.
+    pub session: String,
+    /// Agente completo (`plugin:nome`).
+    pub agent: String,
+    pub cwd: PathBuf,
+    /// Tarefa dada pelo MCP (spawn_agents); vira o título.
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub transcript: Option<PathBuf>,
+    /// Primeira mensagem do usuário, já cortada.
+    #[serde(default)]
+    pub title: Option<String>,
+    pub started_at: u64,
+    pub updated_at: u64,
+}
+
+fn file() -> io::Result<PathBuf> {
+    Ok(session::dir()?.join("historico.json"))
+}
+
+fn load_from(path: &Path) -> Vec<Entry> {
+    fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_to(path: &PathBuf, list: &[Entry]) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(list).map_err(io::Error::other)?;
+    session::write_atomic(path, &json)
+}
+
+pub fn load() -> Vec<Entry> {
+    file().map(|f| load_from(&f)).unwrap_or_default()
+}
+
+/// Lê, muda e grava. Erros só vão para o log: o histórico nunca atrapalha
+/// o painel.
+fn update(f: impl FnOnce(&mut Vec<Entry>) -> bool) {
+    let res = file().and_then(|path| {
+        let mut list = load_from(&path);
+        if f(&mut list) {
+            save_to(&path, &list)?;
+        }
+        Ok(())
+    });
+    if let Err(e) = res {
+        eprintln!("colmeia: não foi possível gravar o histórico: {e}");
+    }
+}
+
+/// Sessão nova (ou a mesma, retomada) de um agente.
+pub fn record(session: &str, agent: &str, cwd: &Path, task: Option<&str>) {
+    let now = session::now();
+    update(|list| {
+        upsert(list, session, agent, cwd, task, now);
+        true
+    });
+}
+
+fn upsert(list: &mut Vec<Entry>, session: &str, agent: &str, cwd: &Path, task: Option<&str>, now: u64) {
+    match list.iter_mut().find(|e| e.session == session) {
+        Some(e) => e.updated_at = now,
+        None => list.push(Entry {
+            session: session.to_string(),
+            agent: agent.to_string(),
+            cwd: cwd.to_path_buf(),
+            task: task.map(str::to_owned),
+            transcript: None,
+            title: None,
+            started_at: now,
+            updated_at: now,
+        }),
+    }
+    if list.len() > MAX_ENTRIES {
+        list.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
+        list.truncate(MAX_ENTRIES);
+    }
+}
+
+/// Atividade na sessão (prompt enviado, resposta terminada). Guarda também o
+/// caminho do transcript, que vem nos hooks.
+pub fn touch(session: &str, transcript: Option<&str>) {
+    let now = session::now();
+    let transcript = transcript.filter(|t| t.ends_with(".jsonl")).map(PathBuf::from);
+    update(|list| {
+        let Some(e) = list.iter_mut().find(|e| e.session == session) else { return false };
+        e.updated_at = now;
+        if e.transcript.is_none() && transcript.is_some() {
+            e.transcript = transcript;
+        }
+        true
+    });
+}
+
+pub fn forget(session: &str) {
+    update(|list| {
+        let before = list.len();
+        list.retain(|e| e.session != session);
+        list.len() != before
+    });
+}
+
+pub fn find(session: &str) -> Option<Entry> {
+    load().into_iter().find(|e| e.session == session)
+}
+
+/// Lista para a interface, mais recente primeiro. Acha os títulos que
+/// faltam no transcript e os guarda, para não ler de novo.
+pub fn list() -> Vec<Entry> {
+    let mut list = load();
+    let mut found = false;
+    for e in list.iter_mut().filter(|e| e.title.is_none() && e.task.is_none()) {
+        let path = e.transcript.clone().or_else(|| default_transcript(&e.cwd, &e.session));
+        if let Some(t) = path.as_deref().and_then(first_prompt) {
+            e.title = Some(t);
+            found = true;
+        }
+    }
+    if found {
+        let titles: Vec<(String, String)> =
+            list.iter().filter_map(|e| Some((e.session.clone(), e.title.clone()?))).collect();
+        update(|saved| {
+            for e in saved.iter_mut().filter(|e| e.title.is_none()) {
+                e.title = titles.iter().find(|(s, _)| *s == e.session).map(|(_, t)| t.clone());
+            }
+            true
+        });
+    }
+    list.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
+    list
+}
+
+/// Onde o Claude Code guarda o transcript quando o hook não disse:
+/// `~/.claude/projects/<pasta com tudo que não é letra ou número virando ->/<id>.jsonl`.
+fn default_transcript(cwd: &Path, session: &str) -> Option<PathBuf> {
+    if !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let base = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => crate::app::home()?.join(".claude"),
+    };
+    let slug: String = cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    Some(base.join("projects").join(slug).join(format!("{session}.jsonl")))
+}
+
+/// Primeira mensagem que o usuário digitou: pula metadados, comandos
+/// (`<command-name>`...) e respostas de ferramenta.
+fn first_prompt(path: &Path) -> Option<String> {
+    let f = fs::File::open(path).ok()?;
+    for line in BufReader::new(f.take(MAX_TRANSCRIPT_BYTES)).lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if v["type"] != "user" || v["isMeta"] == true {
+            continue;
+        }
+        let content = &v["message"]["content"];
+        let text = match content {
+            Value::String(s) => Some(s.as_str()),
+            Value::Array(parts) => parts.iter().find(|p| p["type"] == "text").and_then(|p| p["text"].as_str()),
+            _ => None,
+        };
+        let Some(text) = text.map(str::trim).filter(|t| !t.is_empty() && !t.starts_with('<')) else { continue };
+        let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Some(cut(&one_line));
+    }
+    None
+}
+
+fn cut(s: &str) -> String {
+    if s.chars().count() <= TITLE_CHARS {
+        return s.to_string();
+    }
+    s.chars().take(TITLE_CHARS - 1).collect::<String>() + "…"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsert_atualiza_a_mesma_sessao_e_limita_o_tamanho() {
+        let mut list = vec![];
+        upsert(&mut list, "s1", "p:a", Path::new("/tmp"), None, 10);
+        upsert(&mut list, "s1", "p:a", Path::new("/tmp"), None, 20);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].started_at, list[0].updated_at), (10, 20));
+        for i in 0..MAX_ENTRIES + 5 {
+            upsert(&mut list, &format!("x{i}"), "p:a", Path::new("/tmp"), None, 100 + i as u64);
+        }
+        assert_eq!(list.len(), MAX_ENTRIES);
+        assert!(!list.iter().any(|e| e.session == "s1"), "a mais antiga sai");
+    }
+
+    #[test]
+    fn primeira_mensagem_pula_metadados_comandos_e_ferramentas() {
+        let d = std::env::temp_dir().join(format!("colmeia-hist-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("s.jsonl");
+        let lines = [
+            r#"{"type":"summary"}"#,
+            r#"{"type":"user","isMeta":true,"message":{"content":"Caveat"}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"  Audite o\n cluster de HML  "}]}}"#,
+            r#"{"type":"user","message":{"content":"segunda"}}"#,
+        ];
+        fs::write(&p, lines.join("\n")).unwrap();
+        assert_eq!(first_prompt(&p).as_deref(), Some("Audite o cluster de HML"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn titulo_longo_e_cortado_e_caminho_padrao_do_transcript() {
+        let t = cut(&"a".repeat(200));
+        assert_eq!(t.chars().count(), TITLE_CHARS);
+        assert!(t.ends_with('…'));
+        assert!(default_transcript(Path::new("/tmp"), "../x").is_none());
+        let p = default_transcript(Path::new("/home/eu/meu proj"), "abc-1");
+        if let Some(p) = p {
+            assert!(p.ends_with("projects/-home-eu-meu-proj/abc-1.jsonl"), "{p:?}");
+        }
+    }
+}

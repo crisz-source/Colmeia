@@ -42,6 +42,16 @@ writeFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), JSON.stringify({ na
 writeFileSync(join(PLUGIN, "permissoes.json"), JSON.stringify({ permissions: { allow: [] } }));
 writeFileSync(join(PLUGIN, "agents", "k8s-auditor.md"), "---\nname: k8s-auditor\ndescription: Auditor de teste\n---\nVocê é...");
 writeFileSync(join(TMP, "data", "config.json"), JSON.stringify({ agents_dir: PLUGIN }));
+// Uma sessão guardada de agente; o título sai da primeira mensagem do transcript.
+const TRANSCRIPT = join(TMP, "sessao-k8s.jsonl");
+writeFileSync(TRANSCRIPT, [
+  JSON.stringify({ type: "user", isMeta: true, message: { content: "Caveat" } }),
+  JSON.stringify({ type: "user", message: { content: "Audite os namespaces de HML" } }),
+].join("\n"));
+const agora = Math.floor(Date.now() / 1000);
+writeFileSync(join(TMP, "data", "historico.json"), JSON.stringify([
+  { session: "11111111-2222-3333-4444-555555555555", agent: "meus-agentes:k8s-auditor", cwd: TMP, transcript: TRANSCRIPT, started_at: agora - 7200, updated_at: agora - 3 * 3600 },
+]));
 
 // Saída do driver (e do app que ele abre) num arquivo: é o que explica um
 // "session not created".
@@ -96,16 +106,23 @@ try {
   session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
   await until("app carregado", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 30000);
 
-  await check("três colunas: terminais e agentes à esquerda, projetos à direita, sem Central", async () => {
+  await check("duas colunas: Meus agentes e Histórico à esquerda, sem barra da direita", async () => {
     const r = await js(`const b = (s) => document.querySelector(s)?.getBoundingClientRect();
-      return { left: b('#sidebar-left'), main: b('.main'), right: b('#sidebar-right'),
-        projetosNaDireita: !!document.querySelector('#sidebar-right #projects-group #add-project'),
-        projetosNaEsquerda: !!document.querySelector('#sidebar-left #projects'),
-        central: !!document.querySelector('#broadcast'), toolbar: !!document.querySelector('.toolbar #layouts') }`);
-    if (!(r.left.right <= r.main.left + 1 && r.main.right <= r.right.left + 1)) throw new Error(JSON.stringify(r));
-    if (!r.projetosNaDireita || r.projetosNaEsquerda || r.central || !r.toolbar) throw new Error(JSON.stringify(r));
+      return { vw: window.innerWidth, left: b('#sidebar-left'), main: b('.main'), mine: b('#mine-group'), hist: b('#history-group'),
+        direita: !!document.querySelector('#sidebar-right, #projects, #explorer, #toggle-right'),
+        launchNaBarra: !!document.querySelector('.toolbar #launch'), toolbar: !!document.querySelector('.toolbar #layouts') }`);
+    if (!(r.left.right <= r.main.left + 1) || Math.abs(r.main.right - r.vw) > 2) throw new Error(JSON.stringify(r));
+    if (r.direita || !r.launchNaBarra || !r.toolbar || !(r.mine.bottom <= r.hist.top + 1)) throw new Error(JSON.stringify(r));
     await shot("01-escuro-vazio");
-    return `esq ${Math.round(r.left.width)}px | centro ${Math.round(r.main.width)}px | dir ${Math.round(r.right.width)}px`;
+    return `esq ${Math.round(r.left.width)}px | centro ${Math.round(r.main.width)}px`;
+  });
+
+  await check("Histórico mostra a sessão guardada com título do transcript", async () => {
+    const r = await until("linha do histórico", () =>
+      js("const l = document.querySelector('#history .hist'); return l ? [l.querySelector('.hist-agent').textContent, l.querySelector('.hist-title').textContent, l.querySelector('.hist-when').textContent] : null"),
+    );
+    if (r.join("|") !== "k8s-auditor|Audite os namespaces de HML|3h") throw new Error(JSON.stringify(r));
+    return r.join(" · ");
   });
 
   await check("rodapé mostra a versão do Colmeia", async () => {
@@ -171,33 +188,31 @@ try {
     return `dica "${plus[0]}"; grupos ${JSON.stringify(after)}`;
   });
 
-  await check("esconder e mostrar as barras laterais", async () => {
+  await check("esconder e mostrar a barra lateral", async () => {
     const w0 = await js("return document.querySelector('#workspace').getBoundingClientRect().width");
     await click("#toggle-left");
-    await click("#toggle-right");
-    const r = await js("return { l: document.querySelector('#sidebar-left').hidden, r: document.querySelector('#sidebar-right').hidden, w: document.querySelector('#workspace').getBoundingClientRect().width, pl: document.querySelector('#toggle-left').getAttribute('aria-pressed') }");
-    if (!r.l || !r.r || r.w <= w0 + 400 || r.pl !== "false") throw new Error(JSON.stringify({ w0, ...r }));
+    const r = await js("return { l: document.querySelector('#sidebar-left').hidden, w: document.querySelector('#workspace').getBoundingClientRect().width, pl: document.querySelector('#toggle-left').getAttribute('aria-pressed') }");
+    if (!r.l || r.w <= w0 + 200 || r.pl !== "false") throw new Error(JSON.stringify({ w0, ...r }));
     await sleep(300);
-    await shot("03-sem-barras");
+    await shot("03-sem-barra");
     await click("#toggle-left");
-    await click("#toggle-right");
-    const back = await js("return !document.querySelector('#sidebar-left').hidden && !document.querySelector('#sidebar-right').hidden");
-    if (!back) throw new Error("não voltaram");
-    return `grid ${Math.round(w0)}px → ${Math.round(r.w)}px sem as barras`;
+    const back = await js("return !document.querySelector('#sidebar-left').hidden");
+    if (!back) throw new Error("não voltou");
+    return `grid ${Math.round(w0)}px → ${Math.round(r.w)}px sem a barra`;
   });
 
   await check("seção recolhe pelo título e lembra depois de recarregar", async () => {
-    await click('#launch-group .h-title');
-    const folded = await js("return { cls: document.querySelector('#launch-group').classList.contains('folded'), vis: document.querySelector('#launch').offsetParent !== null, aria: document.querySelector('#launch-group .h-title').getAttribute('aria-expanded') }");
+    await click('#mine-group .h-title');
+    const folded = await js("return { cls: document.querySelector('#mine-group').classList.contains('folded'), vis: document.querySelector('#mine').offsetParent !== null, aria: document.querySelector('#mine-group .h-title').getAttribute('aria-expanded') }");
     if (!folded.cls || folded.vis || folded.aria !== "false") throw new Error(JSON.stringify(folded));
-    await click("#toggle-right"); // também testa lembrar da barra escondida
+    await click("#toggle-left"); // também testa lembrar da barra escondida
     await js("location.reload(); return true");
     await until("recarregou", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 20000);
-    const after = await js("return { fold: document.querySelector('#launch-group').classList.contains('folded'), right: document.querySelector('#sidebar-right').hidden }");
-    if (!after.fold || !after.right) throw new Error(JSON.stringify(after));
-    await click('#launch-group .h-title');
-    await click("#toggle-right");
-    return "recolhida e barra direita oculta continuam assim após recarregar";
+    const after = await js("return { fold: document.querySelector('#mine-group').classList.contains('folded'), left: document.querySelector('#sidebar-left').hidden }");
+    if (!after.fold || !after.left) throw new Error(JSON.stringify(after));
+    await click("#toggle-left");
+    await click('#mine-group .h-title');
+    return "recolhida e barra oculta continuam assim após recarregar";
   });
 
   await check("tema claro e escuro: página, abas e terminal", async () => {
@@ -273,6 +288,15 @@ try {
     );
     await shot("07-meus-agentes");
     return `aba "${label}"`;
+  });
+
+  await check("clicar numa sessão do histórico retoma o agente", async () => {
+    const before = await tabCount();
+    await click("#history .hist-pick");
+    await until("aba retomada", async () => (await tabCount()) === before + 1);
+    const open = await until("linha marcada como aberta", () => js("return document.querySelector('#history .hist.open') ? true : null"));
+    await shot("08-historico-retomado");
+    return `abas ${before} → ${before + 1}; linha aberta=${open}`;
   });
 } catch (e) {
   failures++;
