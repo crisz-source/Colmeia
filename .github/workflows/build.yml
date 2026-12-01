@@ -91,6 +91,7 @@ jobs:
         run: |
           cargo install tauri-driver --locked
           rustc -O tests/e2e/fake_trust.rs -o target/fake_trust.exe
+          rustc -O tests/e2e/fake_chat.rs -o target/fake_chat.exe
           # msedgedriver da mesma versão do WebView2 do runner.
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
@@ -111,6 +112,7 @@ jobs:
           COLMEIA_BIN: ${{ github.workspace }}\target\debug\colmeia.exe
           EDGE_DRIVER: ${{ github.workspace }}\edgedriver\msedgedriver.exe
           FAKE_CLAUDE: ${{ github.workspace }}\target\fake_trust.exe
+          FAKE_CHAT: ${{ github.workspace }}\target\fake_chat.exe
           E2E_OUT: ${{ github.workspace }}\e2e-out
         run: |
           $env:TAURI_DRIVER = (Get-Command tauri-driver).Source

@@ -1,5 +1,6 @@
 mod agents;
 mod app;
+mod chat;
 mod atualizacao;
 mod connect;
 mod control;
@@ -86,21 +87,124 @@ async fn spawn_pane(
     shell: Option<String>,
     cwd: String,
     agent: Option<String>,
+    prompt: Option<String>,
 ) -> Result<PaneView, String> {
+    let (task, extra_args) = initial_prompt(kind, prompt);
     app.spawn(SpawnRequest {
         kind,
         shell,
         cwd: PathBuf::from(cwd),
         origin: Origin::User,
         name: None,
-        task: None,
+        task,
         branch: None,
         permission_mode: None,
         agent,
         resume: None,
         history: vec![],
-        extra_args: vec![],
+        extra_args,
     })
+}
+
+/// Mensagem da tela inicial: vira a primeira instrução do Claude (`-- texto`,
+/// como a tarefa de um agente do MCP) e o título no Histórico. Shell e texto
+/// vazio não levam nada.
+fn initial_prompt(kind: Kind, prompt: Option<String>) -> (Option<String>, Vec<String>) {
+    match prompt.map(|p| p.trim().to_string()) {
+        Some(p) if !p.is_empty() && kind == Kind::Claude => (Some(p.clone()), vec!["--".to_string(), p]),
+        _ => (None, vec![]),
+    }
+}
+
+// --- Chat ---------------------------------------------------------------
+
+/// Conversa nova em modo chat, com o agente (ou o Claude sem agente) e a
+/// primeira mensagem.
+#[tauri::command]
+async fn chat_start(handle: AppHandle, chats: State<'_, chat::Chats>, agent: Option<String>, cwd: String, prompt: Option<String>) -> Result<chat::ChatInfo, String> {
+    chats.start(&handle, chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, resume: None })
+}
+
+/// Reabre uma conversa do Histórico em modo chat: devolve as mensagens já
+/// trocadas (do transcript) e continua com `--resume`.
+#[tauri::command]
+async fn chat_resume(handle: AppHandle, chats: State<'_, chat::Chats>, session: String) -> Result<Value, String> {
+    let e = historico::find(&session).ok_or("sessão não está no histórico")?;
+    let messages = historico::transcript_of(&e).map(|p| historico::messages(&p)).unwrap_or_default();
+    let agent = Some(e.agent.clone()).filter(|a| !a.is_empty());
+    let info = chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, resume: Some(session) })?;
+    Ok(json!({ "chat": info, "messages": messages }))
+}
+
+/// Comandos e skills do agente para o "/" da caixa de mensagem.
+#[tauri::command]
+async fn chat_commands(handle: AppHandle, agent: Option<String>, cwd: String) -> Result<Value, String> {
+    // Abrir o claude leva ~1 s: fora da thread dos comandos.
+    tauri::async_runtime::spawn_blocking(move || handle.state::<chat::Chats>().commands(agent, PathBuf::from(cwd)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn chat_send(chats: State<'_, chat::Chats>, id: u64, text: String) -> Result<(), String> {
+    chats.send(id, &text)
+}
+
+#[tauri::command]
+fn chat_permission(
+    chats: State<'_, chat::Chats>,
+    id: u64,
+    request_id: String,
+    allow: bool,
+    input: Value,
+    updated_permissions: Option<Value>,
+    message: Option<String>,
+) -> Result<(), String> {
+    chats.permission(id, &request_id, allow, &input, updated_permissions.as_ref(), message.as_deref())
+}
+
+#[tauri::command]
+fn chat_interrupt(chats: State<'_, chat::Chats>, id: u64) -> Result<(), String> {
+    chats.interrupt(id)
+}
+
+#[tauri::command]
+fn chat_close(chats: State<'_, chat::Chats>, id: u64) {
+    chats.close(id);
+}
+
+/// Link de uma resposta do chat: abre no navegador do sistema (dentro do app
+/// a página trocaria o Colmeia). Só http(s), sem espaço nem aspas.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !valid_url(&url) {
+        return Err(format!("link não aceito: {url}"));
+    }
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", &url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    app::no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn valid_url(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && url.len() < 4096
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '^' | '|'))
 }
 
 /// Os agentes da pasta configurada, para a seção Meus agentes.
@@ -218,7 +322,7 @@ async fn agent_history(app: State<'_, App>) -> Result<Vec<Value>, String> {
         .into_iter()
         .map(|e| {
             let pane = app.pane_with_session(&e.session);
-            let name = e.agent.rsplit(':').next().unwrap_or(&e.agent).to_string();
+            let name = if e.agent.is_empty() { "Claude".to_string() } else { e.agent.rsplit(':').next().unwrap_or(&e.agent).to_string() };
             json!({
                 "session": e.session,
                 "agent": e.agent,
@@ -252,7 +356,7 @@ async fn resume_history(app: State<'_, App>, session: String) -> Result<PaneView
         task: e.task,
         branch: None,
         permission_mode: None,
-        agent: Some(e.agent),
+        agent: Some(e.agent).filter(|a| !a.is_empty()),
         resume: Some(e.session),
         history: vec![],
         extra_args: vec![],
@@ -568,6 +672,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
+        .manage(chat::Chats::default())
         .setup(move |tauri_app| {
             let handle = tauri_app.handle().clone();
             let emitter = handle.clone();
@@ -644,7 +749,15 @@ pub fn run() {
             set_agents_dir,
             update_check,
             update_later,
-            update_now
+            update_now,
+            chat_start,
+            chat_resume,
+            chat_commands,
+            chat_send,
+            chat_permission,
+            chat_interrupt,
+            chat_close,
+            open_url
         ])
         .build(context())
         .expect("falha ao iniciar o Colmeia")
@@ -654,6 +767,8 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 // Saída por outro caminho (ex.: fim da sessão do desktop).
                 save_session_once(handle);
+                // Os Claudes do chat são processos filhos: não ficam órfãos.
+                handle.state::<chat::Chats>().close_all();
                 // Socket Unix é um arquivo; o pipe do Windows some sozinho.
                 #[cfg(unix)]
                 let _ = fs::remove_file(&socket_for_exit);
@@ -672,5 +787,25 @@ mod tests {
         let a = webview_args(Some(" --remote-debugging-port=0 ".into())).unwrap();
         assert!(a.starts_with(WEBVIEW_DEFAULT_ARGS), "mantém os padrões (menu mini, SmartScreen): {a}");
         assert!(a.ends_with(" --remote-debugging-port=0"), "{a}");
+    }
+
+    #[test]
+    fn link_do_chat_so_http_sem_caracteres_de_shell() {
+        assert!(valid_url("https://docs.claude.com/pt/x?a=1&b=2#c"));
+        assert!(valid_url("http://localhost:3000/"));
+        for bad in ["file:///C:/Windows", "javascript:alert(1)", "https://x.com/a b", "https://x.com/\"&calc", "https://x.com/|x", "ftp://x"] {
+            assert!(!valid_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn mensagem_da_tela_inicial_vira_primeira_instrucao_so_do_claude() {
+        let (task, args) = initial_prompt(Kind::Claude, Some("  -rf /tmp e mais  ".into()));
+        assert_eq!(task.as_deref(), Some("-rf /tmp e mais"));
+        // `--` antes: texto que começa com "-" não vira opção do claude.
+        assert_eq!(args, vec!["--".to_string(), "-rf /tmp e mais".to_string()]);
+        assert_eq!(initial_prompt(Kind::Claude, Some("   ".into())), (None, vec![]));
+        assert_eq!(initial_prompt(Kind::Claude, None), (None, vec![]));
+        assert_eq!(initial_prompt(Kind::Shell, Some("ls".into())), (None, vec![]));
     }
 }

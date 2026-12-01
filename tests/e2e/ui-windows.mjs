@@ -30,6 +30,8 @@ const env = {
   COLMEIA_DATA_DIR: join(TMP, "data"),
   WEBVIEW2_USER_DATA_FOLDER: join(TMP, "webview"),
   COLMEIA_CLAUDE_BIN: need("FAKE_CLAUDE"),
+  // Claude simulado do chat (stream-json): rustc tests/e2e/fake_chat.rs.
+  COLMEIA_CHAT_BIN: need("FAKE_CHAT"),
 };
 // Plugin de agentes de teste, já configurado (seção Meus agentes).
 const PLUGIN = join(TMP, "meus-agentes");
@@ -106,15 +108,17 @@ try {
   session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
   await until("app carregado", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 30000);
 
-  await check("duas colunas: Meus agentes e Histórico à esquerda, sem barra da direita", async () => {
+  await check("barra lateral com Novo chat, Agentes e Histórico; tela inicial no centro", async () => {
     const r = await js(`const b = (s) => document.querySelector(s)?.getBoundingClientRect();
-      return { vw: window.innerWidth, left: b('#sidebar-left'), main: b('.main'), mine: b('#mine-group'), hist: b('#history-group'),
+      return { vw: window.innerWidth, left: b('#sidebar-left'), main: b('.main'), novo: b('#new-chat'), mine: b('#mine-group'), hist: b('#history-group'), cfg: b('#settings-btn'),
         direita: !!document.querySelector('#sidebar-right, #projects, #explorer, #toggle-right'),
-        launchNaBarra: !!document.querySelector('.toolbar #launch'), toolbar: !!document.querySelector('.toolbar #layouts') }`);
+        home: !document.querySelector('#home').hidden, pill: document.querySelector('#pill-name').textContent,
+        titulo: document.querySelector('.home-title').textContent, launchNoMenu: !!document.querySelector('#pill #launch'), toolbar: !!document.querySelector('.toolbar #layouts') }`);
     if (!(r.left.right <= r.main.left + 1) || Math.abs(r.main.right - r.vw) > 2) throw new Error(JSON.stringify(r));
-    if (r.direita || !r.launchNaBarra || !r.toolbar || !(r.mine.bottom <= r.hist.top + 1)) throw new Error(JSON.stringify(r));
+    if (r.direita || !r.launchNoMenu || !r.toolbar || !r.home || r.pill !== "Claude") throw new Error(JSON.stringify(r));
+    if (!(r.novo.bottom <= r.mine.top + 1) || !(r.mine.bottom <= r.hist.top + 1) || !(r.hist.bottom <= r.cfg.top + 1)) throw new Error(JSON.stringify(r));
     await shot("01-escuro-vazio");
-    return `esq ${Math.round(r.left.width)}px | centro ${Math.round(r.main.width)}px`;
+    return `esq ${Math.round(r.left.width)}px | centro ${Math.round(r.main.width)}px | "${r.titulo}"`;
   });
 
   await check("Histórico mostra a sessão guardada com título do transcript", async () => {
@@ -125,24 +129,41 @@ try {
     return r.join(" · ");
   });
 
-  await check("rodapé mostra a versão do Colmeia", async () => {
+  await check("Configurações mostra a versão, a pasta e a conexão", async () => {
     const esperada = `v${JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "src-tauri", "tauri.conf.json"), "utf8")).version}`;
-    await until("versão no rodapé", async () => (await js("return document.querySelector('#app-version').textContent")) === esperada);
-    return esperada;
+    await click("#settings-btn");
+    await until("versão", async () => (await js("return document.querySelector('#app-version').textContent")) === esperada);
+    const r = await js("return { aberto: document.querySelector('#settings').open, pasta: document.querySelector('#mine-dir-path').textContent, conexao: document.querySelector('#connect-title').textContent }");
+    if (!r.aberto || !r.pasta.includes("meus-agentes")) throw new Error(JSON.stringify(r));
+    await shot("01b-configuracoes");
+    await click('#settings form > .btn');
+    return `${esperada} · ${r.conexao} · pasta ${r.pasta}`;
   });
 
-  await check("Novo terminal junta Claude e os shells", async () => {
-    const items = await js("return [...document.querySelectorAll('#launch [data-kind]')].map(b => b.dataset.kind + ':' + b.textContent)");
-    if (items[0] !== "claude:Claude" || !items.slice(1).every((i) => i.startsWith("shell:"))) throw new Error(JSON.stringify(items));
-    return items.join(", ");
+  await check("menu da pílula: Claude, os agentes e os shells", async () => {
+    await click("#pill-pick");
+    const items = await until("menu com o agente", async () => {
+      const i = await js("return [...document.querySelectorAll('#launch [data-kind]')].map(b => b.dataset.kind + ':' + b.textContent)");
+      return i.includes("claude:k8s-auditor") ? i : null;
+    });
+    const aberto = await js("return !document.querySelector('#launch').hidden");
+    if (!aberto || items[0] !== "claude:Claude" || items[1] !== "claude:k8s-auditor" || !items.slice(2).every((i) => i.startsWith("shell:"))) throw new Error(JSON.stringify(items));
+    await shot("01c-menu-pilula");
+    // Escolher o agente troca a pílula e fecha o menu; volta ao Claude.
+    await click('#launch [data-agent="k8s-auditor"]');
+    const pill = await js("return [document.querySelector('#pill-name').textContent, document.querySelector('#launch').hidden]");
+    if (pill[0] !== "k8s-auditor" || !pill[1]) throw new Error(JSON.stringify(pill));
+    await click("#pill-pick");
+    await click('#launch [data-kind="claude"]:not([data-agent])');
+    return `${items.join(", ")}; escolher troca a pílula para ${pill[0]}`;
   });
 
   await check("Meus agentes lista os agentes do plugin configurado", async () => {
     const r = await until("lista", () =>
       js("const b = [...document.querySelectorAll('#mine button')]; return b.length ? { itens: b.map(x => x.textContent + ' (' + x.title + ')'), nota: document.querySelector('#mine-note').textContent } : null"),
     );
-    if (r.itens.join() !== "k8s-auditor (Auditor de teste)" || !r.nota.includes("meus-agentes")) throw new Error(JSON.stringify(r));
-    return `${r.itens.join()} · ${r.nota}`;
+    if (r.itens.join() !== "k8s-auditor (Auditor de teste)") throw new Error(JSON.stringify(r));
+    return `${r.itens.join()}${r.nota ? ` · ${r.nota}` : ""}`;
   });
 
   await check("agente novo na pasta aparece ao voltar para a janela, sem reiniciar", async () => {
@@ -162,6 +183,7 @@ try {
   });
 
   await check("1×2 abre dois terminais lado a lado", async () => {
+    await click("#pill-pick");
     await click('#launch [data-kind="shell"]');
     await until("1 painel", async () => (await tabCount()) === 1);
     await click('#layouts [data-layout="1x2"]');
@@ -248,55 +270,201 @@ try {
     await shot("05-claro-vazio");
   });
 
-  await check("precisa de você: título da janela e notificação com a janela sem foco", async () => {
-    // Destacar um shell tira o foco da janela principal (a destacada ganha).
-    await click('#launch [data-kind="shell"]');
-    const shellId = await until("shell", () => js("return document.querySelector('[data-pane-tab]')?.dataset.paneTab"));
-    await js(`window.__TAURI_INTERNALS__.invoke('popout_pane', { id: ${shellId} }); return true`);
-    await sleep(2500);
-    const focus = await js("return document.hasFocus()");
-    // Clique de DOM: o clique do WebDriver devolve o foco à janela.
-    await js(`document.querySelector('#launch [data-kind="claude"]').click(); return true`);
-    await until("badge precisa de você", () => js("return [...document.querySelectorAll('.badge')].some(b => b.dataset.state === 'needs_you')"), 20000);
-    const focusAtNeed = await js("return document.hasFocus()");
-    // No runner do GitHub o foco nem sempre sai da janela; à mão, isso
-    // quer dizer que o teste não exercitou a notificação.
-    if (focusAtNeed && !process.env.CI) throw new Error("a janela principal voltou a ter foco: o teste não exercita a notificação");
-    const title = await until("título com contador", async () => {
-      const t = await winTitle();
-      return String(t).includes("precisa") ? t : null;
+  // Digita na caixa e dá Enter (teclas de verdade, pelo WebDriver).
+  const typeAndSend = async (text) => {
+    const el = await find("#prompt");
+    await wd("POST", s(`/element/${el}/value`), { text: `${text}` });
+  };
+  const lastReply = () => js("const r = [...document.querySelectorAll('#chat-log .thread .msg-assistant')].pop(); return r ? r.innerHTML : null");
+
+  // Teclas do WebDriver.
+  const KEY = { down: "\uE015", tab: "\uE004", esc: "\uE00C", enter: "\uE007" };
+  const keys = async (text) => wd("POST", s(`/element/${await find("#prompt")}/value`), { text });
+  const clearPrompt = async () => wd("POST", s(`/element/${await find("#prompt")}/clear`), {});
+  const slashItems = () => js("const m = document.querySelector('#slash-menu'); return m.hidden ? null : { itens: [...m.querySelectorAll('.slash-item')].map(b => b.querySelector('.slash-name').textContent + (b.querySelector('.slash-tag').textContent ? '*' : '')), sel: m.querySelector('[aria-selected=true] .slash-name')?.textContent ?? null, vazio: m.querySelector('.slash-empty')?.textContent ?? null }");
+
+  await check('"/" lista comandos e skills; "/les" filtra; Tab e Enter completam', async () => {
+    await click("#new-chat");
+    await clearPrompt();
+    await keys("/");
+    const todos = await until("menu com a lista", async () => {
+      const m = await slashItems();
+      return m?.itens.length ? m : null;
     });
-    await sleep(2500); // agrupamento (1,2 s) + aparecer a notificação
-    // Só o canto onde a notificação aparece (não a tela inteira). Sem sessão
-    // gráfica (CI), a captura falha e o teste segue.
-    const corner = join(OUT, "06-canto-notificacao.png").replace(/\\/g, "\\\\");
-    try {
-      execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name U -Namespace W; [W.U]::SetProcessDPIAware() | Out-Null; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $w=[Math]::Min(700,$b.Width); $h=[Math]::Min(500,$b.Height); $bmp=New-Object System.Drawing.Bitmap $w,$h; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Width-$w,$b.Height-$h,0,0,(New-Object System.Drawing.Size $w,$h)); $bmp.Save('${corner}')`], { stdio: "ignore" });
-    } catch {}
-    const msg = await js("return document.querySelector('#msg').textContent");
-    if (msg.includes("notificar")) throw new Error(msg);
-    await shot("06-precisa-de-voce");
-    const note = focusAtNeed ? " (notificação não exercitada: a janela estava com foco)" : "";
-    return `janela principal com foco=${focus}; título "${title}"; mensagem de erro: "${msg}"${note}`;
+    if (todos.itens.join(",") !== "/lesson*,/meus-agentes:lesson-plan*,/video-lesson*,/compact,/cost" || todos.sel !== "/lesson") throw new Error(JSON.stringify(todos));
+    await keys("les");
+    const les = await until("filtro", async () => {
+      const m = await slashItems();
+      return m && m.itens.length === 2 ? m : null;
+    });
+    if (les.itens.join(",") !== "/lesson*,/meus-agentes:lesson-plan*") throw new Error(JSON.stringify(les));
+    await shot("12-slash-les");
+    await keys(KEY.down);
+    const sel = (await slashItems()).sel;
+    await keys(KEY.tab);
+    const depoisTab = await js("return { v: document.querySelector('#prompt').value, menu: document.querySelector('#slash-menu').hidden }");
+    if (sel !== "/meus-agentes:lesson-plan" || depoisTab.v !== "/meus-agentes:lesson-plan " || !depoisTab.menu) throw new Error(JSON.stringify({ sel, depoisTab }));
+    // Sem combinação: avisa; Esc fecha.
+    await clearPrompt();
+    await keys("/xyz");
+    const vazio = await until("aviso", async () => (await slashItems())?.vazio);
+    await keys(KEY.esc);
+    const fechou = await js("return document.querySelector('#slash-menu').hidden");
+    // Enter com o menu aberto completa, não envia.
+    await clearPrompt();
+    await keys("/co");
+    await until("menu /co", async () => (await slashItems())?.itens.join(",") === "/compact,/cost");
+    await keys(KEY.enter);
+    const enter = await js("return { v: document.querySelector('#prompt').value, conversa: document.querySelector('#home').classList.contains('chatting') }");
+    if (vazio !== "Nenhum comando começa com /xyz" || !fechou || enter.v !== "/compact " || enter.conversa) throw new Error(JSON.stringify({ vazio, fechou, enter }));
+    // Texto normal (sem "/" no começo) não abre o menu.
+    await clearPrompt();
+    await keys("oi /les");
+    await sleep(300);
+    const normal = await js("return document.querySelector('#slash-menu').hidden");
+    await clearPrompt();
+    if (!normal) throw new Error("menu abriu fora do começo da caixa");
+    return `todos: ${todos.itens.join(" ")} | /les: ${les.itens.join(" ")} | Tab: "${depoisTab.v}" | Enter: "${enter.v}"`;
   });
 
-  await check("clicar num agente abre o painel dele", async () => {
-    const before = await tabCount();
-    await click("#mine button");
-    const label = await until("aba do agente", async () =>
-      (await tabCount()) === before + 1 ? js("return [...document.querySelectorAll('[data-pane-tab]')].map(t => t.textContent).find(t => t.includes('k8s-auditor'))") : null,
+  await check("chat: mensagem vira balão, resposta chega ao vivo em markdown e entra no Histórico", async () => {
+    await click("#new-chat");
+    await click("#pill-pick");
+    await click('#launch [data-kind="claude"]:not([data-agent])');
+    await typeAndSend("Olá Colmeia");
+    const vivo = await until("resposta ao vivo", () => js("return document.querySelector('#chat-log .msg-assistant.live') ? true : null"), 10000);
+    const html = await until("resposta final", async () => {
+      const h = await lastReply();
+      return h && h.includes("item dois") && (await js("return document.querySelector('#chat-log .thread .typing') === null")) ? h : null;
+    });
+    const r = await js("return { balao: document.querySelector('#chat-log .msg-user').textContent, chatting: document.querySelector('#home').classList.contains('chatting'), titulo: getComputedStyle(document.querySelector('.home-title')).display, pill: document.querySelector('#pill-name').textContent, caixa: document.querySelector('#prompt').value }");
+    if (r.balao !== "Olá Colmeia" || !r.chatting || r.titulo !== "none" || r.caixa !== "" || !html.includes("<strong>Olá Colmeia</strong>") || !html.includes("<li>item um</li>")) throw new Error(JSON.stringify({ r, html }));
+    const hist = await until("linha no Histórico", () =>
+      js("const l = [...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Olá Colmeia'); return l ? [l.querySelector('.hist-agent').textContent, l.className] : null"),
     );
-    await shot("07-meus-agentes");
-    return `aba "${label}"`;
+    if (hist[0] !== "Claude" || !hist[1].includes("current")) throw new Error(JSON.stringify(hist));
+    await shot("09-chat-resposta");
+    return `vivo=${vivo}; balão "${r.balao}"; histórico ${hist.join(" ")}`;
   });
 
-  await check("clicar numa sessão do histórico retoma o agente", async () => {
-    const before = await tabCount();
-    await click("#history .hist-pick");
-    await until("aba retomada", async () => (await tabCount()) === before + 1);
-    const open = await until("linha marcada como aberta", () => js("return document.querySelector('#history .hist.open') ? true : null"));
+  await check("chat: segunda mensagem na mesma conversa", async () => {
+    await typeAndSend("e agora?");
+    await until("segunda resposta", async () => ((await lastReply()) ?? "").includes("<strong>e agora?</strong>"));
+    const n = await js("return [document.querySelectorAll('#chat-log .msg-user').length, document.querySelectorAll('#chat-log .msg-assistant').length]");
+    if (n.join() !== "2,2") throw new Error(JSON.stringify(n));
+    return `${n[0]} mensagens, ${n[1]} respostas`;
+  });
+
+  await check("chat: HTML da resposta é limpo (sem script nem atributo on*)", async () => {
+    await typeAndSend(`<img src=x onerror="window.__xss=1"><script>window.__xss=2</script><a href="javascript:window.__xss=3">link</a>`);
+    await until("resposta", async () => ((await lastReply()) ?? "").includes("link"));
+    await sleep(300);
+    const r = await js("const h = [...document.querySelectorAll('#chat-log .msg-assistant')].pop(); return { xss: window.__xss ?? null, onerror: !!h.querySelector('[onerror]'), script: !!h.querySelector('script'), js: [...h.querySelectorAll('a')].some(a => a.getAttribute('href')?.startsWith('javascript')) }");
+    if (r.xss !== null || r.onerror || r.script || r.js) throw new Error(JSON.stringify(r));
+    return JSON.stringify(r);
+  });
+
+  await check("chat: pedido de permissão em cartão; precisa de você no título; Permitir executa", async () => {
+    // Destacar um shell tira o foco da janela principal (a destacada ganha).
+    await click("#home-back").catch(() => {});
+    const shell = await jsAsync("const done = arguments[0]; window.__TAURI_INTERNALS__.invoke('list_panes').then((l) => done(l.find((p) => p.kind === 'shell')?.id ?? null));");
+    if (shell != null) await js(`window.__TAURI_INTERNALS__.invoke('popout_pane', { id: ${shell} }); return true`);
+    await sleep(2000);
+    // Erros de JavaScript da página, para explicar uma falha.
+    await js("window.__erros = []; window.addEventListener('error', (e) => window.__erros.push(String(e.message))); window.addEventListener('unhandledrejection', (e) => window.__erros.push(String(e.reason))); return 1");
+    // Clique de DOM: o do WebDriver devolveria o foco à janela.
+    await js("document.querySelector('#prompt').value = 'pede permissão'; document.querySelector('#send').click(); return 1");
+    await until("cartão", () => js("return document.querySelector('#chat-dock .perm') ? true : null"));
+    let lido = "";
+    const title = await until("título com contador", async () => {
+      lido = String(await winTitle());
+      return lido.includes("precisa") ? lido : null;
+    }).catch(async (e) => {
+      const tela = await js("return { hint: document.querySelector('#composer-hint').textContent, alerta: document.querySelector('#needs-you').textContent, foco: document.hasFocus() }");
+      throw new Error(`${e.message}; título lido: "${lido}"; erros: ${JSON.stringify(await js("return window.__erros"))}; tela: ${JSON.stringify(tela)}`);
+    });
+    const r = await js("const p = document.querySelector('#chat-dock .perm'); return { texto: p.querySelector('.perm-title').textContent, pre: p.querySelector('.perm-pre').textContent, botoes: [...p.querySelectorAll('button')].map(b => b.textContent), alerta: document.querySelector('#needs-you').textContent, ferramenta: document.querySelector('#chat-log .tool-row').dataset.state }");
+    // O cartão fica na doca, logo acima da caixa, e à vista mesmo com a
+    // conversa rolada para cima.
+    await js("document.querySelector('#chat-log').scrollTop = 0; return 1");
+    const doca = await js("const p = document.querySelector('#chat-dock .perm').getBoundingClientRect(); const c = document.querySelector('#composer').getBoundingClientRect(); return { acima: p.bottom <= c.top + 1, visivel: p.top >= 0 && p.bottom <= window.innerHeight, noLog: !!document.querySelector('#chat-log .perm') }");
+    if (!doca.acima || !doca.visivel || doca.noLog) throw new Error(`doca: ${JSON.stringify(doca)}`);
+    if (r.texto !== "Permitir Comando: echo oi?" || r.pre !== "echo oi" || r.botoes.join("|") !== "Negar|Permitir sempre nesta sessão|Permitir" || !r.alerta.includes("pede permissão") || r.ferramenta !== "running") throw new Error(JSON.stringify(r));
+    await shot("10-chat-permissao");
+    await js("[...document.querySelectorAll('#chat-dock .perm button')].find(b => b.textContent === 'Permitir').click(); return 1");
+    const fim = await until("executou", async () => {
+      const h = await lastReply();
+      return h?.includes("Comando executado") ? await js("return { feito: document.querySelector('#chat-log .perm-done').textContent, ferramenta: document.querySelector('#chat-log .tool-row').dataset.state, cartao: !!document.querySelector('#chat-dock .perm'), alerta: document.querySelector('#needs-you').hidden }") : null;
+    });
+    if (fim.feito !== "Permitido: Comando: echo oi" || fim.ferramenta !== "done" || fim.cartao || !fim.alerta) throw new Error(JSON.stringify(fim));
+    // A saída da ferramenta fica dentro da linha recolhível.
+    const saida = await js("const d = document.querySelector('#chat-log .tool-row'); d.open = true; return d.querySelector('.tool-out').textContent");
+    if (saida !== "oi") throw new Error(saida);
+    await shot("11-chat-permitido");
+    return `título "${title}"; ${fim.feito}; saída "${saida}"`;
+  });
+
+  await check("chat: Negar avisa o Claude e não executa", async () => {
+    await typeAndSend("pede permissão de novo");
+    await until("cartão", () => js("return document.querySelectorAll('#chat-dock .perm').length === 1 ? true : null"));
+    await js("[...document.querySelectorAll('#chat-dock .perm button')].find(b => b.textContent === 'Negar').click(); return 1");
+    const r = await until("negado", async () => ((await lastReply()) ?? "").includes("não executei") ? js("const d = [...document.querySelectorAll('#chat-log .perm-done')].pop(); const t = [...document.querySelectorAll('#chat-log .tool-row')].pop(); return [d.textContent, d.className, t.dataset.state]") : null);
+    if (r[0] !== "Negado: Comando: echo oi" || !r[1].includes("denied") || r[2] !== "error") throw new Error(JSON.stringify(r));
+    return r.join(" · ");
+  });
+
+  await check("chat: pedido que o Claude Code cancela some e deixa de precisar de você", async () => {
+    await typeAndSend("pedido que se cancela");
+    await until("cartão na doca", () => js("return document.querySelector('#chat-dock .perm') ? true : null"));
+    const r = await until("cartão sumiu", () =>
+      js("return document.querySelector('#chat-dock .perm') ? null : { doca: document.querySelector('#chat-dock').hidden, hint: document.querySelector('#composer-hint').textContent, alerta: document.querySelector('#needs-you').hidden }"),
+    );
+    const titulo = String(await winTitle());
+    if (!r.doca || !r.alerta || r.hint.includes("espera sua resposta") || titulo.includes("precisa")) throw new Error(JSON.stringify({ r, titulo }));
+    await until("fim", async () => ((await lastReply()) ?? "").includes("sem precisar de você"));
+    return `${JSON.stringify(r)}; título "${titulo}"`;
+  });
+
+  await check("agente na barra lateral: conversa nova com ele", async () => {
+    await click("#mine button");
+    const r = await js("return { home: !document.querySelector('#home').hidden, chatting: document.querySelector('#home').classList.contains('chatting'), pill: document.querySelector('#pill-name').textContent, atual: document.querySelector('#mine button').getAttribute('aria-current'), foco: document.activeElement?.id }");
+    if (!r.home || r.chatting || r.pill !== "k8s-auditor" || r.atual !== "true" || r.foco !== "prompt") throw new Error(JSON.stringify(r));
+    await shot("07a-novo-chat-com-agente");
+    await typeAndSend("Audite o namespace de HML");
+    await until("resposta do agente", async () => ((await lastReply()) ?? "").includes("Audite o namespace de HML"));
+    const depois = await js("return { pill: document.querySelector('#pill-name').textContent, baloes: document.querySelectorAll('#chat-log .msg-user').length }");
+    if (depois.pill !== "k8s-auditor" || depois.baloes !== 1) throw new Error(JSON.stringify(depois));
+    await shot("07-meus-agentes");
+    return JSON.stringify(depois);
+  });
+
+  await check("Novo chat volta à tela inicial; Esc devolve ao grid; a conversa continua no Histórico", async () => {
+    await click("#pill-pick");
+    await click('#launch [data-kind="shell"]');
+    await until("shell no grid", async () => (await js("return document.querySelector('#home').hidden")) === true);
+    await click("#new-chat");
+    const a = await js("return { home: !document.querySelector('#home').hidden, chatting: document.querySelector('#home').classList.contains('chatting'), log: document.querySelector('#chat-log').children.length }");
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 1");
+    const b = await js("return { home: !document.querySelector('#home').hidden, grid: getComputedStyle(document.querySelector('#workspace')).visibility }");
+    if (!a.home || a.chatting || a.log !== 0 || b.home || b.grid !== "visible") throw new Error(JSON.stringify({ a, b }));
+    // Clicar na conversa do Histórico volta a ela, com as mensagens.
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Olá Colmeia').querySelector('.hist-pick').click(); return 1");
+    const c = await until("conversa de volta", () => js("return document.querySelector('#home').classList.contains('chatting') ? document.querySelectorAll('#chat-log .msg-user').length : null"));
+    if (c < 4) throw new Error(`só ${c} balões`);
+    return `${JSON.stringify(a)} → ${JSON.stringify(b)}; de volta com ${c} mensagens`;
+  });
+
+  await check("sessão guardada no Histórico reabre como chat, com as mensagens do transcript", async () => {
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Audite os namespaces de HML' && x.querySelector('.hist-when').textContent === '3h').querySelector('.hist-pick').click(); return 1");
+    const r = await until("conversa retomada", () =>
+      js("const b = [...document.querySelectorAll('#chat-log .msg-user')].map(x => x.textContent); const pill = document.querySelector('#pill-name').textContent; return document.querySelector('#home').classList.contains('chatting') && pill === 'k8s-auditor' && b.length ? { baloes: b, pill } : null"),
+    );
+    if (r.baloes.join("|") !== "Audite os namespaces de HML" || r.pill !== "k8s-auditor") throw new Error(JSON.stringify(r));
+    // Continua a conversa com --resume.
+    await typeAndSend("continua");
+    await until("resposta na retomada", async () => ((await lastReply()) ?? "").includes("<strong>continua</strong>"));
     await shot("08-historico-retomado");
-    return `abas ${before} → ${before + 1}; linha aberta=${open}`;
+    return `${r.baloes.join(", ")} · ${r.pill}`;
   });
 } catch (e) {
   failures++;
@@ -307,6 +475,7 @@ try {
   try {
     // Só o Claude falso; o app de teste fecha com a sessão do WebDriver.
     execFileSync("taskkill", ["/F", "/IM", process.env.FAKE_CLAUDE.split(/[\\/]/).pop()], { stdio: "ignore" });
+    execFileSync("taskkill", ["/F", "/IM", process.env.FAKE_CHAT.split(/[\\/]/).pop()], { stdio: "ignore" });
   } catch {}
   // Dados, WebView2 e plugin de teste. O WebView2 solta os arquivos alguns
   // segundos depois de fechar: tenta de novo antes de desistir.

@@ -7,7 +7,11 @@
   </head>
   <body>
     <aside class="sidebar sidebar-left" id="sidebar-left" aria-label="Agentes e histórico">
-      <div class="brand"><span class="brand-mark" id="brand-mark"></span>Colmeia</div>
+      <div class="brand"><span class="brand-logo" id="brand-mark"></span><span class="brand-name">Colmeia</span></div>
+
+      <nav class="nav" aria-label="Principal">
+        <button type="button" class="nav-item" id="new-chat"><span class="ico" data-icon="chat"></span><span class="nav-label">Novo chat</span><kbd>Ctrl N</kbd></button>
+      </nav>
 
       <section class="restore" id="restore" hidden>
         <div class="restore-title">Sessão anterior</div>
@@ -21,9 +25,9 @@
       <div class="alert alert-side" id="needs-you" hidden></div>
 
       <section class="group group-mine" id="mine-group" data-fold="mine">
-        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Meus agentes</button><button type="button" class="h-action" id="mine-dir" aria-label="Escolher a pasta dos agentes" title="Escolher a pasta dos agentes"><span class="ico" data-icon="folder"></span></button></h2>
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Agentes</button></h2>
         <div class="group-body">
-          <div class="mine" id="mine" aria-label="Meus agentes" hidden></div>
+          <div class="mine" id="mine" aria-label="Agentes" hidden></div>
           <div class="mine-note" id="mine-note"></div>
         </div>
       </section>
@@ -37,40 +41,77 @@
       </section>
 
       <footer class="foot">
-        <div class="agent-card" id="connect-card">
-          <span class="agent-mark" id="agent-mark"></span>
-          <div class="agent-text">
-            <div class="agent-title" id="connect-title">Claude</div>
-            <div class="agent-sub" id="connect-sub">verificando…</div>
-          </div>
-        </div>
-        <div class="connect-actions" id="connect-actions"></div>
-        <div class="foot-line">
-          <span id="app-version"></span>
-          <span class="foot-right"><span id="count"></span><button type="button" class="h-action" id="about-btn" aria-label="Sobre o Colmeia" title="Sobre o Colmeia"><span class="ico" data-icon="info"></span></button></span>
-        </div>
         <div class="foot-msg" id="msg" role="status"></div>
+        <button type="button" class="nav-item" id="settings-btn"><span class="ico" data-icon="gear"></span><span class="nav-label">Configurações</span><span class="foot-count" id="count"></span></button>
       </footer>
     </aside>
 
     <div class="main">
       <header class="toolbar">
         <button type="button" class="tool" id="toggle-left" data-side="left" aria-pressed="true" title="Ocultar a barra da esquerda" aria-label="Barra da esquerda"><span class="ico" data-icon="sidebarLeft"></span></button>
-        <div class="tool-sep"></div>
-        <div class="tool-seg launch" id="launch" role="radiogroup" aria-label="Novo terminal"></div>
-        <div class="tool-sep"></div>
-        <div class="tool-seg" id="layouts" role="group" aria-label="Layout do grid">
+        <div class="tool-fill"></div>
+        <div class="tool-seg" id="layouts" role="group" aria-label="Layout do grid" hidden>
           <button type="button" class="tool" data-layout="1x1" title="1×1: um terminal" aria-label="Grade 1 por 1"></button>
           <button type="button" class="tool" data-layout="1x2" title="1×2: dois lado a lado" aria-label="Grade 1 por 2"></button>
           <button type="button" class="tool" data-layout="2x2" title="2×2" aria-label="Grade 2 por 2"></button>
           <button type="button" class="tool" data-layout="3x3" title="3×3" aria-label="Grade 3 por 3"></button>
           <button type="button" class="tool" data-layout="4x4" title="4×4" aria-label="Grade 4 por 4"></button>
         </div>
-        <div class="tool-fill"></div>
         <button type="button" class="tool" id="theme-toggle"></button>
       </header>
       <main class="workspace" id="workspace"></main>
+
+      <section class="home" id="home" aria-label="Novo chat">
+        <div class="pill" id="pill">
+          <button type="button" class="pill-pick" id="pill-pick" aria-haspopup="menu" aria-expanded="false">
+            <span class="pill-ico" id="pill-ico"></span><span class="pill-name" id="pill-name">Claude</span><span class="pill-chev" data-icon="caretDown"></span>
+          </button>
+          <button type="button" class="pill-btn" id="pill-settings" aria-label="Configurações" title="Configurações"><span class="ico" data-icon="gear"></span></button>
+          <span class="pill-dot" id="pill-dot" title="Claude Code"></span>
+          <div class="menu" id="launch" role="menu" aria-label="Com quem conversar" hidden></div>
+        </div>
+        <div class="chat-log" id="chat-log" aria-live="polite"></div>
+        <div class="home-center">
+          <h1 class="home-title">Como posso ajudar hoje?</h1>
+          <div class="chat-dock" id="chat-dock" aria-label="Pedidos de permissão" hidden></div>
+          <form class="composer" id="composer">
+            <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
+            <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos e skills)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
+            <div class="composer-row">
+              <span class="composer-hint" id="composer-hint"></span>
+              <button type="submit" class="send" id="send" aria-label="Enviar" title="Enviar (Enter)"><span data-icon="arrowRight"></span></button>
+            </div>
+          </form>
+          <button type="button" class="link home-back" id="home-back" hidden></button>
+        </div>
+      </section>
     </div>
+
+    <dialog class="about settings" id="settings">
+      <form method="dialog">
+        <h1>Configurações</h1>
+        <h2>Claude Code</h2>
+        <div class="agent-card" id="connect-card">
+          <span class="agent-mark" id="agent-mark"></span>
+          <div class="agent-text">
+            <div class="agent-title" id="connect-title">Claude</div>
+            <div class="agent-sub" id="connect-sub">verificando…</div>
+          </div>
+          <div class="connect-actions" id="connect-actions"></div>
+        </div>
+        <h2>Pasta dos agentes</h2>
+        <div class="set-row">
+          <span class="set-path" id="mine-dir-path">nenhuma</span>
+          <button type="button" class="btn" id="mine-dir">Escolher pasta…</button>
+        </div>
+        <h2>Sobre</h2>
+        <div class="set-row">
+          <span class="set-path"><span id="app-version"></span> <span class="h-note" id="update-note"></span></span>
+          <button type="button" class="btn" id="about-btn">Licenças</button>
+        </div>
+        <button type="submit" class="btn">Fechar</button>
+      </form>
+    </dialog>
 
     <dialog class="about" id="about">
       <form method="dialog">

@@ -79,7 +79,7 @@ O Colmeia é formado por quatro partes:
 
 | Parte | O que é | O que faz |
 |---|---|---|
-| **A janela** | o app que você abre | barra esquerda (novo terminal, seus agentes, status dos agentes), grid de painéis no meio, projetos e arquivos à direita |
+| **A janela** | o app que você abre | barra esquerda (Novo chat, seus agentes, Histórico), no meio o chat com o agente ou o grid de terminais |
 | **Os painéis** | terminais reais (PTY no Linux, ConPTY no Windows) | cada um roda um processo independente: um Claude Code, um agente seu ou um shell |
 | **Os hooks** | avisos que cada Claude aberto pelo Colmeia manda ao app | é por eles que a aba mostra *trabalhando*, *concluído* ou *precisa de você*. Vão por `--settings` em cada painel: o seu `~/.claude/settings.json` não é alterado |
 | **O servidor MCP** | a ponte entre um Claude e o app | dá a um Claude as ferramentas para abrir os seus agentes no grid, esperar, ler os resultados e montar o relatório completo |
@@ -93,7 +93,7 @@ O mesmo executável funciona de dois jeitos:
 | **App** (a janela) | `colmeia.exe` | você, pelo menu Iniciar |
 | **Servidor MCP** | `colmeia.exe mcp`, conversando pela entrada e saída padrão (stdio) | o Claude Code, ao abrir uma sessão |
 
-Ao clicar em **Conectar ao Claude Code** (rodapé esquerdo), o Colmeia se
+Ao clicar em **Conectar ao Claude Code** (em **Configurações**, no rodapé esquerdo), o Colmeia se
 registra no Claude Code com o comando oficial:
 
 ```
@@ -162,14 +162,19 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
 
 ## Usar o Colmeia
 
-1. **Meus agentes** (barra esquerda) → clique num agente para abri-lo. Os
-   botões **Claude** e de cada shell, na barra de cima, abrem um terminal; os
-   de layout (1×1 a 4×4) abrem vários de uma vez.
-2. **Histórico** (embaixo de Meus agentes): cada conversa de um agente fica
-   guardada. Clique para voltar ao painel ou, se ele já fechou, retomar a
-   conversa (`claude --resume`) na pasta onde ela aconteceu.
-3. Acompanhe o status em cada aba e no ponto ao lado de cada sessão do
-   Histórico. Quando um painel *precisa de você*, clique em **Ir** e responda.
+1. **Novo chat** ou um agente em **Agentes** (barra esquerda) → escreva na
+   caixa e dê Enter. A conversa é um chat, como no Claude Code desktop: a
+   resposta chega ao vivo em markdown, as ferramentas aparecem em linhas que
+   abrem, e os pedidos de permissão ficam acima da caixa (**Negar**,
+   **Permitir sempre nesta sessão**, **Permitir**).
+2. **"/"** no começo da caixa lista as skills e os comandos do agente;
+   "/les" filtra os que começam assim. ↑/↓ escolhem, Enter ou Tab completam.
+3. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
+   para voltar a ela, com as mensagens anteriores (`claude --resume`).
+4. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
+   (1×1 a 4×4) aparecem com o grid. Os agentes que um Claude abre pelo MCP
+   ficam em terminais. Quando algo *precisa de você*, clique em **Ir** no
+   alerta da barra esquerda.
 4. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
    como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
 
@@ -189,8 +194,8 @@ deles. Trocar ou criar um agente é editar essa pasta, sem mexer no Colmeia.
 
 Há duas formas de abrir um agente:
 
-1. **Você clica** no agente em **Meus agentes** (barra esquerda) e ele abre
-   num painel, na pasta do projeto ativo.
+1. **Você clica** no agente em **Agentes** (barra esquerda) e conversa com
+   ele no chat.
 2. **Um Claude pede ao Colmeia** (pelo MCP). Você diz a um Claude conectado
    ao Colmeia, por exemplo: *"Usando o Colmeia, abra o k8s-auditor no
    cluster de homologação e o log-hunter nos pods da API, e junte os achados
@@ -351,11 +356,11 @@ o agente certo, entrega as skills e aplica as permissões.
    `CLAUDE.md` de dentro de uma pasta de plugin; por isso o Colmeia faz essa
    entrega. Limite: 20 KB.
 
-7. No Colmeia: **Meus agentes** → ícone de pasta → escolha a pasta. Os
+7. No Colmeia: **Configurações** → **Escolher pasta…** → escolha a pasta. Os
    agentes aparecem na lista. Agente novo ou editado vale ao voltar para a
    janela, sem reiniciar.
 
-8. Para um Claude pedir os agentes: no rodapé esquerdo, **Conectar ao
+8. Para um Claude pedir os agentes: em **Configurações** (rodapé esquerdo), **Conectar ao
    Claude Code** (uma vez). Numa sessão nova do Claude, peça pelo nome:
    *"Usando o Colmeia, abra o revisor-terraform na pasta infra/"*.
 
@@ -368,7 +373,7 @@ Se `permissoesonte.json` declarar `raiz_plugin` diferente da pasta
 escolhida, as regras de caminho geradas para aquela pasta não casariam com
 a real (e um agente leria a skill do outro, porque o Colmeia libera leitura
 da pasta de agentes). O Colmeia troca o caminho nas regras ao abrir cada
-agente, sem editar os arquivos, e mostra o aviso em **Meus agentes** (passe
+agente, sem editar os arquivos, e mostra o aviso embaixo de **Agentes** (passe
 o mouse sobre a linha da pasta).
 
 ---

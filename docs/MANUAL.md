@@ -54,18 +54,41 @@ Linux: `npm install && npm run tauri build` gera o `.deb`.
 
 ## 3. A tela
 
-Três colunas: a barra da **esquerda** (terminais e agentes), o **grid** no
-meio e a barra da **direita** (projetos).
+Duas colunas: a barra da **esquerda** e, no meio, o **chat** (tela inicial
+e conversas) ou o **grid** de terminais.
 
 Barra da esquerda, de cima para baixo. Clicar no título de uma seção a
 recolhe ou abre; o app lembra disso.
 
 | Seção | Para que serve |
 |---|---|
-| Alerta | Aparece quando um Claude *precisa de você*; **Ir** leva ao painel |
-| **Meus agentes** | Os seus agentes (plugin numa pasta sua, seção 4). O ícone de pasta escolhe a pasta; um clique no agente o abre na pasta pessoal. Agente novo na pasta aparece ao voltar para a janela do Colmeia |
-| **Histórico** | Cada conversa dos seus agentes: agente, primeira mensagem e há quanto tempo. Sessão aberta tem o ponto de status (*trabalhando*, *concluído*, *precisa de você*) e o clique leva ao painel; sessão fechada é retomada com `claude --resume` na pasta original. O **×** tira a sessão da lista (a conversa continua no Claude Code). Guarda as 200 mais recentes |
-| Rodapé | **Conectar ao Claude Code** (registra o MCP do Colmeia) e **Sobre** |
+| **Novo chat** | Tela inicial: "Como posso ajudar hoje?" e a caixa de mensagem (Ctrl+N fora dos terminais) |
+| Alerta | Aparece quando um Claude *precisa de você*; **Ir** leva à conversa ou ao painel |
+| **Agentes** | Os seus agentes (plugin numa pasta sua, seção 4). Um clique escolhe o agente e abre uma conversa nova com ele. Agente novo na pasta aparece ao voltar para a janela do Colmeia |
+| **Histórico** | Cada conversa: agente, primeira mensagem e há quanto tempo. Conversa aberta tem o ponto de status (*trabalhando*, *precisa de você*). O clique reabre a conversa no chat, com as mensagens anteriores (`claude --resume` na pasta original), ou leva ao painel se ela estiver num terminal. O **×** tira da lista (a conversa continua no Claude Code). Guarda as 200 mais recentes |
+| **Configurações** | Conexão com o Claude Code (MCP do Colmeia), pasta dos agentes, versão e licenças |
+
+**O chat.** No alto, a pílula mostra com quem você conversa: ▾ troca (Claude,
+cada agente, ou um shell, que abre num terminal), a engrenagem abre as
+Configurações e o ponto fica verde com o Claude Code conectado. Na conversa:
+
+- sua mensagem num balão; a resposta chega ao vivo em markdown (links abrem
+  no navegador);
+- cada ferramenta numa linha (girando, ✓ ou ✕); clique para ver a entrada e a
+  saída. O pensamento fica recolhido;
+- **pedidos de permissão** ficam presos acima da caixa até você decidir:
+  **Negar**, **Permitir sempre nesta sessão** (regra sugerida pelo próprio
+  Claude) ou **Permitir**. Perguntas de múltipla escolha e aprovação de
+  plano aparecem do mesmo jeito;
+- **Enter** envia (com o Claude respondendo, a mensagem entra na fila dele),
+  **Shift+Enter** quebra a linha e o **quadrado** para a resposta;
+- **"/"** no começo da caixa lista as skills (marca SKILL) e os comandos do
+  agente; digitar filtra pelo começo do nome ("/les" → `/lesson`,
+  `/plugin:lesson`). ↑/↓ escolhem, Enter ou Tab completam, Esc fecha.
+
+As conversas do chat não voltam sozinhas ao reabrir o app: ficam no
+Histórico. Os agentes que um Claude abre pelo MCP continuam em terminais
+(o `wait_for_agents` depende dos hooks dos painéis).
 
 **Várias janelas:** abra o Colmeia de novo pelo menu Iniciar para ter outra
 janela ("Colmeia 2", "Colmeia 3"..., até 9). Cada uma tem os seus painéis. Só a
@@ -79,8 +102,7 @@ Barra de ferramentas, acima do grid:
 | Botão | O que faz |
 |---|---|
 | Barra | O primeiro botão esconde ou mostra a barra lateral |
-| Claude / shells | Claude e cada shell instalado (pwsh, PowerShell, cmd, Git Bash). Um clique abre; o marcado é o que os layouts e o **+** das abas abrem |
-| Layouts | 1×1, 1×2 (dois lado a lado), 2×2, 3×3, 4×4 (até 16 painéis). Completa até o número do layout e reorganiza; nunca fecha painel |
+| Layouts | Só com o grid à vista: 1×1, 1×2 (dois lado a lado), 2×2, 3×3, 4×4 (até 16 painéis). Completa até o número do layout com o que está escolhido na pílula e reorganiza; nunca fecha painel |
 | ☀ / ☾ | Tema claro ou escuro. Sem escolha, segue o tema do Windows |
 
 No grid: o **+** depois das abas abre um terminal novo como aba daquele
@@ -94,6 +116,8 @@ pasta), o título da janela mostra quantos estão esperando
 ("Colmeia — 2 precisam de você"). Com a janela sem foco, vem também uma
 notificação do Windows e o ícone pisca na barra de tarefas. Clicar na
 notificação não leva ao painel: use **Ir** no alerta da barra da esquerda.
+Com o grid à vista, **Novo chat** volta à tela inicial; **Esc** devolve ao
+grid.
 
 ## 4. Seus agentes e o MCP
 
@@ -112,8 +136,8 @@ C:\meus-agentes\
 O `CLAUDE.md` da pasta vai na resposta de `available_agents` (campo `rules`),
 para o Claude que escolhe os agentes; não vai para os agentes.
 
-1. **Meus agentes** → ícone de pasta → escolha a pasta (uma vez).
-2. Rodapé → **Conectar ao Claude Code** (uma vez).
+1. **Configurações** → **Escolher pasta…** → escolha a pasta (uma vez).
+2. **Configurações** → **Conectar ao Claude Code** (uma vez).
 3. Numa sessão **nova** do Claude (dentro ou fora do Colmeia), peça.
 
 Exemplo:
@@ -160,7 +184,7 @@ editarem a mesma cópia. O Colmeia nunca apaga esses worktrees.
 | Status do Claude não muda | Hooks não chegam: ver "Pontos incertos" em [WINDOWS.md](WINDOWS.md) |
 | "canal do Colmeia inacessível" no Claude | O app está fechado: abra o Colmeia e peça de novo |
 | `permission_mode '...' não permitido` | O MCP só aceita `default`, `acceptEdits` e `plan` (ver [REGRAS.md](REGRAS.md)) |
-| "nenhuma pasta de agentes configurada" | **Meus agentes** → ícone de pasta → escolha a pasta do plugin |
+| "nenhuma pasta de agentes configurada" | **Configurações** → **Escolher pasta…** → escolha a pasta do plugin |
 | "agente '...' não existe em ..." | O nome não está em `agents/` da pasta; a mensagem lista os que existem |
 | Pasta não aceita | Falta `.claude-plugin/plugin.json` ou `agents/*.md` na pasta escolhida |
 | Aviso de versão nova não aparece | **Sobre** mostra o erro; confira `gh auth status` |

@@ -135,46 +135,14 @@ impl App {
         if self.free_slots() == 0 {
             return Err(format!("limite de {MAX_PANES} painéis atingido"));
         }
-        let mut agent = None;
         // Agente do MCP: o aviso de sub-agente vai no system prompt.
         let subagent = (req.origin == Origin::Agent).then_some(crate::agents::SUBAGENT_PROMPT);
+        let mut agent = None;
         let (program, mut args) = match req.kind {
             Kind::Shell => (validate_shell(req.shell.as_deref().unwrap_or_default())?, vec![]),
             Kind::Claude => {
-                let mut a = match &req.agent {
-                    None => {
-                        let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
-                        vec!["--settings".to_string(), settings.display().to_string()]
-                    }
-                    Some(asked) => {
-                        let catalog = crate::meus_agentes::current()?;
-                        let full = catalog.resolve(asked)?;
-                        let settings = catalog.write_settings(&full)?;
-                        let prompt = catalog.write_prompt(&full, subagent)?;
-                        // --no-chrome: sem ele, o Claude Code 2.1.312 abre
-                        // perguntando se usa o navegador do usuário, antes
-                        // de qualquer hook; o agente fica em "starting" para
-                        // sempre e wait_for_agents nunca termina.
-                        let a = vec![
-                            "--settings".to_string(),
-                            settings.display().to_string(),
-                            "--plugin-dir".to_string(),
-                            catalog.dir.display().to_string(),
-                            "--agent".to_string(),
-                            full.clone(),
-                            "--no-chrome".to_string(),
-                            // A skill manda ler references/ e rodar scripts/ da
-                            // pasta de agentes, que fica fora da pasta de
-                            // trabalho: sem isto, cada leitura pede permissão.
-                            "--add-dir".to_string(),
-                            catalog.dir.display().to_string(),
-                            "--append-system-prompt-file".to_string(),
-                            prompt.display().to_string(),
-                        ];
-                        agent = Some(full);
-                        a
-                    }
-                };
+                let (mut a, full) = claude_agent_args(req.agent.as_deref(), subagent)?;
+                agent = full;
                 if let Some(sid) = &req.resume {
                     a.extend(["--resume".to_string(), sid.clone()]);
                 }
@@ -397,7 +365,7 @@ impl App {
 /// mensagens ligariam os painéis à sessão de quem abriu o app.
 /// Variáveis de configuração do usuário (ANTHROPIC_API_KEY,
 /// CLAUDE_CONFIG_DIR, CLAUDE_CODE_USE_BEDROCK...) passam normalmente.
-const CLAUDE_SESSION_VARS: &[&str] = &[
+pub const CLAUDE_SESSION_VARS: &[&str] = &[
     "CLAUDECODE",
     "CLAUDE_PID",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -411,6 +379,40 @@ const CLAUDE_SESSION_VARS: &[&str] = &[
     "CLAUDE_CODE_QUESTION_PREVIEW_FORMAT",
     "CLAUDE_AGENT_SDK_VERSION",
 ];
+
+/// Argumentos do `claude` para o Claude sem agente (só os hooks do Colmeia)
+/// ou para um agente de Meus agentes. Devolve também o nome completo do
+/// agente (`plugin:nome`). Usado pelos painéis e pelo chat.
+pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<(Vec<String>, Option<String>), String> {
+    let Some(asked) = asked else {
+        let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
+        return Ok((vec!["--settings".to_string(), settings.display().to_string()], None));
+    };
+    let catalog = crate::meus_agentes::current()?;
+    let full = catalog.resolve(asked)?;
+    let settings = catalog.write_settings(&full)?;
+    let prompt = catalog.write_prompt(&full, subagent)?;
+    // --no-chrome: sem ele, o Claude Code 2.1.312 abre perguntando se usa o
+    // navegador do usuário, antes de qualquer hook; o agente fica em
+    // "starting" para sempre e wait_for_agents nunca termina.
+    let a = vec![
+        "--settings".to_string(),
+        settings.display().to_string(),
+        "--plugin-dir".to_string(),
+        catalog.dir.display().to_string(),
+        "--agent".to_string(),
+        full.clone(),
+        "--no-chrome".to_string(),
+        // A skill manda ler references/ e rodar scripts/ da pasta de
+        // agentes, que fica fora da pasta de trabalho: sem isto, cada
+        // leitura pede permissão.
+        "--add-dir".to_string(),
+        catalog.dir.display().to_string(),
+        "--append-system-prompt-file".to_string(),
+        prompt.display().to_string(),
+    ];
+    Ok((a, Some(full)))
+}
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`
 /// normalmente não existe).

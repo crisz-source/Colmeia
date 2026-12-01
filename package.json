@@ -14,7 +14,9 @@
     "@tauri-apps/plugin-notification": "^2.5.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "dockview-core": "8.3.1"
+    "dockview-core": "8.3.1",
+    "dompurify": "^3.4.18",
+    "marked": "^15.0.12"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.3",

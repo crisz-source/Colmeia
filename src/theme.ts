@@ -31,13 +31,13 @@ export function currentTheme(): Theme {
  * funciona; no claro, amarelo e branco padrão somem no fundo. */
 export function terminalTheme(t: Theme = currentTheme()): ITheme {
   if (t === "dark") {
-    return { background: "#14110d", foreground: "#ece4d6", cursor: "#f5a524", selectionBackground: "#f5a52455" };
+    return { background: "#1a1a1a", foreground: "#ececec", cursor: "#f5a524", selectionBackground: "#f5a52455" };
   }
   return {
-    background: "#fffdf9",
-    foreground: "#2a231b",
+    background: "#ffffff",
+    foreground: "#1f1f1f",
     cursor: "#b06f08",
-    cursorAccent: "#fffdf9",
+    cursorAccent: "#ffffff",
     selectionBackground: "#d4880640",
     black: "#2a231b",
     red: "#c0392b",

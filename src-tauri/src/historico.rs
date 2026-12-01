@@ -154,6 +154,61 @@ pub fn list() -> Vec<Entry> {
     list
 }
 
+/// Mensagens que o chat mostra ao reabrir uma conversa.
+const MAX_MESSAGES: usize = 400;
+/// Saída de ferramenta muito longa é cortada: o chat só mostra o começo.
+const MAX_TOOL_OUTPUT: usize = 8000;
+
+/// Caminho do transcript de uma sessão guardada.
+pub fn transcript_of(e: &Entry) -> Option<PathBuf> {
+    e.transcript.clone().filter(|p| p.is_file()).or_else(|| default_transcript(&e.cwd, &e.session))
+}
+
+/// As mensagens de usuário e do Claude do transcript, no formato dos eventos
+/// `user`/`assistant` do stream-json (o chat desenha os dois do mesmo jeito).
+/// Pula metadados e conversas de subagentes; corta saídas longas.
+pub fn messages(path: &Path) -> Vec<Value> {
+    let Ok(f) = fs::File::open(path) else { return vec![] };
+    let mut out = Vec::new();
+    for line in BufReader::new(f).lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let kind = v["type"].as_str().unwrap_or_default();
+        if !matches!(kind, "user" | "assistant") || v["isMeta"] == true || v["isSidechain"] == true {
+            continue;
+        }
+        let mut message = v["message"].clone();
+        if let Some(parts) = message["content"].as_array_mut() {
+            for p in parts.iter_mut().filter(|p| p["type"] == "tool_result") {
+                shorten_tool_output(&mut p["content"]);
+            }
+        }
+        out.push(serde_json::json!({ "type": kind, "message": message }));
+    }
+    if out.len() > MAX_MESSAGES {
+        out.drain(..out.len() - MAX_MESSAGES);
+    }
+    out
+}
+
+fn shorten_tool_output(content: &mut Value) {
+    match content {
+        Value::String(s) if s.chars().count() > MAX_TOOL_OUTPUT => {
+            *s = s.chars().take(MAX_TOOL_OUTPUT).collect::<String>() + "\n[… cortado]";
+        }
+        Value::Array(items) => {
+            for it in items.iter_mut() {
+                if it["type"] == "text" {
+                    shorten_tool_output(&mut it["text"]);
+                } else if it["type"] == "image" {
+                    *it = serde_json::json!({ "type": "text", "text": "[imagem]" });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Onde o Claude Code guarda o transcript quando o hook não disse:
 /// `~/.claude/projects/<pasta com tudo que não é letra ou número virando ->/<id>.jsonl`.
 fn default_transcript(cwd: &Path, session: &str) -> Option<PathBuf> {
@@ -244,5 +299,29 @@ mod tests {
         if let Some(p) = p {
             assert!(p.ends_with("projects/-home-eu-meu-proj/abc-1.jsonl"), "{p:?}");
         }
+    }
+
+    #[test]
+    fn mensagens_do_transcript_para_o_chat() {
+        let d = std::env::temp_dir().join(format!("colmeia-msgs-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("s.jsonl");
+        let longa = "x".repeat(MAX_TOOL_OUTPUT + 50);
+        let lines = [
+            r#"{"type":"summary"}"#.to_string(),
+            r#"{"type":"user","isMeta":true,"message":{"content":"Caveat"}}"#.to_string(),
+            r#"{"type":"user","message":{"role":"user","content":"oi"}}"#.to_string(),
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}"#.to_string(),
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#.to_string(),
+            format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"{longa}"}}]}}}}"#),
+        ];
+        fs::write(&p, lines.join("\n")).unwrap();
+        let m = messages(&p);
+        assert_eq!(m.len(), 3, "{m:?}");
+        assert_eq!(m[0]["message"]["content"], "oi");
+        assert_eq!(m[1]["type"], "assistant");
+        let out = m[2]["message"]["content"][0]["content"].as_str().unwrap();
+        assert!(out.ends_with("[… cortado]") && out.chars().count() < MAX_TOOL_OUTPUT + 20);
+        let _ = fs::remove_dir_all(&d);
     }
 }

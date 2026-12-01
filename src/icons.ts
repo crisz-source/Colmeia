@@ -20,6 +20,11 @@ export const icons = {
   info: svg(`<circle cx="8" cy="8" r="5.8"/><path d="M8 7.3v3.7"/><path d="M8 5v.1"/>`),
   sidebarLeft: svg(`<rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M6 3v10"/>`),
   sidebarRight: svg(`<rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M10 3v10"/>`),
+  chat: svg(`<path d="M3 3.5h10c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H7l-3 2.5v-2.5H3c-.6 0-1-.4-1-1v-6c0-.6.4-1 1-1Z" fill="currentColor" stroke="none"/>`),
+  gear: svg(`<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/><circle cx="8" cy="8" r="4.4"/>`),
+  caretDown: svg(`<path d="M4.5 6.5h7L8 10.5Z" fill="currentColor" stroke="none"/>`, 14),
+  arrowRight: svg(`<path d="M3.5 8h9M8.5 4l4 4-4 4"/>`),
+  stop: svg(`<rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/>`),
   sun: svg(`<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1"/>`),
   moon: svg(`<path d="M13 9.6A5.2 5.2 0 0 1 6.4 3a5.2 5.2 0 1 0 6.6 6.6Z"/>`),
   grid: (rows: number, cols: number) => {
