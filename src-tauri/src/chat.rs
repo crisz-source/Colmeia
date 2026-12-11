@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
+use crate::imagens::{self, Image};
 use crate::app::{claude_agent_args, claude_program, no_console, path_with_dir_of, CLAUDE_SESSION_VARS};
 
 /// Quanto do stderr guardar para explicar uma saída com erro.
@@ -94,6 +95,7 @@ pub struct StartRequest {
     pub agent: Option<String>,
     pub cwd: PathBuf,
     pub prompt: Option<String>,
+    pub images: Vec<Image>,
     pub resume: Option<String>,
 }
 
@@ -122,8 +124,8 @@ fn chat_args(resume: Option<&str>) -> Vec<String> {
 }
 
 /// Mensagem do usuário no formato da entrada stream-json.
-fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+fn user_line(text: &str, images: &[Image]) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": imagens::content(text, images) } }).to_string()
 }
 
 /// Resposta a um `can_use_tool`. `allow` leva a entrada (talvez editada,
@@ -217,6 +219,7 @@ impl Chats {
         if !req.cwd.is_dir() {
             return Err(format!("a pasta {} não existe", req.cwd.display()));
         }
+        imagens::validate(&req.images)?;
         let (mut cmd, program, agent) = chat_process(req.agent.as_deref(), &req.cwd, req.resume.as_deref())?;
         let mut child = cmd.spawn().map_err(|e| format!("não foi possível abrir {}: {e}", program.display()))?;
         let stdin = child.stdin.take();
@@ -228,12 +231,11 @@ impl Chats {
         let info = ChatInfo { id, agent: agent.clone(), name, cwd: req.cwd.clone() };
         let chat = Chat { stdin: Arc::new(Mutex::new(stdin)), child: Arc::new(Mutex::new(child)) };
 
-        // Inicialização do protocolo de controle e a primeira mensagem.
-        write_line(&chat.stdin, &control_line(&format!("init-{id}"), "initialize"))?;
-        let task = req.prompt.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-        if let Some(t) = &task {
-            write_line(&chat.stdin, &user_line(t))?;
-        }
+        let text = req.prompt.map(|p| p.trim().to_string()).unwrap_or_default();
+        let images = req.images;
+        let has_message = !text.is_empty() || !images.is_empty();
+        // Título no Histórico: o texto, ou "Imagem" se veio só imagem.
+        let task = has_message.then(|| if text.is_empty() { "Imagem".to_string() } else { text.clone() });
 
         let tail = Arc::new(Mutex::new(String::new()));
         {
@@ -293,6 +295,17 @@ impl Chats {
                 let _ = handle.emit("chat-exit", json!({ "id": id, "code": code, "stderr": stderr }));
             });
         }
+        // Inicialização do protocolo de controle e a primeira mensagem. Só
+        // depois de ligar os leitores: com imagens a mensagem tem megabytes,
+        // e o Claude preso na saída cheia não leria a entrada.
+        let mut first = write_line(&chat.stdin, &control_line(&format!("init-{id}"), "initialize"));
+        if first.is_ok() && has_message {
+            first = write_line(&chat.stdin, &user_line(&text, &images));
+        }
+        if let Err(e) = first {
+            stop(&chat);
+            return Err(e);
+        }
         self.map.lock().expect("chats").insert(id, chat);
         Ok(info)
     }
@@ -303,12 +316,15 @@ impl Chats {
         f(chat)
     }
 
-    pub fn send(&self, id: u64, text: &str) -> Result<(), String> {
+    pub fn send(&self, id: u64, text: &str, images: &[Image]) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && images.is_empty() {
             return Err("mensagem vazia".into());
         }
-        self.with(id, |c| write_line(&c.stdin, &user_line(text)))
+        imagens::validate(images)?;
+        // Escreve sem segurar a lista: um envio grande não trava as outras.
+        let stdin = self.with(id, |c| Ok(c.stdin.clone()))?;
+        write_line(&stdin, &user_line(text, images))
     }
 
     pub fn permission(&self, id: u64, request_id: &str, allow: bool, input: &Value, updated: Option<&Value>, message: Option<&str>) -> Result<(), String> {
@@ -335,8 +351,9 @@ impl Chats {
 }
 
 fn stop(chat: &Chat) {
-    chat.stdin.lock().expect("stdin").take();
+    // Mata antes de pegar o stdin: um envio preso o estaria segurando.
     let _ = chat.child.lock().expect("child").kill();
+    chat.stdin.lock().expect("stdin").take();
 }
 
 fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
@@ -354,7 +371,7 @@ mod tests {
 
     #[test]
     fn linhas_do_protocolo() {
-        let u: Value = serde_json::from_str(&user_line("oi \"x\"")).unwrap();
+        let u: Value = serde_json::from_str(&user_line("oi \"x\"", &[])).unwrap();
         assert_eq!(u, json!({ "type": "user", "message": { "role": "user", "content": "oi \"x\"" } }));
 
         let input = json!({ "command": "ls" });

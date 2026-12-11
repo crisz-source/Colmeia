@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { type ChatImage, thumb } from "./images";
 
 export interface ChatInfo {
   id: number;
@@ -142,9 +143,14 @@ export class Thread {
     if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight;
   }
 
-  userBubble(text: string): void {
+  userBubble(text: string, images: ChatImage[] = []): void {
     const b = el("div", "msg-user");
     b.textContent = text;
+    if (images.length) {
+      const row = el("div", "msg-images");
+      row.append(...images.map(thumb));
+      b.prepend(row);
+    }
     this.append(b);
   }
 
@@ -228,9 +234,16 @@ export class Thread {
       if (fromTranscript && !c.trimStart().startsWith("<")) this.userBubble(c);
       return;
     }
-    for (const part of Array.isArray(c) ? c : []) {
+    // Mensagem com imagem: texto e imagens num balão só.
+    const parts: Json[] = Array.isArray(c) ? c : [];
+    const images = fromTranscript ? parts.filter((p) => p.type === "image" && p.source?.type === "base64").map((p) => p.source as ChatImage) : [];
+    if (images.length) {
+      const texts = parts.filter((p) => p.type === "text" && !String(p.text).trimStart().startsWith("<")).map((p) => p.text);
+      this.userBubble(texts.join("\n"), images);
+    }
+    for (const part of parts) {
       if (part.type === "tool_result") this.toolResult(part);
-      else if (part.type === "text" && fromTranscript && !String(part.text).trimStart().startsWith("<")) this.userBubble(part.text);
+      else if (part.type === "text" && fromTranscript && !images.length && !String(part.text).trimStart().startsWith("<")) this.userBubble(part.text);
     }
   }
 
@@ -532,29 +545,29 @@ export class ChatManager {
   }
 
   /** Conversa nova com a primeira mensagem. */
-  async start(agent: string | null, cwd: string, text: string): Promise<Thread> {
-    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text });
+  async start(agent: string | null, cwd: string, text: string, images: ChatImage[] = []): Promise<Thread> {
+    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text, images });
     const t = new Thread(info, this);
     // Balão e estado antes dos eventos guardados: a resposta vem depois.
     this.activate(t);
-    t.userBubble(text);
+    t.userBubble(text, images);
     t.setState("starting");
     this.register(info.id, t);
     return t;
   }
 
   /** Mensagem na conversa da tela; se ela tinha terminado, retoma antes. */
-  async send(text: string): Promise<void> {
+  async send(text: string, images: ChatImage[] = []): Promise<void> {
     const t = this.active;
     if (!t) return;
     if (t.state === "exited") await this.revive(t);
     // Antes do envio: a resposta (até um pedido de permissão) pode chegar
     // antes de `chat_send` voltar, e o estado dela vale mais.
     const prev = t.state;
-    t.userBubble(text);
+    t.userBubble(text, images);
     if (prev !== "needs_you") t.setState("working");
     try {
-      await invoke("chat_send", { id: t.info.id, text });
+      await invoke("chat_send", { id: t.info.id, text, images });
     } catch (e) {
       t.notice(`Mensagem não enviada: ${e}`, "error");
       if (t.state === "working") t.setState(prev);

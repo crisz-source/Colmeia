@@ -24,6 +24,7 @@ export const icons = {
   gear: svg(`<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/><circle cx="8" cy="8" r="4.4"/>`),
   caretDown: svg(`<path d="M4.5 6.5h7L8 10.5Z" fill="currentColor" stroke="none"/>`, 14),
   arrowRight: svg(`<path d="M3.5 8h9M8.5 4l4 4-4 4"/>`),
+  image: svg(`<rect x="2" y="3" width="12" height="10" rx="1.4"/><circle cx="5.6" cy="6.4" r="1.1"/><path d="m2.5 11.5 3.3-3 2.4 2.1 2.6-2.8 2.9 3"/>`),
   stop: svg(`<rect x="4.5" y="4.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/>`),
   sun: svg(`<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1"/>`),
   moon: svg(`<path d="M13 9.6A5.2 5.2 0 0 1 6.4 3a5.2 5.2 0 1 0 6.6 6.6Z"/>`),

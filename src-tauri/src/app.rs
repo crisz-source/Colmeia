@@ -386,7 +386,9 @@ pub const CLAUDE_SESSION_VARS: &[&str] = &[
 pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<(Vec<String>, Option<String>), String> {
     let Some(asked) = asked else {
         let settings = paths::hooks_settings_path().map_err(|e| e.to_string())?;
-        return Ok((vec!["--settings".to_string(), settings.display().to_string()], None));
+        let mut a = add_images_dir();
+        a.extend(["--settings".to_string(), settings.display().to_string()]);
+        return Ok((a, None));
     };
     let catalog = crate::meus_agentes::current()?;
     let full = catalog.resolve(asked)?;
@@ -395,7 +397,8 @@ pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<
     // --no-chrome: sem ele, o Claude Code 2.1.312 abre perguntando se usa o
     // navegador do usuário, antes de qualquer hook; o agente fica em
     // "starting" para sempre e wait_for_agents nunca termina.
-    let a = vec![
+    let mut a = add_images_dir();
+    a.extend([
         "--settings".to_string(),
         settings.display().to_string(),
         "--plugin-dir".to_string(),
@@ -410,8 +413,14 @@ pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<
         catalog.dir.display().to_string(),
         "--append-system-prompt-file".to_string(),
         prompt.display().to_string(),
-    ];
+    ]);
     Ok((a, Some(full)))
+}
+
+/// `--add-dir` da pasta das imagens coladas, para o Claude ler sem pedir
+/// permissão. Sem a pasta, o agente abre do mesmo jeito.
+fn add_images_dir() -> Vec<String> {
+    crate::imagens::dir().map(|d| vec!["--add-dir".to_string(), d.display().to_string()]).unwrap_or_default()
 }
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`

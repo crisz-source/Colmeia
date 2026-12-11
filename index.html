@@ -76,8 +76,11 @@
           <div class="chat-dock" id="chat-dock" aria-label="Pedidos de permissão" hidden></div>
           <form class="composer" id="composer">
             <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
-            <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos e skills)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
+            <div class="attachments" id="attachments" aria-label="Imagens anexadas"></div>
+            <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos, Ctrl+V para imagens)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
             <div class="composer-row">
+              <button type="button" class="attach-btn" id="attach" aria-label="Anexar imagem" title="Anexar imagem (ou cole com Ctrl+V, ou arraste)"><span data-icon="image"></span></button>
+              <input type="file" id="attach-input" accept="image/*" multiple hidden />
               <span class="composer-hint" id="composer-hint"></span>
               <button type="submit" class="send" id="send" aria-label="Enviar" title="Enviar (Enter)"><span data-icon="arrowRight"></span></button>
             </div>

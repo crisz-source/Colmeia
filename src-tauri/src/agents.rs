@@ -36,6 +36,9 @@ struct AgentSpec {
     task: String,
     name: Option<String>,
     cwd: Option<String>,
+    /// Caminhos de imagens para o agente ver.
+    #[serde(default)]
+    images: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -80,7 +83,12 @@ pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Va
         "send_to_agent" => {
             let id = agent_id(app, &args["id"])?;
             let text = args["text"].as_str().ok_or("text é obrigatório")?;
-            app.send_line(id, text)?;
+            let images: Vec<String> = match args.get("images").filter(|v| !v.is_null()) {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("images inválido: {e}"))?,
+                None => vec![],
+            };
+            let images = crate::imagens::import(&images, Path::new(caller_cwd))?;
+            app.send_line(id, &crate::imagens::with_paths(text, &images))?;
             Ok(json!({ "id": id, "sent": true }))
         }
         "close_agent" => {
@@ -140,6 +148,10 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
         let short = agent.split(':').next_back().unwrap_or_default().to_string();
         let name = a.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(short);
         plan.push((name, cwd, a.task.clone(), agent));
+    }
+    for (i, a) in args.agents.iter().enumerate() {
+        let images = crate::imagens::import(&a.images, Path::new(caller_cwd)).map_err(|e| format!("agente {}: {e}", i + 1))?;
+        plan[i].2 = crate::imagens::with_paths(&a.task, &images);
     }
     let mut worktrees = vec![None; plan.len()];
     if args.worktree {

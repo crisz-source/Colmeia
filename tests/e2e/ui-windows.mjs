@@ -12,7 +12,7 @@
 //   E2E_OUT=pasta dos prints            (padrão: e2e-out)
 //   node tests/e2e/ui-windows.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -355,6 +355,71 @@ try {
     return `${n[0]} mensagens, ${n[1]} respostas`;
   });
 
+  // Cola uma imagem de verdade (PNG gerado na página) num elemento. O evento
+  // é sintético para não mexer na área de transferência de quem roda o teste.
+  const pasteImage = (css, w = 40, h = 30, kind = "paste") => jsAsync(`const [css, w, h, kind, done] = arguments;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, w, h);
+    c.toBlob((b) => {
+      const dt = new DataTransfer(); dt.items.add(new File([b], 'print.png', { type: 'image/png' }));
+      const ev = kind === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+      document.querySelector(css).dispatchEvent(ev); done(ev.defaultPrevented);
+    }, 'image/png');`, css, w, h, kind);
+  const trayCount = () => js("return document.querySelectorAll('#attachments .attach').length");
+
+  await check("imagem: colar, arrastar, tirar e enviar com texto; imagem grande é reduzida", async () => {
+    const colou = await pasteImage("#prompt");
+    const soltou = await pasteImage("#home", 3000, 1000, "drop");
+    // Colada fora da caixa, na tela do chat.
+    await pasteImage("body");
+    await until("3 miniaturas", async () => (await trayCount()) === 3);
+    const lado = await js("return document.querySelectorAll('#attachments img')[1].naturalWidth");
+    await click("#attachments .attach:nth-child(3) .attach-x");
+    if (!colou || !soltou || lado !== 2000 || (await trayCount()) !== 2) throw new Error(JSON.stringify({ colou, soltou, lado }));
+    await shot("13-imagens-na-caixa");
+    await typeAndSend("veja isto\uE007");
+    await until("resposta com 2 imagens", async () => ((await lastReply()) ?? "").includes("veja isto (2 imagem)"));
+    const r = await js("const b = [...document.querySelectorAll('#chat-log .msg-user')].pop(); return { imgs: [...b.querySelectorAll('img')].map(i => i.naturalWidth), texto: b.textContent, bandeja: document.querySelectorAll('#attachments .attach').length }");
+    if (r.imgs.join() !== "40,2000" || r.texto !== "veja isto" || r.bandeja) throw new Error(JSON.stringify(r));
+    await shot("14-imagens-no-balao");
+    return JSON.stringify(r);
+  });
+
+  await check("imagem: conversa nova só com imagem, sem texto", async () => {
+    await click("#new-chat");
+    await pasteImage("#prompt");
+    // Enter logo depois de colar: o envio espera a imagem carregar.
+    await typeAndSend("\uE007");
+    await until("resposta", async () => ((await lastReply()) ?? "").includes("(1 imagem)"));
+    await until("título no Histórico", () => js("return [...document.querySelectorAll('#history .hist-title')].some(x => x.textContent === 'Imagem') || null"));
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Olá Colmeia').querySelector('.hist-pick').click(); return 1");
+    await until("de volta", () => js("return document.querySelectorAll('#chat-log .msg-user').length >= 3 || null"));
+  });
+
+  await check("imagem: quatro imagens pesadas não travam o envio", async () => {
+    // Ruído não comprime: PNG de ~2,4 MB por imagem.
+    await jsAsync(`const done = arguments[0]; const dt = new DataTransfer(); let n = 0;
+      for (let k = 0; k < 4; k++) { const c = document.createElement('canvas'); c.width = 1000; c.height = 800; const g = c.getContext('2d'); const d = g.createImageData(1000, 800);
+        for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256; g.putImageData(d, 0, 0);
+        c.toBlob((b) => { dt.items.add(new File([b], 'r.png', { type: 'image/png' })); if (++n === 4) { document.querySelector('#prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); done(1); } }, 'image/png'); }`);
+    await until("4 miniaturas", async () => (await trayCount()) === 4);
+    const t0 = Date.now();
+    await typeAndSend("pesadas\uE007");
+    await until("resposta", async () => ((await lastReply()) ?? "").includes("pesadas (4 imagem)"), 30000);
+    return `${Date.now() - t0} ms`;
+  });
+
+  await check("imagem: texto colado continua texto; arquivo quebrado avisa", async () => {
+    const r = await js(`const dt = new DataTransfer(); dt.setData('text/plain', 'oi'); dt.items.add(new File(['x'], 'a.png', { type: 'image/png' }));
+      const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); document.querySelector('#prompt').dispatchEvent(ev);
+      const d2 = new DataTransfer(); d2.items.add(new File(['x'], 'quebrada.png', { type: 'image/png' }));
+      document.querySelector('#prompt').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d2, bubbles: true, cancelable: true }));
+      return ev.defaultPrevented`);
+    const msg = await until("aviso", () => js("const m = document.querySelector('#msg').textContent; return m.includes('não anexada') ? m : null"));
+    if (r || (await trayCount()) !== 0) throw new Error(JSON.stringify({ r, n: await trayCount() }));
+    return msg;
+  });
+
   await check("chat: HTML da resposta é limpo (sem script nem atributo on*)", async () => {
     await typeAndSend(`<img src=x onerror="window.__xss=1"><script>window.__xss=2</script><a href="javascript:window.__xss=3">link</a>`);
     await until("resposta", async () => ((await lastReply()) ?? "").includes("link"));
@@ -465,6 +530,33 @@ try {
     await until("resposta na retomada", async () => ((await lastReply()) ?? "").includes("<strong>continua</strong>"));
     await shot("08-historico-retomado");
     return `${r.baloes.join(", ")} · ${r.pill}`;
+  });
+
+  // Por último: recarrega a página para o painel novo aparecer.
+  await check("imagem: no terminal do Claude vira arquivo, e Ctrl+V dispara o colar do navegador", async () => {
+    const id = await jsAsync("const [cwd, done] = arguments; window.__TAURI_INTERNALS__.invoke('spawn_pane', { kind: 'claude', shell: '', cwd, agent: null }).then((v) => done(v.id), (e) => done('ERRO ' + e));", TMP);
+    if (typeof id !== "number") throw new Error(String(id));
+    await js("location.reload(); return true");
+    const ta = `[data-e2e-claude] .xterm-helper-textarea`;
+    await until("terminal", () => js("return document.querySelector('.term-host .xterm-helper-textarea') ? true : null"), 20000);
+    // Só o painel do Claude trata imagem: acha o que cancela o evento.
+    await sleep(1000);
+    const pasta = join(TMP, "data", "imagens");
+    const antes = readdirSync(pasta).length;
+    const n = await js("return document.querySelectorAll('.term-host').length");
+    let ok = false;
+    for (let i = 0; i < n && !ok; i++) {
+      await js(`document.querySelectorAll('[data-e2e-claude]').forEach(e => delete e.dataset.e2eClaude); document.querySelectorAll('.term-host')[${i}].dataset.e2eClaude = ''; return 1`);
+      ok = await pasteImage(ta);
+    }
+    await until("arquivo gravado", async () => readdirSync(pasta).length === antes + 1);
+    // Tecla de verdade; o evento é cancelado antes de ler a área de transferência.
+    await js("window.__colou = 0; window.addEventListener('paste', (e) => { window.__colou++; e.preventDefault(); e.stopImmediatePropagation(); }, true); document.querySelector('[data-e2e-claude] .xterm-helper-textarea').focus(); return 1");
+    const key = (type, value) => ({ type, value });
+    await wd("POST", s("/actions"), { actions: [{ type: "key", id: "k", actions: [key("keyDown", "\uE009"), key("keyDown", "v"), key("keyUp", "v"), key("keyUp", "\uE009")] }] });
+    const colou = await js("return window.__colou");
+    if (!ok || colou !== 1) throw new Error(JSON.stringify({ ok, colou, n }));
+    return readdirSync(pasta).join(", ");
   });
 } catch (e) {
   failures++;

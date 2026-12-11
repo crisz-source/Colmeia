@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icons } from "./icons";
+import { guardDrops } from "./images";
 import { type PaneView, type Status, TerminalPane } from "./pane";
 import { statusLabel } from "./status";
 
 /** Janela destacada: um painel só, com botão para devolver ao grid. */
 export async function runPopout(id: number): Promise<void> {
   document.body.className = "popout";
+  guardDrops();
   document.body.innerHTML = `
     <header class="popout-head">
       <span class="badge" aria-hidden="true"></span>
@@ -31,6 +33,6 @@ export async function runPopout(id: number): Promise<void> {
     if (e.payload.id === id) paint(e.payload.status);
   });
   document.querySelector("#dock")!.addEventListener("click", () => void invoke("dock_pane", { id }));
-  const term = await TerminalPane.attach(document.querySelector<HTMLElement>(".term-host")!, id, () => undefined);
+  const term = await TerminalPane.attach(document.querySelector<HTMLElement>(".term-host")!, id, view.kind, () => undefined);
   term.focus();
 }

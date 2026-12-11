@@ -72,7 +72,12 @@ fn main() {
         if !line.contains("\"type\":\"user\"") || line.contains("control_") {
             continue;
         }
-        let text = field(&line, "content").unwrap_or_default();
+        // Com imagens, content é uma lista; o eco diz quantas chegaram.
+        let images = line.matches("\"type\":\"image\"").count();
+        let mut text = field(&line, "content").or_else(|| field(&line, "text")).unwrap_or_default();
+        if images > 0 {
+            text = format!("{text} ({images} imagem)").trim().to_string();
+        }
         emit(format!(r#"{{"type":"system","subtype":"init","session_id":"{session}","cwd":"."}}"#));
         if text.contains("cancela") {
             // Pede permissão e desiste sozinho (como quando o Claude Code

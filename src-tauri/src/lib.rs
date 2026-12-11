@@ -6,6 +6,7 @@ mod connect;
 mod control;
 mod historico;
 mod hook_cli;
+mod imagens;
 mod mcp;
 mod meus_agentes;
 mod paths;
@@ -121,8 +122,8 @@ fn initial_prompt(kind: Kind, prompt: Option<String>) -> (Option<String>, Vec<St
 /// Conversa nova em modo chat, com o agente (ou o Claude sem agente) e a
 /// primeira mensagem.
 #[tauri::command]
-async fn chat_start(handle: AppHandle, chats: State<'_, chat::Chats>, agent: Option<String>, cwd: String, prompt: Option<String>) -> Result<chat::ChatInfo, String> {
-    chats.start(&handle, chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, resume: None })
+async fn chat_start(handle: AppHandle, chats: State<'_, chat::Chats>, agent: Option<String>, cwd: String, prompt: Option<String>, images: Option<Vec<imagens::Image>>) -> Result<chat::ChatInfo, String> {
+    chats.start(&handle, chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, images: images.unwrap_or_default(), resume: None })
 }
 
 /// Reabre uma conversa do Histórico em modo chat: devolve as mensagens já
@@ -132,7 +133,7 @@ async fn chat_resume(handle: AppHandle, chats: State<'_, chat::Chats>, session: 
     let e = historico::find(&session).ok_or("sessão não está no histórico")?;
     let messages = historico::transcript_of(&e).map(|p| historico::messages(&p)).unwrap_or_default();
     let agent = Some(e.agent.clone()).filter(|a| !a.is_empty());
-    let info = chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, resume: Some(session) })?;
+    let info = chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, images: vec![], resume: Some(session) })?;
     Ok(json!({ "chat": info, "messages": messages }))
 }
 
@@ -145,9 +146,16 @@ async fn chat_commands(handle: AppHandle, agent: Option<String>, cwd: String) ->
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-fn chat_send(chats: State<'_, chat::Chats>, id: u64, text: String) -> Result<(), String> {
-    chats.send(id, &text)
+// Fora da thread da janela: com imagens são megabytes para o stdin.
+#[tauri::command(async)]
+fn chat_send(chats: State<'_, chat::Chats>, id: u64, text: String, images: Option<Vec<imagens::Image>>) -> Result<(), String> {
+    chats.send(id, &text, &images.unwrap_or_default())
+}
+
+/// Imagem colada num terminal: grava e devolve o caminho do arquivo.
+#[tauri::command(async)]
+fn save_image(image: imagens::Image) -> Result<String, String> {
+    imagens::save(&image).map(|p| p.display().to_string())
 }
 
 #[tauri::command]
@@ -754,6 +762,7 @@ pub fn run() {
             chat_resume,
             chat_commands,
             chat_send,
+            save_image,
             chat_permission,
             chat_interrupt,
             chat_close,

@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { hasFiles, imagesOf, prepareImage } from "./images";
 import { onThemeChange, terminalTheme } from "./theme";
 
 export type Kind = "shell" | "claude";
@@ -38,6 +39,7 @@ export class TerminalPane {
   private readonly fit = new FitAddon();
   private readonly resizeObserver: ResizeObserver;
   private readonly unwatchTheme: () => void;
+  private readonly listeners = new AbortController();
   private resizeQueued = false;
   private disposed = false;
   private exited = false;
@@ -52,6 +54,7 @@ export class TerminalPane {
   private constructor(
     private readonly host: HTMLElement,
     readonly id: number,
+    kind: Kind,
     private readonly onExit: (info: ExitInfo) => void,
   ) {
     this.term = new Terminal({
@@ -80,11 +83,57 @@ export class TerminalPane {
       });
     });
     this.resizeObserver.observe(host);
+    if (kind === "claude") this.wireImages();
+  }
+
+  /** Imagem colada ou arrastada num Claude: vira arquivo e o caminho é
+   * colado no terminal; o Claude Code o troca por [Image #n]. */
+  private wireImages(): void {
+    // Sem isto o xterm manda Ctrl+V como tecla (^V) e o `paste` do
+    // navegador, que traz a imagem, nunca acontece. Texto segue colando.
+    this.term.attachCustomKeyEventHandler((e) => !(e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "v"));
+    const signal = this.listeners.signal;
+    this.host.addEventListener(
+      "paste",
+      (e) => {
+        const files = imagesOf(e.clipboardData);
+        if (!files.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void this.pasteImages(files);
+      },
+      { capture: true, signal },
+    );
+    this.host.addEventListener(
+      "drop",
+      (e) => {
+        if (!hasFiles(e.dataTransfer)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void this.pasteImages(imagesOf(e.dataTransfer));
+      },
+      { capture: true, signal },
+    );
+  }
+
+  private async pasteImages(files: File[]): Promise<void> {
+    for (const f of files) {
+      try {
+        const path = await invoke<string>("save_image", { image: await prepareImage(f) });
+        if (this.disposed || this.exited) return;
+        this.term.paste(path);
+        this.term.paste(" ");
+      } catch (e) {
+        // Só na tela: nada vai ao processo.
+        this.term.write(`\r\n\x1b[31m[imagem não colada: ${e instanceof Error ? e.message : e}]\x1b[0m\r\n`);
+      }
+    }
+    this.term.focus();
   }
 
   /** Liga a tela ao painel `id`: desenha o histórico e segue ao vivo. */
-  static async attach(host: HTMLElement, id: number, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
-    const pane = new TerminalPane(host, id, onExit);
+  static async attach(host: HTMLElement, id: number, kind: Kind, onExit: (info: ExitInfo) => void): Promise<TerminalPane> {
+    const pane = new TerminalPane(host, id, kind, onExit);
     // A saída ao vivo pode chegar antes da resposta com o histórico; ela
     // espera numa fila para a ordem ficar histórico → ao vivo.
     let ready = false;
@@ -134,6 +183,7 @@ export class TerminalPane {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.listeners.abort();
     this.resizeObserver.disconnect();
     this.unwatchTheme();
     this.term.dispose();

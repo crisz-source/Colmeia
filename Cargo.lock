@@ -488,6 +488,7 @@ dependencies = [
 name = "colmeia"
 version = "0.9.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "colmeia-core",
  "interprocess",

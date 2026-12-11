@@ -188,7 +188,27 @@ pub fn messages(path: &Path) -> Vec<Value> {
     if out.len() > MAX_MESSAGES {
         out.drain(..out.len() - MAX_MESSAGES);
     }
+    limit_images(&mut out, MAX_IMAGE_BYTES);
     out
+}
+
+/// Quanto de imagem (base64) mandar à interface ao reabrir uma conversa.
+const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
+
+/// As imagens mais recentes ficam; as que passam do limite viram "[imagem]".
+fn limit_images(messages: &mut [Value], mut budget: usize) {
+    for m in messages.iter_mut().rev() {
+        let Some(parts) = m["message"]["content"].as_array_mut() else { continue };
+        for p in parts.iter_mut().rev().filter(|p| p["type"] == "image") {
+            let len = p["source"]["data"].as_str().map_or(0, str::len);
+            if len > 0 && len <= budget {
+                budget -= len;
+            } else {
+                budget = 0;
+                *p = serde_json::json!({ "type": "text", "text": "[imagem]" });
+            }
+        }
+    }
 }
 
 fn shorten_tool_output(content: &mut Value) {
@@ -299,6 +319,15 @@ mod tests {
         if let Some(p) = p {
             assert!(p.ends_with("projects/-home-eu-meu-proj/abc-1.jsonl"), "{p:?}");
         }
+    }
+
+    #[test]
+    fn imagens_antigas_saem_quando_passam_do_limite() {
+        let msg = |d: &str| serde_json::json!({ "type": "user", "message": { "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": d } }] } });
+        let mut m = vec![msg("aaaa"), msg("bbbb"), msg("cccc")];
+        limit_images(&mut m, 8);
+        let kinds: Vec<_> = m.iter().map(|x| x["message"]["content"][0]["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["text", "image", "image"], "as mais recentes ficam");
     }
 
     #[test]

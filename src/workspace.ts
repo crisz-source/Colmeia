@@ -173,7 +173,7 @@ export class Workspace {
 
   private async attach(rec: PaneRecord): Promise<void> {
     try {
-      rec.term = await TerminalPane.attach(rec.host, rec.view.id, () => this.events.onChange());
+      rec.term = await TerminalPane.attach(rec.host, rec.view.id, rec.view.kind, () => this.events.onChange());
       rec.term.focus();
     } catch (e) {
       rec.host.textContent = `Não foi possível ligar o terminal: ${e}`;

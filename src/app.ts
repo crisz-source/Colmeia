@@ -6,6 +6,7 @@ import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
 import { ChatManager, type ChatState, type Thread } from "./chat";
 import { SlashMenu, type SlashCommand } from "./slash";
 import { icons } from "./icons";
+import { Attachments, guardDrops, hasFiles, imagesOf } from "./images";
 import { Notifier } from "./notify";
 import type { Kind, PaneView, Status } from "./pane";
 import { progress, statusLabel } from "./status";
@@ -241,13 +242,16 @@ async function sendOrStop(): Promise<void> {
 async function sendPrompt(): Promise<void> {
   const t = $<HTMLTextAreaElement>("#prompt");
   const send = $<HTMLButtonElement>("#send");
+  if (send.disabled) return t.focus();
   const text = t.value.trim();
-  if (!text || send.disabled) return t.focus();
   slash.close();
   send.disabled = true;
   try {
-    if (chat.active) await chat.send(text);
-    else await chat.start(state.agent, state.home, text);
+    const images = await attachments.ready();
+    if (!text && !images.length) return t.focus();
+    if (chat.active) await chat.send(text, images);
+    else await chat.start(state.agent, state.home, text, images);
+    attachments.remove(images);
     t.value = "";
     growPrompt();
     showHome(true);
@@ -260,6 +264,47 @@ async function sendPrompt(): Promise<void> {
 }
 
 let slash: SlashMenu;
+let attachments: Attachments;
+
+/** Imagens na caixa: Ctrl+V em qualquer ponto da tela do chat, arrastar ou
+ * o botão. Nos terminais quem cuida é o painel (pane.ts). */
+function wireImages(): void {
+  attachments = new Attachments($("#attachments"), say);
+  guardDrops();
+  const attach = (files: File[]) => {
+    attachments.add(files);
+    $<HTMLTextAreaElement>("#prompt").focus();
+  };
+  document.addEventListener("paste", (e) => {
+    if ($("#home").hidden || document.querySelector("dialog[open]:not(#update)")) return;
+    const files = imagesOf(e.clipboardData);
+    if (!files.length) return;
+    e.preventDefault();
+    attach(files);
+  });
+  const home = $("#home");
+  const mark = (on: boolean) => home.classList.toggle("dropping", on);
+  home.addEventListener("dragover", (e) => {
+    if (hasFiles(e.dataTransfer)) mark(true);
+  });
+  home.addEventListener("dragleave", (e) => {
+    if (!home.contains(e.relatedTarget as Node | null)) mark(false);
+  });
+  home.addEventListener("drop", (e) => {
+    mark(false);
+    if (!hasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    const files = imagesOf(e.dataTransfer);
+    if (files.length) attach(files);
+    else say("Só imagens podem ser anexadas.");
+  });
+  const input = $<HTMLInputElement>("#attach-input");
+  $("#attach").addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    attach([...(input.files ?? [])]);
+    input.value = "";
+  });
+}
 
 function wireHome(): void {
   const t = $<HTMLTextAreaElement>("#prompt");
@@ -816,6 +861,7 @@ export async function runMain(): Promise<void> {
   wireUpdate();
   wirePill();
   wireHome();
+  wireImages();
 
   await listen<{ id: number; status: Status }>("pane-status", (e) => {
     workspace.setStatus(e.payload.id, e.payload.status);
