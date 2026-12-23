@@ -1,8 +1,7 @@
 # Oito funcionalidades do chat, dos painéis e do MCP
 
 - **Data:** 2026-12-23
-- **Status:** feito e testado, sem commit; versão de teste aberta, aguardando
-  a aprovação do usuário para publicar
+- **Status:** feito, testado, aprovado pelo usuário e publicado como 0.10.0
 
 ## Objetivo
 Pedido do usuário, a partir da análise do Colmeia 0.9.1:

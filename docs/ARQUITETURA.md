@@ -76,7 +76,7 @@ e inicia `colmeia.exe mcp` como processo filho, conversando por stdin/stdout.
 Apresentação (`initialize`):
 ```
 Claude Code → {"method":"initialize","params":{"protocolVersion":"2025-06-18", ...}}
-colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.9.1"}}
+colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.10.0"}}
 ```
 
 "Quais ferramentas você tem?" (`tools/list`). **Isto é "oferecer as
