@@ -97,6 +97,49 @@ pub struct StartRequest {
     pub prompt: Option<String>,
     pub images: Vec<Image>,
     pub resume: Option<String>,
+    /// Modelo (`opus`, `sonnet`...); None = o padrão do usuário.
+    pub model: Option<String>,
+    /// Modo de permissão (`plan`, `acceptEdits`...); None = o padrão.
+    pub permission_mode: Option<String>,
+}
+
+/// Modos de permissão que a interface oferece. O Claude Code aceita também
+/// `dontAsk` e `bypassPermissions`, que ficam de fora de propósito.
+pub const PERMISSION_MODES: &[&str] = &["default", "plan", "acceptEdits", "auto"];
+
+/// Modelo vindo da interface: um apelido (`opus`) ou um nome completo
+/// (`claude-sonnet-5-5`, `opus[1m]`). Nada que o `claude` leia como opção.
+pub fn valid_model(m: &str) -> bool {
+    !m.is_empty() && m.len() <= 80 && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '[' | ']'))
+}
+
+pub fn valid_mode(m: &str) -> bool {
+    PERMISSION_MODES.contains(&m)
+}
+
+/// Confere modelo e modo; vazio vale como "padrão".
+pub fn check_choices(model: Option<String>, mode: Option<String>) -> Result<(Option<String>, Option<String>), String> {
+    let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    let mode = mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    if let Some(m) = model.as_deref().filter(|m| !valid_model(m)) {
+        return Err(format!("modelo não aceito: {m}"));
+    }
+    if let Some(m) = mode.as_deref().filter(|m| !valid_mode(m)) {
+        return Err(format!("modo de permissão não aceito: {m}"));
+    }
+    Ok((model, mode))
+}
+
+/// `--model` e `--permission-mode`, para o chat e para os painéis.
+pub fn choice_args(model: Option<&str>, mode: Option<&str>) -> Vec<String> {
+    let mut a = Vec::new();
+    if let Some(m) = model {
+        a.extend(["--model".to_string(), m.to_string()]);
+    }
+    if let Some(m) = mode.filter(|m| *m != "default") {
+        a.extend(["--permission-mode".to_string(), m.to_string()]);
+    }
+    a
 }
 
 /// Argumentos do modo chat, depois dos do agente.
@@ -146,13 +189,37 @@ fn permission_line(request_id: &str, allow: bool, input: &Value, updated_permiss
 }
 
 fn control_line(request_id: &str, subtype: &str) -> String {
-    json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": subtype } }).to_string()
+    control_line_with(request_id, json!({ "subtype": subtype }))
+}
+
+fn control_line_with(request_id: &str, request: Value) -> String {
+    json!({ "type": "control_request", "request_id": request_id, "request": request }).to_string()
+}
+
+/// Troca de modelo no meio da conversa; None volta ao padrão.
+fn set_model_line(request_id: &str, model: Option<&str>) -> String {
+    let mut r = json!({ "subtype": "set_model" });
+    if let Some(m) = model {
+        r["model"] = json!(m);
+    }
+    control_line_with(request_id, r)
+}
+
+fn set_mode_line(request_id: &str, mode: &str) -> String {
+    control_line_with(request_id, json!({ "subtype": "set_permission_mode", "mode": mode }))
 }
 
 /// O `claude` do modo chat, pronto para abrir, e o agente resolvido.
-fn chat_process(agent: Option<&str>, cwd: &std::path::Path, resume: Option<&str>) -> Result<(Command, PathBuf, Option<String>), String> {
+fn chat_process(
+    agent: Option<&str>,
+    cwd: &std::path::Path,
+    resume: Option<&str>,
+    model: Option<&str>,
+    mode: Option<&str>,
+) -> Result<(Command, PathBuf, Option<String>), String> {
     let (mut args, agent) = claude_agent_args(agent, None)?;
     args.extend(chat_args(resume));
+    args.extend(choice_args(model, mode));
     // Nos testes, um Claude simulado que fala stream-json.
     let program = match std::env::var_os("COLMEIA_CHAT_BIN") {
         Some(p) => PathBuf::from(p),
@@ -183,7 +250,7 @@ impl Chats {
                 return Ok(list.clone());
             }
         }
-        let (mut cmd, program, full) = chat_process(agent.as_deref(), &cwd, None)?;
+        let (mut cmd, program, full) = chat_process(agent.as_deref(), &cwd, None, None, None)?;
         cmd.stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| format!("não foi possível abrir {}: {e}", program.display()))?;
         let stdin = Mutex::new(child.stdin.take());
@@ -220,7 +287,8 @@ impl Chats {
             return Err(format!("a pasta {} não existe", req.cwd.display()));
         }
         imagens::validate(&req.images)?;
-        let (mut cmd, program, agent) = chat_process(req.agent.as_deref(), &req.cwd, req.resume.as_deref())?;
+        let (model, mode) = check_choices(req.model, req.permission_mode)?;
+        let (mut cmd, program, agent) = chat_process(req.agent.as_deref(), &req.cwd, req.resume.as_deref(), model.as_deref(), mode.as_deref())?;
         let mut child = cmd.spawn().map_err(|e| format!("não foi possível abrir {}: {e}", program.display()))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or("sem stdout")?;
@@ -267,11 +335,18 @@ impl Chats {
                 if let Some(s) = &recorded {
                     crate::historico::record(s, &agent, &cwd, None);
                 }
+                // Para o painel de custos: modelo do último init e o custo
+                // acumulado do processo até o último result.
+                let mut model = String::new();
+                let mut total_cost = 0.0;
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
                     let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
                     let kind = ev["type"].as_str().unwrap_or_default();
                     if kind == "system" && ev["subtype"] == "init" {
+                        if let Some(m) = ev["model"].as_str() {
+                            model = m.to_string();
+                        }
                         if let Some(s) = ev["session_id"].as_str().filter(|s| recorded.as_deref() != Some(*s)) {
                             crate::historico::record(s, &agent, &cwd, task.as_deref());
                             recorded = Some(s.to_string());
@@ -279,6 +354,10 @@ impl Chats {
                         }
                     }
                     if kind == "result" {
+                        let session = recorded.clone().or_else(|| ev["session_id"].as_str().map(str::to_owned)).unwrap_or_default();
+                        let (turn, total) = crate::custos::from_result(&ev, total_cost, crate::session::now(), &session, &agent, &model);
+                        total_cost = total;
+                        crate::custos::record(&turn);
                         if let Some(s) = &recorded {
                             crate::historico::touch(s, None);
                             let _ = handle.emit("history-changed", ());
@@ -336,9 +415,30 @@ impl Chats {
         self.with(id, |c| write_line(&c.stdin, &control_line(&rid, "interrupt")))
     }
 
+    /// Troca modelo e/ou modo da conversa aberta. `model: Some("")` volta ao
+    /// modelo padrão; None não mexe.
+    pub fn set_choices(&self, id: u64, model: Option<String>, mode: Option<String>) -> Result<(), String> {
+        let reset_model = model.as_deref().is_some_and(|m| m.trim().is_empty());
+        let (model, mode) = check_choices(model, mode)?;
+        let at = crate::session::now();
+        if model.is_some() || reset_model {
+            let line = set_model_line(&format!("model-{id}-{at}"), model.as_deref());
+            self.with(id, |c| write_line(&c.stdin, &line))?;
+        }
+        if let Some(m) = mode {
+            let line = set_mode_line(&format!("mode-{id}-{at}"), &m);
+            self.with(id, |c| write_line(&c.stdin, &line))?;
+        }
+        Ok(())
+    }
+
+    /// Encerra a conversa e espera o processo sair: quem vem depois (abrir a
+    /// mesma sessão no terminal) não disputa o transcript com ele.
     pub fn close(&self, id: u64) {
-        if let Some(chat) = self.map.lock().expect("chats").remove(&id) {
+        let chat = self.map.lock().expect("chats").remove(&id);
+        if let Some(chat) = chat {
             stop(&chat);
+            let _ = chat.child.lock().expect("child").wait();
         }
     }
 
@@ -409,6 +509,34 @@ mod tests {
         assert_eq!(names, ["Agentes:auditar", "lesson", "cost", "review"], "skills antes dos embutidos, em ordem alfabética");
         assert_eq!(l[1], json!({ "name": "lesson", "description": "Aula (user)", "argumentHint": "<conceito>", "builtin": false }));
         assert_eq!(commands_from_init(&json!({})), json!([]));
+    }
+
+    #[test]
+    fn modelo_e_modo_validados_e_viram_argumentos() {
+        assert_eq!(check_choices(Some(" sonnet ".into()), Some("plan".into())), Ok((Some("sonnet".into()), Some("plan".into()))));
+        assert_eq!(check_choices(Some("".into()), Some(" ".into())), Ok((None, None)), "vazio é o padrão");
+        assert_eq!(check_choices(Some("claude-opus-5-5".into()), None), Ok((Some("claude-opus-5-5".into()), None)));
+        assert_eq!(check_choices(Some("opus[1m]".into()), None), Ok((Some("opus[1m]".into()), None)));
+        for bad in ["--dangerously-skip-permissions", "-x", "opus sonnet", "op;us", "a/b"] {
+            assert!(check_choices(Some(bad.into()), None).is_err(), "{bad}");
+        }
+        // bypassPermissions e dontAsk ficam de fora de propósito.
+        for bad in ["bypassPermissions", "dontAsk", "xyz", "--plan"] {
+            assert!(check_choices(None, Some(bad.into())).is_err(), "{bad}");
+        }
+        assert_eq!(choice_args(Some("haiku"), Some("acceptEdits")), ["--model", "haiku", "--permission-mode", "acceptEdits"]);
+        assert!(choice_args(None, Some("default")).is_empty(), "modo padrão não precisa de argumento");
+        assert!(choice_args(None, None).is_empty());
+    }
+
+    #[test]
+    fn trocas_no_meio_da_conversa() {
+        let m: Value = serde_json::from_str(&set_model_line("m1", Some("sonnet"))).unwrap();
+        assert_eq!(m, json!({ "type": "control_request", "request_id": "m1", "request": { "subtype": "set_model", "model": "sonnet" } }));
+        let d: Value = serde_json::from_str(&set_model_line("m2", None)).unwrap();
+        assert!(d["request"].get("model").is_none(), "sem modelo = volta ao padrão (conferido no claude 2.1.345)");
+        let p: Value = serde_json::from_str(&set_mode_line("p1", "plan")).unwrap();
+        assert_eq!(p["request"], json!({ "subtype": "set_permission_mode", "mode": "plan" }));
     }
 
     #[test]

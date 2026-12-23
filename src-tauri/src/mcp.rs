@@ -81,16 +81,68 @@ pub fn handle(msg: &Value) -> Option<Value> {
     })
 }
 
+/// Quanto esperar o Colmeia aberto pelo MCP responder no canal.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Abre o Colmeia (este mesmo executável, sem subcomando) solto deste
+/// processo: o app continua aberto quando o Claude Code fecha o MCP.
+fn launch_app() -> Result<(), String> {
+    let exe = env::current_exe().map_err(|e| format!("não achei o executável do Colmeia: {e}"))?;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // Variáveis da sessão do Claude que chamou o MCP não passam para o app
+    // (e dele para os painéis).
+    for v in crate::app::CLAUDE_SESSION_VARS {
+        cmd.env_remove(v);
+    }
+    cmd.env_remove("COLMEIA_SOCKET");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Fora do job do Claude Code, se ele deixar: fechar o Claude não leva
+        // o app junto. Job que não permite sair: abre dentro dele mesmo.
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Grupo próprio: o sinal que fecha o grupo do Claude não chega nele.
+        cmd.process_group(0);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| format!("não foi possível abrir o Colmeia ({}): {e}", exe.display()))
+}
+
+/// Canal de um Colmeia aberto; sem nenhum, abre o app e espera ele responder.
+fn open_endpoint(base: &str) -> Result<String, String> {
+    let own = env::var("COLMEIA_SOCKET").ok();
+    if let Some(ep) = control::find_open(base, own) {
+        return Ok(ep);
+    }
+    launch_app()?;
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < LAUNCH_TIMEOUT {
+        std::thread::sleep(Duration::from_millis(500));
+        if let Some(ep) = control::find_open(base, None) {
+            return Ok(ep);
+        }
+    }
+    Err(format!("abri o Colmeia, mas ele não respondeu em {} s. Confira se a janela abriu e tente de novo.", LAUNCH_TIMEOUT.as_secs()))
+}
+
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
     let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
     // Claude dentro de um painel: os agentes abrem na mesma janela dele.
     let result = control::endpoint()
         .map_err(|e| format!("canal do Colmeia inacessível: {e}"))
-        .and_then(|base| {
-            control::find_open(&base, env::var("COLMEIA_SOCKET").ok())
-                .ok_or_else(|| "O Colmeia não está aberto. Abra o app e tente de novo.".to_string())
-        })
+        .and_then(|base| open_endpoint(&base))
         .and_then(|ep| control::request(&ep, &req, TOOL_TIMEOUT));
     match result {
         Ok(v) => json!({

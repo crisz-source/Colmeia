@@ -36,6 +36,12 @@ pub struct Entry {
     /// Primeira mensagem do usuário, já cortada.
     #[serde(default)]
     pub title: Option<String>,
+    /// Nome dado pelo usuário no Histórico; vence a tarefa e o título.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_title: Option<String>,
+    /// Fixada no topo do Histórico; não sai pelo limite de MAX_ENTRIES.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
     pub started_at: u64,
     pub updated_at: u64,
 }
@@ -91,14 +97,49 @@ fn upsert(list: &mut Vec<Entry>, session: &str, agent: &str, cwd: &Path, task: O
             task: task.map(str::to_owned),
             transcript: None,
             title: None,
+            custom_title: None,
+            pinned: false,
             started_at: now,
             updated_at: now,
         }),
     }
     if list.len() > MAX_ENTRIES {
-        list.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
-        list.truncate(MAX_ENTRIES);
+        // Fixadas primeiro: o corte tira as mais antigas das outras.
+        list.sort_by_key(|e| (std::cmp::Reverse(e.pinned), std::cmp::Reverse(e.updated_at)));
+        list.truncate(MAX_ENTRIES.max(list.iter().filter(|e| e.pinned).count()));
     }
+}
+
+/// Título que a interface mostra: o nome dado pelo usuário, a tarefa do MCP
+/// ou a primeira mensagem.
+pub fn display_title(e: &Entry) -> Option<String> {
+    e.custom_title.clone().or_else(|| e.task.clone()).or_else(|| e.title.clone())
+}
+
+/// Renomeia a conversa; vazio volta ao título automático.
+pub fn rename(session: &str, title: &str) -> Result<(), String> {
+    let t = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = (!t.is_empty()).then(|| cut(&t));
+    let mut found = false;
+    update(|list| {
+        let Some(e) = list.iter_mut().find(|e| e.session == session) else { return false };
+        e.custom_title = t;
+        found = true;
+        true
+    });
+    found.then_some(()).ok_or_else(|| "sessão não está no histórico".to_string())
+}
+
+/// Fixa ou solta a conversa no topo do Histórico.
+pub fn pin(session: &str, pinned: bool) -> Result<(), String> {
+    let mut found = false;
+    update(|list| {
+        let Some(e) = list.iter_mut().find(|e| e.session == session) else { return false };
+        e.pinned = pinned;
+        found = true;
+        true
+    });
+    found.then_some(()).ok_or_else(|| "sessão não está no histórico".to_string())
 }
 
 /// Atividade na sessão (prompt enviado, resposta terminada). Guarda também o
@@ -273,6 +314,84 @@ fn cut(s: &str) -> String {
     s.chars().take(TITLE_CHARS - 1).collect::<String>() + "…"
 }
 
+/// Resumo de uma chamada de ferramenta numa linha: o nome e o primeiro
+/// campo que diz o que ela fez (comando, arquivo, busca, URL...).
+fn tool_line(name: &str, input: &Value) -> String {
+    let detail = ["command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt"]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .or_else(|| input.as_object().and_then(|o| o.values().find_map(Value::as_str)))
+        .map(|s| s.lines().next().unwrap_or_default().trim().to_string())
+        .unwrap_or_default();
+    let detail: String = if detail.chars().count() > 160 { detail.chars().take(159).collect::<String>() + "…" } else { detail };
+    // Crase dentro do detalhe quebraria o `código` do Markdown.
+    let detail = detail.replace('`', "'");
+    if detail.is_empty() {
+        format!("> Ferramenta: {name}")
+    } else {
+        format!("> Ferramenta: {name} — `{detail}`")
+    }
+}
+
+/// A conversa inteira do transcript em Markdown, para exportar: mensagens do
+/// usuário e do Claude, uma linha por ferramenta usada. Pula metadados,
+/// comandos internos (`<command-name>`...), pensamento, saídas de
+/// ferramenta e conversas de subagentes.
+pub fn markdown(path: &Path, title: &str, agent: &str, cwd: &Path, exported_at: &str) -> io::Result<String> {
+    let f = fs::File::open(path)?;
+    let who = if agent.is_empty() { "Claude".to_string() } else { agent.rsplit(':').next().unwrap_or(agent).to_string() };
+    let mut out = format!(
+        "# {}\n\n- **Agente:** {who}\n- **Pasta:** `{}`\n- **Exportado em:** {exported_at}\n",
+        title.trim(),
+        cwd.display()
+    );
+    // Quem falou por último: o transcript grava cada bloco da resposta numa
+    // linha, e o título "## Claude" sai uma vez só por resposta.
+    let mut last = "";
+    for line in BufReader::new(f).lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let kind = v["type"].as_str().unwrap_or_default();
+        if !matches!(kind, "user" | "assistant") || v["isMeta"] == true || v["isSidechain"] == true {
+            continue;
+        }
+        let content = &v["message"]["content"];
+        let parts: Vec<Value> = match content {
+            Value::String(s) => vec![serde_json::json!({ "type": "text", "text": s })],
+            Value::Array(a) => a.clone(),
+            _ => continue,
+        };
+        let mut body: Vec<String> = Vec::new();
+        for p in &parts {
+            match p["type"].as_str().unwrap_or_default() {
+                "text" => {
+                    let t = p["text"].as_str().unwrap_or_default().trim();
+                    if !t.is_empty() && !(kind == "user" && t.starts_with('<')) {
+                        body.push(t.to_string());
+                    }
+                }
+                "image" => body.push("_[imagem]_".to_string()),
+                "tool_use" | "server_tool_use" if kind == "assistant" => {
+                    body.push(tool_line(p["name"].as_str().unwrap_or("?"), &p["input"]));
+                }
+                _ => {}
+            }
+        }
+        if body.is_empty() {
+            continue;
+        }
+        if kind != last {
+            out.push_str(if kind == "user" { "\n---\n\n## Você\n\n" } else { "\n## Claude\n\n" });
+            last = if kind == "user" { "user" } else { "assistant" };
+        } else {
+            out.push('\n');
+        }
+        out.push_str(&body.join("\n\n"));
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +408,25 @@ mod tests {
         }
         assert_eq!(list.len(), MAX_ENTRIES);
         assert!(!list.iter().any(|e| e.session == "s1"), "a mais antiga sai");
+    }
+
+    #[test]
+    fn fixada_nao_sai_pelo_limite_e_titulo_proprio_vence() {
+        let mut list = vec![];
+        upsert(&mut list, "velha", "p:a", Path::new("/tmp"), Some("tarefa"), 1);
+        list[0].pinned = true;
+        for i in 0..MAX_ENTRIES + 5 {
+            upsert(&mut list, &format!("x{i}"), "p:a", Path::new("/tmp"), None, 100 + i as u64);
+        }
+        assert_eq!(list.len(), MAX_ENTRIES);
+        assert!(list.iter().any(|e| e.session == "velha"), "fixada fica mesmo sendo a mais antiga");
+        let e = list.iter_mut().find(|e| e.session == "velha").unwrap();
+        assert_eq!(display_title(e).as_deref(), Some("tarefa"));
+        e.custom_title = Some("Meu nome".into());
+        assert_eq!(display_title(e).as_deref(), Some("Meu nome"));
+        // Campos novos não aparecem no JSON quando vazios (arquivo antigo igual).
+        let j = serde_json::to_value(&list[list.len() - 1]).unwrap();
+        assert!(j.get("pinned").is_none() && j.get("custom_title").is_none(), "{j}");
     }
 
     #[test]
@@ -328,6 +466,35 @@ mod tests {
         limit_images(&mut m, 8);
         let kinds: Vec<_> = m.iter().map(|x| x["message"]["content"][0]["type"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["text", "image", "image"], "as mais recentes ficam");
+    }
+
+    #[test]
+    fn conversa_exportada_em_markdown() {
+        let d = std::env::temp_dir().join(format!("colmeia-md-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("s.jsonl");
+        let lines = [
+            r#"{"type":"summary"}"#,
+            r#"{"type":"user","isMeta":true,"message":{"content":"Caveat"}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/model</command-name>"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"AAAA"}},{"type":"text","text":"Liste os arquivos"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"pensando"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Vou listar."}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls `pwd`\nsegunda linha","description":"Lista"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"a.txt"}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"subagente"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Achei **a.txt**."}]}}"#,
+            r#"{"type":"user","message":{"content":"Obrigado"}}"#,
+        ];
+        fs::write(&p, lines.join("\n")).unwrap();
+        let md = markdown(&p, " Listar ", "meus:portfolio", Path::new("C:/proj"), "23/12/2026 10:00").unwrap();
+        let want = "# Listar\n\n- **Agente:** portfolio\n- **Pasta:** `C:/proj`\n- **Exportado em:** 23/12/2026 10:00\n\
+\n---\n\n## Você\n\n_[imagem]_\n\nListe os arquivos\n\
+\n## Claude\n\nVou listar.\n\n> Ferramenta: Bash — `ls 'pwd'`\n\nAchei **a.txt**.\n\
+\n---\n\n## Você\n\nObrigado\n";
+        assert_eq!(md, want);
+        assert!(markdown(&d.join("nao-existe.jsonl"), "x", "", Path::new("."), "").is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

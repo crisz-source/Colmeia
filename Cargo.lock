@@ -500,6 +500,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-updater",
+ "tauri-winrt-notification",
 ]
 
 [[package]]

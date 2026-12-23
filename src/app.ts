@@ -1,9 +1,11 @@
+import { openCosts, wireCosts } from "./custos";
+import { openEditor, wireEditor } from "./editor";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type { DockviewGroupPanel } from "dockview-core";
 import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
-import { ChatManager, type ChatState, type Thread } from "./chat";
+import { ChatManager, type ChatState, type Choices, formatCost, formatTokens, type Thread } from "./chat";
 import { SlashMenu, type SlashCommand } from "./slash";
 import { icons } from "./icons";
 import { Attachments, guardDrops, hasFiles, imagesOf } from "./images";
@@ -49,8 +51,48 @@ const prefs = {
   },
 };
 
+/** Modelos e modos de permissão dos chips da caixa de mensagem. */
+const MODELS: { value: string | null; label: string; hint: string }[] = [
+  { value: null, label: "Padrão", hint: "O modelo padrão do seu Claude Code" },
+  { value: "opus", label: "Opus", hint: "O mais capaz" },
+  { value: "sonnet", label: "Sonnet", hint: "Equilíbrio entre capacidade e velocidade" },
+  { value: "haiku", label: "Haiku", hint: "O mais rápido e barato" },
+];
+const MODES: { value: string; label: string; hint: string }[] = [
+  { value: "default", label: "Pede permissão", hint: "Pergunta antes de editar arquivos e rodar comandos" },
+  { value: "plan", label: "Plano", hint: "Só pesquisa e planeja; nada muda até você aprovar o plano" },
+  { value: "acceptEdits", label: "Aceitar edições", hint: "Edita arquivos sem perguntar; comandos ainda pedem permissão" },
+  { value: "auto", label: "Automático", hint: "Faz sem perguntar o que o Claude Code considera seguro" },
+];
+const MAX_RECENT = 8;
+
+function loadChoices(): Choices {
+  const model = prefs.get("model");
+  const mode = prefs.get("mode");
+  return {
+    model: MODELS.some((m) => m.value === model) ? model : null,
+    mode: MODES.some((m) => m.value === mode) ? mode! : "default",
+  };
+}
+
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(prefs.get("recentDirs") ?? "[]");
+    return Array.isArray(v) ? v.filter((d) => typeof d === "string").slice(0, MAX_RECENT) : [];
+  } catch {
+    return [];
+  }
+}
+
 const state = {
+  /** Pasta do usuário (o padrão). */
   home: "/",
+  /** Pasta onde abrem as conversas novas e os painéis. */
+  cwd: "/",
+  /** Pastas usadas por último, mais recente primeiro. */
+  recent: loadRecent(),
+  /** Modelo e modo das conversas novas. */
+  choices: loadChoices(),
   shells: [] as ShellInfo[],
   shell: "",
   kind: (prefs.get("kind") === "shell" ? "shell" : "claude") as Kind,
@@ -77,14 +119,22 @@ let chat: ChatManager;
 
 /** Abre `n` terminais do tipo escolhido; com `group`, como abas dele. */
 async function openPanes(n: number, group?: DockviewGroupPanel): Promise<number> {
-  const cwd = state.home;
+  const cwd = state.cwd;
   let opened = 0;
   for (let i = 0; i < n; i++) {
     if (workspace.count >= MAX_PANES) break;
     try {
-      const agent = state.kind === "claude" ? state.agent : null;
-      const view = await invoke<PaneView>("spawn_pane", { kind: state.kind, shell: state.shell, cwd, agent });
+      const claude = state.kind === "claude";
+      const view = await invoke<PaneView>("spawn_pane", {
+        kind: state.kind,
+        shell: state.shell,
+        cwd,
+        agent: claude ? state.agent : null,
+        model: claude ? state.choices.model : null,
+        permissionMode: claude ? state.choices.mode : null,
+      });
       await workspace.add(view, group);
+      if (!opened) addRecent(cwd);
       opened++;
     } catch (e) {
       say(`Não foi possível abrir: ${e}`);
@@ -148,8 +198,273 @@ function renderLaunch(): void {
   workspace.setNewTabLabel(`Nova aba: ${launchLabel()}`);
 }
 
+// --- Chips da caixa: pasta, modelo e modo ---------------------------------
+type MenuEntry = { head: string } | { label: string; hint?: string; checked?: boolean; run: () => void };
+
+/** Menu de um chip, acima da caixa (a caixa fica no pé da tela no chat).
+ * Clicar de novo no mesmo chip fecha. */
+function popMenu(anchor: HTMLElement, entries: MenuEntry[]): void {
+  const menu = $("#chip-menu");
+  const again = !menu.hidden && menu.dataset.for === anchor.id;
+  closeChipMenu();
+  if (again) return;
+  menu.replaceChildren(
+    ...entries.map((e) => {
+      if ("head" in e) {
+        const h = document.createElement("div");
+        h.className = "menu-head";
+        h.textContent = e.head;
+        return h;
+      }
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "menu-item";
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(!!e.checked));
+      b.innerHTML = `<span class="menu-label"></span><span class="menu-hint"></span>`;
+      b.querySelector(".menu-label")!.textContent = e.label;
+      b.querySelector(".menu-hint")!.textContent = e.hint ?? "";
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeChipMenu();
+        e.run();
+      });
+      return b;
+    }),
+  );
+  menu.dataset.for = anchor.id;
+  menu.style.left = `${anchor.offsetLeft}px`;
+  menu.hidden = false;
+  anchor.setAttribute("aria-expanded", "true");
+}
+
+function closeChipMenu(): void {
+  const menu = $("#chip-menu");
+  if (menu.dataset.for) document.getElementById(menu.dataset.for)?.setAttribute("aria-expanded", "false");
+  menu.hidden = true;
+  menu.dataset.for = "";
+}
+
+/** Escolhas que valem para a caixa agora: as da conversa da tela, ou as
+ * das conversas novas. */
+function currentChoices(): Choices {
+  return chat?.active?.choices ?? state.choices;
+}
+
+function paintChips(): void {
+  const t = chat?.active;
+  const cwd = t ? t.info.cwd : state.cwd;
+  const chip = $<HTMLButtonElement>("#cwd-chip");
+  $("#cwd-label").textContent = cwd === state.home ? "~" : basename(cwd);
+  chip.disabled = !!t;
+  chip.title = t ? `Pasta desta conversa: ${cwd}` : `Pasta das conversas e painéis novos: ${cwd}`;
+  const c = currentChoices();
+  const model = MODELS.find((m) => m.value === c.model) ?? MODELS[0];
+  $("#model-label").textContent = model.label;
+  $("#model-chip").title = `Modelo: ${model.label}${t?.activeModel ? ` (em uso: ${t.activeModel})` : ""}`;
+  const mode = MODES.find((m) => m.value === c.mode) ?? { value: c.mode, label: c.mode, hint: "" };
+  $("#mode-label").textContent = mode.label;
+  $("#mode-chip").title = `Permissões: ${mode.label}. ${mode.hint}`;
+  $("#mode-chip").dataset.mode = c.mode;
+}
+
+/** Guarda a pasta no topo das recentes. No Windows a mesma pasta pode vir
+ * com maiúsculas ou barras diferentes. */
+function addRecent(dir: string): void {
+  const key = (d: string) => d.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+  state.recent = [dir, ...state.recent.filter((d) => key(d) !== key(dir))].slice(0, MAX_RECENT);
+  prefs.set("recentDirs", JSON.stringify(state.recent));
+}
+
+function setCwd(dir: string): void {
+  state.cwd = dir;
+  prefs.set("cwd", dir);
+  addRecent(dir);
+  paintChips();
+  $<HTMLTextAreaElement>("#prompt").focus();
+}
+
+async function pickCwd(): Promise<void> {
+  const dir = await open({ directory: true, multiple: false, defaultPath: state.cwd, title: "Pasta das conversas e painéis novos" });
+  if (typeof dir === "string") setCwd(dir);
+}
+
+async function cwdMenu(): Promise<void> {
+  const anchor = $("#cwd-chip");
+  // Recentes que sumiram do disco saem da lista.
+  const exists = await invoke<boolean[]>("dirs_exist", { dirs: state.recent }).catch(() => state.recent.map(() => true));
+  state.recent = state.recent.filter((_, i) => exists[i]);
+  prefs.set("recentDirs", JSON.stringify(state.recent));
+  const dirs = state.recent.includes(state.home) ? state.recent : [...state.recent, state.home];
+  popMenu(anchor, [
+    { head: "Pastas recentes" },
+    ...dirs.map((d) => ({ label: d === state.home ? "~ (pasta do usuário)" : basename(d), hint: d, checked: d === state.cwd, run: () => setCwd(d) })),
+    { label: "Escolher pasta…", run: () => void pickCwd().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)) },
+  ]);
+}
+
+/** Troca modelo ou modo: na conversa da tela (vale já) e para as novas. */
+async function choose(next: Partial<Choices>): Promise<void> {
+  state.choices = { ...state.choices, ...next };
+  prefs.set("model", state.choices.model ?? "");
+  prefs.set("mode", state.choices.mode);
+  const t = chat.active;
+  try {
+    if (t) await chat.setChoices(t, next);
+  } catch (e) {
+    say(`Não foi possível trocar: ${e}`);
+  }
+  paintChips();
+}
+
+function wireChips(): void {
+  $("#cwd-chip").addEventListener("click", (e) => {
+    e.stopPropagation();
+    void cwdMenu();
+  });
+  $("#model-chip").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const c = currentChoices();
+    popMenu(e.currentTarget as HTMLElement, [
+      { head: "Modelo" },
+      ...MODELS.map((m) => ({ label: m.label, hint: m.hint, checked: m.value === c.model, run: () => void choose({ model: m.value }) })),
+    ]);
+  });
+  $("#mode-chip").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const c = currentChoices();
+    popMenu(e.currentTarget as HTMLElement, [
+      { head: "Permissões" },
+      ...MODES.map((m) => ({ label: m.label, hint: m.hint, checked: m.value === c.mode, run: () => void choose({ mode: m.value }) })),
+    ]);
+  });
+  document.addEventListener("click", (e) => {
+    const menu = $("#chip-menu");
+    if (!menu.hidden && !menu.contains(e.target as Node)) closeChipMenu();
+  });
+}
+
+// --- Ferramentas da conversa: custo, exportar, terminal, encerrar --------
+function paintChatTools(): void {
+  const t = chat?.active;
+  $("#chat-tools").hidden = !t;
+  if (!t) return;
+  const cost = $("#chat-cost");
+  cost.textContent = t.tokens || t.cost ? `${formatCost(t.cost)} · ${formatTokens(t.tokens)} tokens` : "";
+  cost.title = "Custo estimado desta conversa no Colmeia (preço da API; na assinatura Pro/Max não é cobrado à parte)";
+  $<HTMLButtonElement>("#chat-export").disabled = !t.session;
+  $<HTMLButtonElement>("#chat-term").disabled = !t.session;
+  $<HTMLButtonElement>("#chat-close").disabled = !t.alive;
+}
+
+/** Nome de arquivo a partir do título: sem caracteres que o Windows recusa. */
+function fileName(title: string): string {
+  const base = title
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^\w\- ]+/g, " ")
+    .trim()
+    .replace(/\s+/g, "-")
+    .slice(0, 60);
+  return `${base || "conversa"}.md`;
+}
+
+async function exportChat(): Promise<void> {
+  const t = chat.active;
+  if (!t?.session) return;
+  const sep = t.info.cwd.includes("\\") ? "\\" : "/";
+  const path = await save({
+    title: "Exportar a conversa em Markdown",
+    defaultPath: `${t.info.cwd.replace(/[\\/]+$/, "")}${sep}${fileName(t.title || t.name)}`,
+    filters: [{ name: "Markdown", extensions: ["md"] }],
+  });
+  if (!path) return;
+  const saved = await invoke<string>("chat_export", { session: t.session, title: t.title || null, path });
+  say(`Conversa exportada: ${saved}`);
+}
+
+/** Leva a conversa ao terminal: fecha o Claude do chat e abre
+ * `claude --resume` num painel. */
+async function chatToTerminal(): Promise<void> {
+  const t = chat.active;
+  if (!t?.session) return;
+  if (t.state === "working" || t.state === "starting" || t.state === "needs_you") {
+    say("Espere a resposta terminar (ou pare com o quadrado) antes de levar a conversa ao terminal.");
+    return;
+  }
+  if (workspace.count >= MAX_PANES) {
+    say(`Limite de ${MAX_PANES} painéis: feche um antes.`);
+    return;
+  }
+  const session = t.session;
+  await chat.drop(t);
+  const view = await invoke<PaneView>("resume_history", { session });
+  await workspace.add(view);
+  showHome(false);
+  refreshHistory(300);
+}
+
+async function closeChat(): Promise<void> {
+  const t = chat.active;
+  if (!t) return;
+  await chat.close(t);
+  chat.activate(null);
+  showHome(true);
+  say(`Conversa com ${t.name} encerrada. Ela fica no Histórico; abrir e mandar mensagem retoma.`);
+}
+
+/** Aba do Claude → chat: a conversa continua no chat, o painel fecha. */
+async function paneToChat(id: number): Promise<void> {
+  const v = workspace.view(id);
+  if (v && (v.status.state === "working" || v.status.state === "starting")) {
+    say("Espere o Claude deste painel terminar antes de levar a conversa ao chat.");
+    return;
+  }
+  try {
+    const session = await invoke<string>("pane_to_chat", { id });
+    await chat.open(session, { ...state.choices });
+    showHome(true);
+    refreshHistory();
+  } catch (e) {
+    say(`Não foi possível abrir no chat: ${e}`);
+  }
+}
+
+function wireChatTools(): void {
+  const run = (f: () => Promise<void>, what: string) => () => void f().catch((e) => say(`Não foi possível ${what}: ${e}`));
+  $("#chat-export").addEventListener("click", run(exportChat, "exportar"));
+  $("#chat-term").addEventListener("click", run(chatToTerminal, "abrir no terminal"));
+  $("#chat-close").addEventListener("click", run(closeChat, "encerrar"));
+}
+
+/** Vai à conversa do chat (clique na notificação, alerta da barra). */
+function goToThread(t: Thread): void {
+  chat.activate(t);
+  showHome(true);
+}
+
+/** Vai ao painel do agente (clique na notificação). */
+function goToPane(id: number): void {
+  if (!workspace.view(id)) return say("Esse agente já foi fechado.");
+  showHome(false);
+  workspace.focus(id);
+}
+
+/** Resposta terminada: notificação com a janela sem foco; aviso no rodapé
+ * se a conversa não está à vista. */
+function onChatFinished(t: Thread, summary: string): void {
+  const visible = chat.active === t && !$("#home").hidden;
+  if (document.hasFocus()) {
+    if (!visible) say(`${t.name} terminou${t.title ? `: ${t.title}` : ""}`);
+    return;
+  }
+  notifier.done(`${t.name} terminou`, `${t.title || "Resposta pronta"}${summary ? `\n${summary}` : ""}`, () => goToThread(t));
+}
+
 /** Pílula, dica e botão de enviar/parar conforme a conversa da tela. */
 function paintComposer(): void {
+  paintChips();
+  paintChatTools();
   const t = chat?.active;
   $("#pill-name").textContent = t ? t.name : (state.agent ?? "Claude");
   const busy = !!t && (t.state === "working" || t.state === "starting");
@@ -250,7 +565,10 @@ async function sendPrompt(): Promise<void> {
     const images = await attachments.ready();
     if (!text && !images.length) return t.focus();
     if (chat.active) await chat.send(text, images);
-    else await chat.start(state.agent, state.home, text, images);
+    else {
+      await chat.start(state.agent, state.cwd, text, images, { ...state.choices });
+      addRecent(state.cwd);
+    }
     attachments.remove(images);
     t.value = "";
     growPrompt();
@@ -313,7 +631,7 @@ function wireHome(): void {
   slash = new SlashMenu(
     t,
     $("#slash-menu"),
-    () => invoke<SlashCommand[]>("chat_commands", { agent: chat.active ? chat.active.info.agent : state.agent, cwd: state.home }),
+    () => invoke<SlashCommand[]>("chat_commands", { agent: chat.active ? chat.active.info.agent : state.agent, cwd: chat.active ? chat.active.info.cwd : state.cwd }),
     growPrompt,
   );
   $("#composer").addEventListener("submit", (e) => {
@@ -340,6 +658,8 @@ function wireHome(): void {
       e.preventDefault();
       chat.activate(null);
       showHome(true);
+    } else if (e.key === "Escape" && !$("#chip-menu").hidden) {
+      closeChipMenu();
     } else if (e.key === "Escape" && state.homeView && workspace.count > 0 && !document.querySelector("dialog[open]")) {
       if (!$("#launch").hidden) closeMenu();
       else showHome(false);
@@ -547,6 +867,8 @@ interface HistoryEntry {
   name: string;
   cwd: string;
   title: string | null;
+  renamed: boolean;
+  pinned: boolean;
   started_at: number;
   updated_at: number;
   pane: number | null;
@@ -554,6 +876,10 @@ interface HistoryEntry {
 
 let history: HistoryEntry[] = [];
 let historyTimer = 0;
+/** Busca digitada no Histórico. */
+let historyQuery = "";
+/** Conversa com o título sendo editado: o redesenho espera terminar. */
+let renaming: string | null = null;
 
 /** Relê o histórico do disco (sessão nova, painel fechado, foco na janela). */
 function refreshHistory(delay = 0): void {
@@ -577,41 +903,154 @@ function ago(secs: number): string {
   return new Date(secs * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
+/** Sem acento e minúsculo, para a busca achar "sessao" em "Sessão". */
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+/** Grupo de uma conversa: favoritas primeiro, depois por data (dia local). */
+function historyGroup(h: HistoryEntry, today: number): string {
+  if (h.pinned) return "Favoritas";
+  const d = new Date(h.updated_at * 1000);
+  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((today - day) / 86_400_000);
+  if (days <= 0) return "Hoje";
+  if (days === 1) return "Ontem";
+  if (days < 7) return "Últimos 7 dias";
+  return "Mais antigas";
+}
+
 /** Uma linha por sessão: agente, título, há quanto tempo e, se aberta, o
- * estado ao vivo. Clicar vai ao painel ou retoma a conversa. */
+ * estado ao vivo; agrupadas (Favoritas, Hoje, Ontem...) e filtradas pela
+ * busca. Clicar vai ao painel ou retoma a conversa. */
 function paintHistory(): void {
+  if (renaming) return;
   const ul = $("#history");
+  $("#hist-search-box").hidden = history.length < 6 && !historyQuery;
   if (history.length === 0) {
     ul.innerHTML = `<li class="history-empty">As conversas dos seus agentes aparecem aqui para retomar depois.</li>`;
     return;
   }
-  ul.replaceChildren(
-    ...history.map((h) => {
-      const view = h.pane != null ? workspace.view(h.pane) : undefined;
-      const thread = chat.bySession(h.session);
-      const li = document.createElement("li");
-      li.className = "hist" + (view || thread ? " open" : "") + (thread && thread === chat.active ? " current" : "");
-      li.innerHTML = `
-        <button type="button" class="hist-pick"><span class="hist-agent"></span><span class="hist-title"></span><span class="hist-when"></span><span class="badge" aria-hidden="true"></span></button>
-        <button type="button" class="hist-remove" aria-label="Tirar do histórico" title="Tirar do histórico">${icons.close}</button>`;
-      li.querySelector(".hist-agent")!.textContent = h.name;
-      li.querySelector(".hist-title")!.textContent = h.title ?? "sem mensagem";
-      li.querySelector(".hist-when")!.textContent = ago(h.updated_at);
-      const badge = li.querySelector<HTMLElement>(".badge")!;
-      if (view) badge.dataset.state = view.status.state;
-      else if (thread && thread.state !== "exited") badge.dataset.state = chatBadge(thread.state);
-      else badge.hidden = true;
-      const pick = li.querySelector<HTMLButtonElement>(".hist-pick")!;
-      const where = view ? `aberta no terminal: ${shortState(view.status)}` : thread ? "aberta no chat" : "clique para continuar a conversa";
-      pick.title = `${h.title ?? "Sessão sem mensagem"}\n${h.agent} · ${h.cwd}\n${new Date(h.updated_at * 1000).toLocaleString("pt-BR")} · ${where}`;
-      pick.addEventListener("click", () => void openHistory(h));
-      li.querySelector(".hist-remove")!.addEventListener("click", async () => {
-        await invoke("forget_history", { session: h.session }).catch(() => undefined);
-        refreshHistory();
-      });
-      return li;
-    }),
-  );
+  const q = fold(historyQuery.trim());
+  const shown = q ? history.filter((h) => fold(`${h.title ?? ""} ${h.name} ${h.agent} ${h.cwd}`).includes(q)) : history;
+  if (shown.length === 0) {
+    ul.innerHTML = `<li class="history-empty">Nenhuma conversa com “${esc(historyQuery.trim())}”.</li>`;
+    return;
+  }
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const order = ["Favoritas", "Hoje", "Ontem", "Últimos 7 dias", "Mais antigas"];
+  const groups = new Map<string, HistoryEntry[]>(order.map((g) => [g, []]));
+  for (const h of shown) groups.get(historyGroup(h, today))!.push(h);
+  const items: HTMLElement[] = [];
+  for (const [name, list] of groups) {
+    if (!list.length) continue;
+    const head = document.createElement("li");
+    head.className = "hist-group";
+    head.textContent = name;
+    items.push(head, ...list.map(historyRow));
+  }
+  ul.replaceChildren(...items);
+}
+
+function esc(s: string): string {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function historyRow(h: HistoryEntry): HTMLElement {
+  const view = h.pane != null ? workspace.view(h.pane) : undefined;
+  const thread = chat.bySession(h.session);
+  const li = document.createElement("li");
+  li.className = "hist" + (view || thread ? " open" : "") + (thread && thread === chat.active ? " current" : "") + (h.pinned ? " pinned" : "");
+  li.dataset.session = h.session;
+  li.innerHTML = `
+    <button type="button" class="hist-pick"><span class="hist-agent"></span><span class="hist-title"></span><span class="hist-when"></span><span class="badge" aria-hidden="true"></span></button>
+    <span class="hist-acts">
+      <button type="button" class="hist-act hist-rename" aria-label="Renomear" title="Renomear">${icons.pencil}</button>
+      <button type="button" class="hist-act hist-remove" aria-label="Tirar do histórico" title="Tirar do histórico">${icons.close}</button>
+    </span>
+    <button type="button" class="hist-act hist-star" aria-pressed="${h.pinned}"></button>`;
+  li.querySelector(".hist-agent")!.textContent = h.name;
+  li.querySelector(".hist-title")!.textContent = h.title ?? "sem mensagem";
+  li.querySelector(".hist-when")!.textContent = ago(h.updated_at);
+  const star = li.querySelector<HTMLButtonElement>(".hist-star")!;
+  star.innerHTML = h.pinned ? icons.starFill : icons.star;
+  star.title = star.ariaLabel = h.pinned ? "Tirar dos favoritos" : "Favoritar";
+  const badge = li.querySelector<HTMLElement>(".badge")!;
+  if (view) badge.dataset.state = view.status.state;
+  else if (thread && thread.state !== "exited") badge.dataset.state = chatBadge(thread.state);
+  else badge.hidden = true;
+  const pick = li.querySelector<HTMLButtonElement>(".hist-pick")!;
+  const where = view ? `aberta no terminal: ${shortState(view.status)}` : thread ? "aberta no chat" : "clique para continuar a conversa";
+  pick.title = `${h.title ?? "Sessão sem mensagem"}\n${h.agent} · ${h.cwd}\n${new Date(h.updated_at * 1000).toLocaleString("pt-BR")} · ${where}`;
+  pick.addEventListener("click", () => void openHistory(h));
+  star.addEventListener("click", async () => {
+    try {
+      await invoke("pin_history", { session: h.session, pinned: !h.pinned });
+    } catch (e) {
+      say(String(e));
+    }
+    refreshHistory();
+  });
+  li.querySelector(".hist-rename")!.addEventListener("click", () => renameHistory(li, h));
+  li.querySelector(".hist-remove")!.addEventListener("click", async () => {
+    await invoke("forget_history", { session: h.session }).catch(() => undefined);
+    refreshHistory();
+  });
+  return li;
+}
+
+/** Troca o título por uma caixa de texto. Enter ou sair do campo salva; Esc
+ * desiste; vazio volta ao título automático (a primeira mensagem). */
+function renameHistory(li: HTMLElement, h: HistoryEntry): void {
+  renaming = h.session;
+  const input = document.createElement("input");
+  input.className = "hist-input";
+  input.value = h.title ?? "";
+  input.maxLength = 90;
+  input.setAttribute("aria-label", "Novo título da conversa");
+  input.placeholder = "Vazio volta ao título automático";
+  li.classList.add("editing");
+  li.querySelector(".hist-pick")!.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save: boolean) => {
+    if (done) return;
+    done = true;
+    renaming = null;
+    if (save && input.value.trim() !== (h.title ?? "")) {
+      try {
+        await invoke("rename_history", { session: h.session, title: input.value });
+      } catch (e) {
+        say(String(e));
+      }
+    }
+    refreshHistory();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void finish(true);
+    else if (e.key === "Escape") {
+      e.stopPropagation();
+      void finish(false);
+    }
+  });
+  input.addEventListener("blur", () => void finish(true));
+}
+
+function wireHistorySearch(): void {
+  const input = $<HTMLInputElement>("#hist-search");
+  input.addEventListener("input", () => {
+    historyQuery = input.value;
+    paintHistory();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && input.value) {
+      e.stopPropagation();
+      input.value = historyQuery = "";
+      paintHistory();
+    }
+  });
 }
 
 /** Sessão aberta num terminal: vai ao painel. Senão, abre como chat (as
@@ -622,7 +1061,7 @@ async function openHistory(h: HistoryEntry): Promise<void> {
     return workspace.focus(h.pane);
   }
   try {
-    await chat.open(h.session);
+    await chat.open(h.session, { ...state.choices });
     showHome(true);
     refreshHistory();
   } catch (e) {
@@ -840,8 +1279,9 @@ export async function runMain(): Promise<void> {
     onNeedsYou: (t: Thread, what: string) => {
       const id = 1_000_000 + t.info.id;
       notifier.forget(id);
-      notifier.status({ id, kind: "claude", origin: "user", title: t.name, cwd: t.info.cwd, name: t.name, task: null, branch: null, status: { state: "needs_you", reason: "permission", message: what } });
+      notifier.status({ id, kind: "claude", origin: "user", title: t.name, cwd: t.info.cwd, name: t.name, task: null, branch: null, status: { state: "needs_you", reason: "permission", message: what } }, () => goToThread(t));
     },
+    onFinished: onChatFinished,
     say,
   });
   await chat.listen();
@@ -851,6 +1291,7 @@ export async function runMain(): Promise<void> {
     onPopout: (id) => void invoke("popout_pane", { id }).catch((e) => say(String(e))),
     onLayout: (layout) => void invoke("set_layout", { layout }).catch(() => undefined),
     onNewTab: (group) => void openPanes(1, group),
+    onToChat: (id) => void paneToChat(id),
   });
   wireConfirmClose();
   wireSidebars();
@@ -862,11 +1303,28 @@ export async function runMain(): Promise<void> {
   wirePill();
   wireHome();
   wireImages();
+  wireChips();
+  wireChatTools();
+  wireHistorySearch();
+  wireCosts();
+  wireEditor(say);
+  $("#costs-btn").addEventListener("click", () => {
+    closeMenu();
+    openCosts();
+  });
+  const editAgents = () => {
+    const settings = $<HTMLDialogElement>("#settings");
+    if (settings.open) settings.close();
+    void openEditor();
+  };
+  $("#mine-edit").addEventListener("click", editAgents);
+  $("#mine-edit-2").addEventListener("click", editAgents);
+  await listen("agents-changed", () => void renderMine());
 
   await listen<{ id: number; status: Status }>("pane-status", (e) => {
     workspace.setStatus(e.payload.id, e.payload.status);
     const view = workspace.view(e.payload.id);
-    if (view) notifier.status(view);
+    if (view) notifier.status(view, () => goToPane(view.id));
   });
   await listen<PaneView>("pane-created", (e) => {
     void workspace.add(e.payload);
@@ -892,6 +1350,10 @@ export async function runMain(): Promise<void> {
     invoke<{ shells: ShellInfo[]; default: string | null }>("list_shells"),
   ]);
   state.home = home;
+  // Pasta escolhida da última vez, se ainda existir; senão a do usuário.
+  const savedCwd = prefs.get("cwd");
+  const [cwdOk] = savedCwd ? await invoke<boolean[]>("dirs_exist", { dirs: [savedCwd] }).catch(() => [false]) : [false];
+  state.cwd = savedCwd && cwdOk ? savedCwd : home;
   state.shells = shells.shells;
   const saved = prefs.get("shell");
   state.shell = shells.shells.some((s) => s.path === saved) ? saved! : (shells.default ?? "");

@@ -32,7 +32,11 @@ const env = {
   COLMEIA_CLAUDE_BIN: need("FAKE_CLAUDE"),
   // Claude simulado do chat (stream-json): rustc tests/e2e/fake_chat.rs.
   COLMEIA_CHAT_BIN: need("FAKE_CHAT"),
+  // Onde o Claude falso grava os transcripts (e o Colmeia os procura).
+  CLAUDE_CONFIG_DIR: join(TMP, "claude-config"),
 };
+// Pasta de projeto para o chip de pasta.
+const PROJ = join(TMP, "projeto-x");
 // Plugin de agentes de teste, já configurado (seção Meus agentes).
 const PLUGIN = join(TMP, "meus-agentes");
 mkdirSync(join(PLUGIN, ".claude-plugin"), { recursive: true });
@@ -97,10 +101,35 @@ async function check(name, fn) {
     failures++;
     console.log(`❌ ${name}\n   ${e.message}`);
     await shot(`falha-${name.replace(/\W+/g, "-").slice(0, 50)}`).catch(() => {});
+    // Um diálogo aberto pela falha cobriria a tela dos testes seguintes.
+    await js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); return 1").catch(() => {});
   }
 }
 const groups = () => js("return [...document.querySelectorAll('.dv-groupview')].map(g => { const r = g.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), g.querySelectorAll('[data-pane-tab]').length]; })");
 const tabCount = () => js("return new Set([...document.querySelectorAll('[data-pane-tab]')].map(t => t.dataset.paneTab)).size");
+// Digita na caixa e dá Enter (teclas de verdade, pelo WebDriver; \uE007 é o Enter).
+async function typeAndSend(text) {
+  const el = await find("#prompt");
+  await wd("POST", s(`/element/${el}/value`), { text: `${text}\uE007` });
+}
+// Teclas de verdade num campo qualquer.
+async function keysTo(css, text) {
+  await wd("POST", s(`/element/${await find(css)}/value`), { text });
+}
+const lastReply = () => js("const r = [...document.querySelectorAll('#chat-log .thread .msg-assistant')].pop(); return r ? r.innerHTML : null");
+// Processos do Claude falso do chat vivos agora.
+function fakeChats() {
+  const exe = process.env.FAKE_CHAT.split(/[\\/]/).pop();
+  const out = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${exe}`, "/FO", "CSV", "/NH"], { encoding: "utf8" });
+  return out.split("\n").filter((l) => l.toLowerCase().includes(exe.toLowerCase())).length;
+}
+// Linha de comando de um processo (para conferir os argumentos do claude).
+function cmdlines(exe) {
+  const out = execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name='${exe}'" | ForEach-Object { $_.CommandLine }`], { encoding: "utf8" });
+  return out.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+const invokeAsync = (cmd, args) =>
+  jsAsync("const [cmd, args, done] = arguments; window.__TAURI_INTERNALS__.invoke(cmd, args).then((v) => done({ ok: v }), (e) => done({ erro: String(e) }));", cmd, args);
 const winTitle = () => jsAsync("const done = arguments[0]; window.__TAURI_INTERNALS__.invoke('plugin:window|title', { label: 'main' }).then(done, (e) => done('ERRO ' + e));");
 
 await sleep(1500);
@@ -270,12 +299,30 @@ try {
     await shot("05-claro-vazio");
   });
 
-  // Digita na caixa e dá Enter (teclas de verdade, pelo WebDriver).
-  const typeAndSend = async (text) => {
-    const el = await find("#prompt");
-    await wd("POST", s(`/element/${el}/value`), { text: `${text}` });
-  };
-  const lastReply = () => js("const r = [...document.querySelectorAll('#chat-log .thread .msg-assistant')].pop(); return r ? r.innerHTML : null");
+  await check("pasta: recentes que sumiram saem; escolher uma faz a conversa nova abrir nela", async () => {
+    mkdirSync(PROJ, { recursive: true });
+    await js(`localStorage.setItem('colmeia.recentDirs', JSON.stringify(arguments[0])); location.reload(); return 1`, [PROJ, join(TMP, "nao-existe")]);
+    await until("recarregou", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 20000);
+    const antes = await js("return document.querySelector('#cwd-label').textContent");
+    await click("#cwd-chip");
+    const itens = await until("menu de pastas", () =>
+      js("const m = document.querySelector('#chip-menu'); return m.hidden ? null : [...m.querySelectorAll('.menu-item')].map(b => b.querySelector('.menu-label').textContent)"),
+    );
+    if (antes !== "~" || itens.join("|") !== "projeto-x|~ (pasta do usuário)|Escolher pasta…") throw new Error(JSON.stringify({ antes, itens }));
+    await shot("15-menu-de-pastas");
+    await js("[...document.querySelectorAll('#chip-menu .menu-item')].find(b => b.textContent.startsWith('projeto-x')).click(); return 1");
+    const depois = await js("return { label: document.querySelector('#cwd-label').textContent, salvo: localStorage.getItem('colmeia.cwd'), recentes: JSON.parse(localStorage.getItem('colmeia.recentDirs')) }");
+    if (depois.label !== "projeto-x" || depois.salvo !== PROJ || depois.recentes.length !== 1) throw new Error(JSON.stringify(depois));
+    await typeAndSend("em qual pasta você está?");
+    const r = await until("resposta com a pasta", async () => {
+      const h = (await lastReply()) ?? "";
+      return h.includes("pasta=") ? h : null;
+    });
+    if (!r.includes(`pasta=${PROJ}`)) throw new Error(r);
+    const chip = await js("const c = document.querySelector('#cwd-chip'); return [c.disabled, c.title]");
+    if (!chip[0] || !chip[1].includes(PROJ)) throw new Error(JSON.stringify(chip));
+    return `menu ${itens.join(", ")} → ${depois.label}; o Claude respondeu de ${PROJ}; chip travado na conversa`;
+  });
 
   // Teclas do WebDriver.
   const KEY = { down: "\uE015", tab: "\uE004", esc: "\uE00C", enter: "\uE007" };
@@ -530,6 +577,285 @@ try {
     await until("resposta na retomada", async () => ((await lastReply()) ?? "").includes("<strong>continua</strong>"));
     await shot("08-historico-retomado");
     return `${r.baloes.join(", ")} · ${r.pill}`;
+  });
+
+  // Escolhe um item do menu de um chip pelo texto do rótulo.
+  const pick = async (chip, label) => {
+    await click(chip);
+    await until(`menu de ${chip}`, () => js("return document.querySelector('#chip-menu').hidden ? null : true"));
+    const ok = await js("const b = [...document.querySelectorAll('#chip-menu .menu-item')].find(x => x.querySelector('.menu-label').textContent === arguments[0]); if (b) b.click(); return !!b", label);
+    if (!ok) throw new Error(`sem "${label}" no menu de ${chip}`);
+  };
+  const replyWith = (part) => until(`resposta com ${part}`, async () => ((await lastReply()) ?? "").includes(part) || null);
+
+  await check("modelo e modo: valem na conversa nova e trocam no meio dela", async () => {
+    await click("#new-chat");
+    // O teste do agente deixou o k8s-auditor escolhido: volta ao Claude sem agente.
+    await click("#pill-pick");
+    await click('#launch [data-kind="claude"]:not([data-agent])');
+    await pick("#model-chip", "Sonnet");
+    await pick("#mode-chip", "Plano");
+    const chips = await js("return [document.querySelector('#model-label').textContent, document.querySelector('#mode-label').textContent, document.querySelector('#mode-chip').dataset.mode]");
+    if (chips.join("|") !== "Sonnet|Plano|plan") throw new Error(JSON.stringify(chips));
+    await shot("16-chips-modelo-e-modo");
+    await typeAndSend("qual modelo?");
+    await replyWith("modelo=sonnet modo=plan");
+    // No meio da conversa: set_model e set_permission_mode.
+    await pick("#model-chip", "Haiku");
+    await pick("#mode-chip", "Aceitar edições");
+    await typeAndSend("e o modelo agora?");
+    await replyWith("modelo=haiku modo=acceptEdits");
+    // Padrão: set_model sem modelo.
+    await pick("#model-chip", "Padrão");
+    await pick("#mode-chip", "Pede permissão");
+    await typeAndSend("modelo padrão?");
+    await replyWith("modelo=padrao-falso modo=default");
+    const titulo = await js("return document.querySelector('#model-chip').title");
+    if (!titulo.includes("padrao-falso")) throw new Error(titulo);
+    return `nova: sonnet/plan → no meio: haiku/acceptEdits → padrão/default; dica "${titulo}"`;
+  });
+
+  await check("custo: cada resposta mostra duração, tokens e custo; a pílula soma a conversa", async () => {
+    const r = await js("return { linhas: [...document.querySelectorAll('#chat-log .turn-meta')].map(x => x.textContent), total: document.querySelector('#chat-cost').textContent, dica: document.querySelector('#chat-log .turn-meta').title }");
+    // Claude falso: 1,53 s, 1250 tokens e US$ 0,0125 por resposta (acumulado no processo).
+    // 0,0125 não é exato em ponto flutuante: a 3ª casa pode arredondar para os dois lados.
+    if (r.linhas.length !== 3 || !r.linhas.every((l) => /^1,5 s · 1,3 mil tokens · US\$ 0,01[23]$/.test(l))) throw new Error(JSON.stringify(r));
+    if (!/^US\$ 0,03[78] · 3,8 mil tokens$/.test(r.total) || !r.dica.includes("saída: 40")) throw new Error(JSON.stringify(r));
+    await shot("17-custo");
+    return `${r.linhas[0]} (×3); total ${r.total}`;
+  });
+
+  let sessaoModelo = "";
+  await check("encerrar fecha o processo; o Histórico abre a conversa sem processo; enviar retoma", async () => {
+    const antes = fakeChats();
+    await click("#chat-close");
+    await until("processo fechado", async () => fakeChats() === antes - 1 || null);
+    const tela = await js("return { chatting: document.querySelector('#home').classList.contains('chatting'), msg: document.querySelector('#msg').textContent }");
+    if (tela.chatting || !tela.msg.includes("encerrada")) throw new Error(JSON.stringify(tela));
+    // Abrir do Histórico: mensagens do transcript, nenhum processo novo.
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'qual modelo?').querySelector('.hist-pick').click(); return 1");
+    const baloes = await until("conversa aberta", () => js("return document.querySelector('#home').classList.contains('chatting') && document.querySelectorAll('#chat-log .msg-user').length || null"));
+    await sleep(1500);
+    const lendo = fakeChats();
+    if (baloes !== 3 || lendo !== antes - 1) throw new Error(JSON.stringify({ baloes, lendo, antes }));
+    sessaoModelo = await invokeAsync("agent_history", {}).then((r) => r.ok.find((h) => h.title === "qual modelo?").session);
+    await typeAndSend("volta");
+    await replyWith("<strong>volta</strong>");
+    const depois = fakeChats();
+    if (depois !== antes) throw new Error(JSON.stringify({ antes, depois }));
+    return `processos: ${antes} → encerrar ${antes - 1} → abrir do Histórico ${lendo} (${baloes} balões) → enviar ${depois}`;
+  });
+
+  await check("resposta que termina fora da tela avisa no rodapé", async () => {
+    await typeAndSend("isto demora um pouco");
+    await click("#new-chat");
+    const msg = await until("aviso", () => js("const m = document.querySelector('#msg').textContent; return m.includes('terminou') ? m : null"), 10000);
+    if (!msg.includes("Claude terminou: qual modelo?")) throw new Error(msg);
+    return msg;
+  });
+
+  await check("exportar a conversa em Markdown", async () => {
+    const destino = join(TMP, "conversa");
+    const r = await invokeAsync("chat_export", { session: sessaoModelo, title: "qual modelo?", path: destino });
+    if (!r.ok?.endsWith("conversa.md")) throw new Error(JSON.stringify(r));
+    const md = readFileSync(r.ok, "utf8");
+    const esperado = ["# qual modelo?", "- **Agente:** Claude", "## Você\n\nqual modelo?", "## Claude\n\nOlá! Recebi: **qual modelo?**", "## Você\n\nvolta", "## Você\n\nisto demora um pouco"];
+    const falta = esperado.filter((e) => !md.includes(e));
+    if (falta.length) throw new Error(`falta ${JSON.stringify(falta)} em:\n${md}`);
+    // O botão abre o "Salvar como" (não dá para dirigir pelo WebDriver): só
+    // confere que fica ativo numa conversa com sessão.
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'qual modelo?').querySelector('.hist-pick').click(); return 1");
+    const ativo = await until("botão", () => js("const b = document.querySelector('#chat-export'); return !document.querySelector('#chat-tools').hidden && !b.disabled || null"));
+    return `${md.split("\n").length} linhas, ${(md.match(/## /g) ?? []).length} seções; botão ativo=${ativo}`;
+  });
+
+  await check("chat → terminal → chat: a mesma sessão continua nos dois", async () => {
+    const abas = await tabCount();
+    const antes = fakeChats();
+    await click("#chat-term");
+    await until("painel novo", async () => (await tabCount()) === abas + 1 || null);
+    const painel = await invokeAsync("list_panes", {}).then((r) => r.ok.find((p) => p.claude_session === sessaoModelo));
+    const tela = await js("return document.querySelector('#home').hidden");
+    if (!painel || painel.kind !== "claude" || !tela || fakeChats() !== antes - 1) throw new Error(JSON.stringify({ painel, tela, antes, agora: fakeChats() }));
+    const linha = cmdlines(process.env.FAKE_CLAUDE.split(/[\\/]/).pop()).find((l) => l.includes(sessaoModelo));
+    if (!linha?.includes(`--resume ${sessaoModelo}`)) throw new Error(`linha de comando: ${linha}`);
+    await shot("18-chat-no-terminal");
+    // De volta: o botão de chat da aba do Claude.
+    await until("painel pronto", async () => (await invokeAsync("pane_view", { id: painel.id })).ok?.status.state === "needs_you" || null);
+    await click(`[data-pane-tab="${painel.id}"] [data-act="chat"]`);
+    const volta = await until("no chat", () =>
+      js("return document.querySelector('#home').classList.contains('chatting') ? { baloes: document.querySelectorAll('#chat-log .msg-user').length, abas: new Set([...document.querySelectorAll('[data-pane-tab]')].map(t => t.dataset.paneTab)).size } : null"),
+    );
+    if (volta.baloes < 4 || volta.abas !== abas) throw new Error(JSON.stringify(volta));
+    await shot("19-terminal-no-chat");
+    return `painel ${painel.id} com --resume ${sessaoModelo.slice(-6)}; de volta ao chat com ${volta.baloes} balões`;
+  });
+
+  await check("painel do Claude abre com o modelo e o modo escolhidos; valores inválidos são recusados", async () => {
+    const ok = await invokeAsync("spawn_pane", { kind: "claude", shell: "", cwd: PROJ, agent: null, model: "sonnet", permissionMode: "plan" });
+    if (!ok.ok) throw new Error(JSON.stringify(ok));
+    const linha = await until("processo", () => cmdlines(process.env.FAKE_CLAUDE.split(/[\\/]/).pop()).find((l) => l.includes("--model sonnet")) ?? null);
+    if (!linha.includes("--permission-mode plan")) throw new Error(linha);
+    const ruins = [
+      await invokeAsync("spawn_pane", { kind: "claude", shell: "", cwd: PROJ, agent: null, model: "--dangerously-skip-permissions", permissionMode: null }),
+      await invokeAsync("spawn_pane", { kind: "claude", shell: "", cwd: PROJ, agent: null, model: null, permissionMode: "bypassPermissions" }),
+      await invokeAsync("spawn_pane", { kind: "claude", shell: "", cwd: join(TMP, "nao-existe"), agent: null, model: null, permissionMode: null }),
+    ];
+    await invokeAsync("close_pane", { id: ok.ok.id });
+    if (!ruins.every((r) => r.erro)) throw new Error(JSON.stringify(ruins));
+    return `${linha.slice(linha.indexOf("--model"), linha.indexOf("--model") + 40)}… | ${ruins.map((r) => r.erro).join(" | ")}`;
+  });
+
+  // --- Bloco 0.10: código, subagentes, diff, custos, editor, histórico, notificação ---
+  const novaConversa = async () => {
+    await click("#new-chat");
+    await until("tela inicial", () => js("return !document.querySelector('#home').classList.contains('chatting') ? true : null"));
+  };
+
+  await check("bloco de código: linguagem, realce de sintaxe e Copiar", async () => {
+    await novaConversa();
+    await typeAndSend("mostra codigo");
+    const r = await until("bloco", () =>
+      js("const b = [...document.querySelectorAll('#chat-log .code-block')].pop(); return b && b.querySelector('.hljs-keyword') ? { lang: b.querySelector('.code-lang').textContent, kw: [...b.querySelectorAll('.hljs-keyword')].map(k => k.textContent), com: !!b.querySelector('.hljs-comment'), cor: getComputedStyle(b.querySelector('.hljs-keyword')).color } : null"),
+    );
+    if (r.lang !== "python" || !r.kw.includes("def") || !r.com) throw new Error(JSON.stringify(r));
+    await click("#chat-log .code-block .code-copy");
+    const copiado = await until("copiado", () => js("const b = [...document.querySelectorAll('#chat-log .code-copy')].pop(); return b.textContent === 'Copiado' ? b.textContent : null"), 5000);
+    // A área de transferência do Windows (o WebView sem foco não lê).
+    const area = execFileSync("powershell", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" });
+    if (!String(area).includes("def soma(a, b):")) throw new Error(`área de transferência: ${area}`);
+    await shot("20-bloco-de-codigo");
+    return `${r.lang}, palavras-chave ${r.kw.join(",")} em ${r.cor}; ${copiado}`;
+  });
+
+  await check("subagente: andamento ao vivo, ferramentas dele e conclusão dentro da linha", async () => {
+    await typeAndSend("chama subagente");
+    const vivo = await until("andamento", () =>
+      js("const r = document.querySelector('#chat-log .tool-agent:last-of-type') && [...document.querySelectorAll('#chat-log .tool-agent')].pop(); return r && r.querySelector('.sub-status').textContent ? { status: r.querySelector('.sub-status').textContent, rodando: r.querySelectorAll('.sub-tool[data-state=running]').length } : null"),
+    );
+    if (vivo.status !== "Procurando arquivos" || vivo.rodando !== 1) throw new Error(JSON.stringify(vivo));
+    const fim = await until("fim", () =>
+      js("const r = [...document.querySelectorAll('#chat-log .tool-agent')].pop(); const reply = [...document.querySelectorAll('#chat-log .msg-assistant')].pop()?.textContent; return r.dataset.state === 'done' && reply?.includes('contou') ? { status: r.querySelector('.sub-status').textContent, count: r.querySelector('.sub-count').textContent, tools: [...r.querySelectorAll('.sub-tool')].map(t => t.dataset.state + ':' + t.querySelector('.tool-verb').textContent + ' ' + t.querySelector('.tool-detail').textContent), texto: r.querySelector('.sub-text')?.textContent, tarefa: r.querySelector('.tool-in').textContent, soltos: document.querySelectorAll('#chat-log .thread > .tool-row').length } : null"),
+    );
+    if (fim.status !== "" || fim.count !== "2 ferramentas" || fim.tools.join("|") !== "done:Procurar arquivos *|done:Ler a.txt" || fim.texto !== "São 2 arquivos." || fim.tarefa !== "Conte os arquivos da pasta.") throw new Error(JSON.stringify(fim));
+    await js("[...document.querySelectorAll('#chat-log .tool-agent')].pop().open = true; return 1");
+    await shot("21-subagente");
+    return `ao vivo "${vivo.status}"; ${fim.count}: ${fim.tools.join(", ")}`;
+  });
+
+  await check("diff colorido no pedido de permissão e na linha da edição", async () => {
+    await typeAndSend("edita o arquivo");
+    const r = await until("cartão", () =>
+      js("const c = document.querySelector('#chat-dock .perm .diff'); return c ? { stat: c.querySelector('.diff-stat').textContent, linhas: [...c.querySelectorAll('.dl')].map(l => (l.classList.contains('dl-add') ? '+' : l.classList.contains('dl-del') ? '-' : ' ') + l.querySelector('.dl-text').textContent), arquivo: document.querySelector('#chat-dock .perm .diff-file').textContent, fundo: getComputedStyle(c.querySelector('.dl-add')).backgroundColor } : null"),
+    );
+    if (r.stat !== "+2 −1" || r.linhas.join("|") !== " a = 1|-b = 2|+b = 20| c = 3|+d = 4" || !r.arquivo.endsWith("app.py")) throw new Error(JSON.stringify(r));
+    await shot("22-diff-permissao");
+    await click("#chat-dock .perm .btn-accent");
+    const linha = await until("linha da edição", () =>
+      js("const t = [...document.querySelectorAll('#chat-log .tool-row')].pop(); const reply = [...document.querySelectorAll('#chat-log .msg-assistant')].pop()?.textContent; return reply?.trim() === 'Editado.' && t.querySelector('.diff') ? { add: t.querySelectorAll('.dl-add').length, del: t.querySelectorAll('.dl-del').length, rotulo: t.querySelector('.tool-label').textContent } : 'erro: ' + JSON.stringify({ reply, linha: t?.className, diff: !!t?.querySelector('.diff'), doca: document.querySelector('#chat-dock').textContent.slice(0, 80) })"),
+    );
+    if (linha.add !== 2 || linha.del !== 1 || linha.rotulo !== "Alteração") throw new Error(JSON.stringify(linha));
+    return `${r.stat}: ${r.linhas.join(" / ")} (fundo ${r.fundo})`;
+  });
+
+  await check("painel de custos: totais iguais ao registro, gráfico por dia, tabela e períodos", async () => {
+    const reg = readFileSync(join(TMP, "data", "custos.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const custo = reg.reduce((a, t) => a + t.cost, 0);
+    await click("#costs-btn");
+    const r = await until("painel", () =>
+      js("const v = [...document.querySelectorAll('#costs .stat')].map(s => s.querySelector('.stat-value').textContent); return document.querySelector('#costs').open && v.length === 4 ? { v, barras: document.querySelectorAll('#costs .cc-bar').length, colunas: document.querySelectorAll('#costs .cc-hit').length, ativo: document.querySelector('#cost-periods [aria-pressed=true]').textContent, agentes: [...document.querySelectorAll('#costs .cost-two table')[0].querySelectorAll('tbody tr')].map(t => t.firstChild.textContent) } : null"),
+    );
+    // Mesmo formato do app: 2 casas, até 3 abaixo de US$ 1.
+    const esperado = custo.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: custo < 1 ? 3 : 2 });
+    if (r.v[2] !== String(reg.length) || !r.v[0].includes(esperado) || r.barras !== 1 || r.colunas !== 30 || r.ativo !== "30 dias") throw new Error(JSON.stringify({ r, esperado, n: reg.length }));
+    // Dica ao passar o mouse na coluna de hoje.
+    await wd("POST", s("/actions"), { actions: [{ type: "pointer", id: "m", actions: [{ type: "pointerMove", origin: { [EL]: await find("#costs .cc-hit:last-of-type") }, x: 0, y: 0 }] }] });
+    const dica = await until("dica", () => js("const t = document.querySelector('#cost-tip'); return t.hidden ? null : t.textContent"), 4000);
+    await shot("23-custos");
+    await click("#cost-periods .seg-btn");
+    const sete = await until("7 dias", () => js("return document.querySelectorAll('#costs .cc-hit').length === 7 ? document.querySelector('#cost-periods [aria-pressed=true]').textContent : null"));
+    await click("#costs .cost-h .link");
+    const tabela = await until("tabela", () => js("const t = document.querySelector('#costs .cost-scroll table'); return t ? t.querySelectorAll('tbody tr').length : null"));
+    await click("#costs .cost-h .link");
+    await js("document.querySelector('#costs').close(); return 1");
+    return `${r.v.join(" · ")} (registro: ${reg.length} respostas, US$ ${esperado}); agentes ${r.agentes.join(",")}; dica "${dica}"; ${sete}; tabela ${tabela} dia(s)`;
+  });
+
+  await check("editor de agentes: confere antes de salvar, guarda backup, cria agente e avisa de alteração não salva", async () => {
+    await click("#mine-edit");
+    const lista = await until("lista", () => js("const f = [...document.querySelectorAll('#ed-list .ed-file')].map(b => b.dataset.file); const t = document.querySelector('#ed-text').value; return f.length && t ? { f, t } : null"));
+    if (!lista.f.includes("agents/k8s-auditor.md") || !lista.t.includes("name: k8s-auditor")) throw new Error(JSON.stringify(lista));
+    const arquivo = join(PLUGIN, "agents", "k8s-auditor.md");
+    const antes = readFileSync(arquivo, "utf8");
+    // Nome trocado: não grava.
+    await js("const t = document.querySelector('#ed-text'); t.value = t.value.replace('name: k8s-auditor', 'name: outro'); t.dispatchEvent(new Event('input')); return 1");
+    await click("#ed-save");
+    const erro = await until("erro", () => js("const s = document.querySelector('#ed-status'); return s.dataset.kind === 'error' ? s.textContent : null"));
+    if (readFileSync(arquivo, "utf8") !== antes) throw new Error("gravou com erro");
+    // Corrigido e com uma linha a mais: grava, com backup.
+    await js("const t = document.querySelector('#ed-text'); t.value = t.value.replace('name: outro', 'name: k8s-auditor') + '\\nLinha nova do teste.'; t.dispatchEvent(new Event('input')); return 1");
+    await wd("POST", s("/actions"), { actions: [{ type: "key", id: "k", actions: [{ type: "keyDown", value: "" }, { type: "keyDown", value: "s" }, { type: "keyUp", value: "s" }, { type: "keyUp", value: "" }] }] });
+    const ok = await until("salvo", () => js("const s = document.querySelector('#ed-status'); return s.textContent.startsWith('Salvo') ? s.textContent : null"));
+    if (!readFileSync(arquivo, "utf8").endsWith("Linha nova do teste.")) throw new Error("não gravou");
+    const bk = join(TMP, "data", "backups", "agentes");
+    const copia = readdirSync(bk).map((d) => readFileSync(join(bk, d, "agents", "k8s-auditor.md"), "utf8"));
+    if (copia[0] !== antes) throw new Error("backup diferente");
+    // Alteração não salva + trocar de arquivo: pergunta.
+    await js("const t = document.querySelector('#ed-text'); t.value += 'x'; t.dispatchEvent(new Event('input')); return 1");
+    await click('#ed-list [data-file="permissoes.json"]');
+    const pergunta = await js("return !document.querySelector('#ed-unsaved').hidden");
+    await click("#ed-u-discard");
+    await until("permissoes.json", () => js("return document.querySelector('#ed-path').textContent === 'permissoes.json' ? 1 : null"));
+    // Agente novo pelo formulário: aparece na lista de Agentes da barra.
+    await click("#ed-new-agent");
+    await keysTo("#ed-new-name", "radar-teste");
+    await keysTo("#ed-new-desc", "Agente criado no teste");
+    await click("#ed-create");
+    await until("criado", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
+    await until("na barra", () => js("return document.querySelector('#mine [data-agent=\"radar-teste\"]') ? 1 : null"));
+    await shot("24-editor");
+    await click("#ed-close");
+    return `erro: "${erro.slice(0, 70)}…"; ${ok}; pergunta ao trocar: ${pergunta}; radar-teste criado e na barra`;
+  });
+
+  await check("Histórico: favoritar, renomear, grupos e busca", async () => {
+    const primeira = await until("linhas", () => js("const l = document.querySelector('#history .hist'); return l ? l.dataset.session : null"));
+    await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-star').click(); return 1`);
+    const fav = await until("favorita", () => js(`const g = document.querySelector('#history .hist-group'); const l = document.querySelector('#history .hist[data-session="${primeira}"]'); return g?.textContent === 'Favoritas' && l?.classList.contains('pinned') ? [...document.querySelectorAll('#history .hist-group')].map(x => x.textContent) : null`));
+    await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-rename').click(); return 1`);
+    await keysTo("#history .hist-input", "Conversa importante");
+    const titulo = await until("renomeada", () => js(`const l = document.querySelector('#history .hist[data-session="${primeira}"] .hist-title'); return l?.textContent === 'Conversa importante' ? l.textContent : null`));
+    const h = JSON.parse(readFileSync(join(TMP, "data", "historico.json"), "utf8")).find((e) => e.session === primeira);
+    if (!h.pinned || h.custom_title !== "Conversa importante") throw new Error(JSON.stringify(h));
+    await js("const i = document.querySelector('#hist-search'); i.value = 'importante'; i.dispatchEvent(new Event('input')); return 1");
+    const achou = await js("return [...document.querySelectorAll('#history .hist .hist-title')].map(t => t.textContent)");
+    await js("const i = document.querySelector('#hist-search'); i.value = 'zzz-nada'; i.dispatchEvent(new Event('input')); return 1");
+    const nada = await js("return document.querySelector('#history .history-empty')?.textContent");
+    await js("const i = document.querySelector('#hist-search'); i.value = ''; i.dispatchEvent(new Event('input')); return 1");
+    if (achou.join() !== "Conversa importante" || !nada?.includes("zzz-nada")) throw new Error(JSON.stringify({ achou, nada }));
+    await shot("25-historico");
+    return `grupos ${fav.join(" / ")}; "${titulo}"; busca → ${achou.length}; vazia → "${nada}"`;
+  });
+
+  await check("notificação clicada vai direto ao agente que espera", async () => {
+    // Finge a janela sem foco (só assim sai notificação do sistema).
+    const antes = await js("document.hasFocus = () => false; return document.documentElement.dataset.notification || ''");
+    await novaConversa();
+    await typeAndSend("pede permissão");
+    await until("pedido", () => js("return document.querySelector('#chat-dock .perm') ? 1 : null"));
+    const quem = await js("return document.querySelector('#pill-name').textContent");
+    // Sai da conversa: outra conversa na tela.
+    await novaConversa();
+    const env = await until("notificação enviada", () => js("const t = document.documentElement.dataset.notification; return t && t !== arguments[0] ? { token: t } : null", antes), 5000).catch(async (e) => {
+      throw new Error(`${e.message}; rodapé: ${await js("return document.querySelector('#msg').textContent")}`);
+    });
+    const longe = await js("return document.querySelector('#chat-dock .perm') ? 'na conversa' : 'fora'");
+    await jsAsync("const [t, done] = arguments; window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'notification-click', payload: t }).then(() => done(1), (e) => done(String(e)))", env.token);
+    const r = await until("foi ao agente", () => js("const c = document.querySelector('#chat-dock .perm'); return c && document.querySelector('#home').classList.contains('chatting') ? { pill: document.querySelector('#pill-name').textContent, pedido: c.querySelector('.perm-title').textContent } : null"), 5000);
+    await click("#chat-dock .perm .btn");
+    await js("delete document.hasFocus; return 1");
+    if (longe !== "fora" || r.pill !== quem) throw new Error(JSON.stringify({ longe, r, quem }));
+    return `notificação ${env.token} → clique → ${r.pill}, "${r.pedido}"`;
   });
 
   // Por último: recarrega a página para o painel novo aparecer.

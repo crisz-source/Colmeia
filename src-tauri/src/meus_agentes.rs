@@ -150,7 +150,7 @@ pub fn current() -> Result<Catalog, String> {
     load(&dir)
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
@@ -210,7 +210,7 @@ para os arquivos valerem também fora do Colmeia, troque raiz_plugin e rode pyth
 
 /// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
 /// arquivo. `skills` aceita `a, b`, `[a, b]` ou lista em linhas `- a`.
-fn parse_agent(text: &str, stem: &str) -> AgentDef {
+pub(crate) fn parse_agent(text: &str, stem: &str) -> AgentDef {
     let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![] };
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {

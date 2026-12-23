@@ -35,6 +35,8 @@ export interface WorkspaceEvents {
   renderEmpty: (host: HTMLElement) => void;
   /** "+" ao lado das abas: abre um terminal novo como aba desse grupo. */
   onNewTab: (group: DockviewGroupPanel) => void;
+  /** Botão da aba do Claude: continuar a conversa no chat. */
+  onToChat: (id: number) => void;
 }
 
 const panelId = (id: number) => `p${id}`;
@@ -296,9 +298,14 @@ export class Workspace {
     const element = document.createElement("div");
     element.className = "ctab";
     element.dataset.paneTab = String(id);
+    const toChat =
+      this.records.get(id)?.view.kind === "claude"
+        ? `<button type="button" class="ctab-btn" data-act="chat" title="Continuar no chat" aria-label="Continuar no chat">${icons.chat}</button>`
+        : "";
     element.innerHTML = `
       <span class="badge" aria-hidden="true"></span>
       <span class="ctab-title"></span>
+      ${toChat}
       <button type="button" class="ctab-btn" data-act="pop" title="Destacar em janela" aria-label="Destacar em janela">${icons.popout}</button>
       <button type="button" class="ctab-btn" data-act="close" title="Fechar terminal" aria-label="Fechar terminal">${icons.close}</button>`;
     return {
@@ -314,6 +321,7 @@ export class Workspace {
           btn.addEventListener("click", (e) => {
             e.stopPropagation();
             if (btn.dataset.act === "close") params.api.close();
+            else if (btn.dataset.act === "chat") this.events.onToChat(id);
             else this.events.onPopout(id);
           });
         }

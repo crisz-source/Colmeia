@@ -28,3 +28,5 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 interprocess = "=2.4.4"
+# Toast com clique (o plugin de notificação não avisa o clique no Windows).
+tauri-winrt-notification = "0.8"

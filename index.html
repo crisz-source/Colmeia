@@ -29,6 +29,7 @@
         <div class="group-body">
           <div class="mine" id="mine" aria-label="Agentes" hidden></div>
           <div class="mine-note" id="mine-note"></div>
+          <button type="button" class="link mine-edit" id="mine-edit"><span class="ico" data-icon="pencil"></span>Editar agentes</button>
         </div>
       </section>
 
@@ -36,12 +37,14 @@
         <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Histórico</button></h2>
         <div class="agents-summary" id="agents-summary"></div>
         <div class="group-body">
+          <label class="hist-search" id="hist-search-box" hidden><span class="ico" data-icon="search"></span><input type="search" id="hist-search" placeholder="Buscar conversa, agente ou pasta" aria-label="Buscar no histórico" /></label>
           <ul class="history" id="history" aria-label="Sessões dos agentes"></ul>
         </div>
       </section>
 
       <footer class="foot">
         <div class="foot-msg" id="msg" role="status"></div>
+        <button type="button" class="nav-item" id="costs-btn"><span class="ico" data-icon="coins"></span><span class="nav-label">Custos</span></button>
         <button type="button" class="nav-item" id="settings-btn"><span class="ico" data-icon="gear"></span><span class="nav-label">Configurações</span><span class="foot-count" id="count"></span></button>
       </footer>
     </aside>
@@ -67,6 +70,12 @@
             <span class="pill-ico" id="pill-ico"></span><span class="pill-name" id="pill-name">Claude</span><span class="pill-chev" data-icon="caretDown"></span>
           </button>
           <button type="button" class="pill-btn" id="pill-settings" aria-label="Configurações" title="Configurações"><span class="ico" data-icon="gear"></span></button>
+          <div class="chat-tools" id="chat-tools" role="group" aria-label="Esta conversa" hidden>
+            <span class="chat-cost" id="chat-cost"></span>
+            <button type="button" class="pill-btn" id="chat-export" aria-label="Exportar em Markdown" title="Exportar a conversa em Markdown"><span class="ico" data-icon="download"></span></button>
+            <button type="button" class="pill-btn" id="chat-term" aria-label="Continuar no terminal" title="Continuar a conversa num terminal"><span class="ico" data-icon="prompt"></span></button>
+            <button type="button" class="pill-btn" id="chat-close" aria-label="Encerrar a conversa" title="Encerrar a conversa (fecha o Claude dela; ela continua no Histórico)"><span class="ico" data-icon="power"></span></button>
+          </div>
           <span class="pill-dot" id="pill-dot" title="Claude Code"></span>
           <div class="menu" id="launch" role="menu" aria-label="Com quem conversar" hidden></div>
         </div>
@@ -76,15 +85,20 @@
           <div class="chat-dock" id="chat-dock" aria-label="Pedidos de permissão" hidden></div>
           <form class="composer" id="composer">
             <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
+            <div class="menu chip-menu" id="chip-menu" role="menu" hidden></div>
             <div class="attachments" id="attachments" aria-label="Imagens anexadas"></div>
             <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos, Ctrl+V para imagens)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
             <div class="composer-row">
               <button type="button" class="attach-btn" id="attach" aria-label="Anexar imagem" title="Anexar imagem (ou cole com Ctrl+V, ou arraste)"><span data-icon="image"></span></button>
               <input type="file" id="attach-input" accept="image/*" multiple hidden />
-              <span class="composer-hint" id="composer-hint"></span>
+              <button type="button" class="chip" id="cwd-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-ico" data-icon="folder"></span><span class="chip-label" id="cwd-label"></span></button>
+              <button type="button" class="chip" id="model-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="model-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>
+              <button type="button" class="chip" id="mode-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="mode-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>
+              <span class="composer-fill"></span>
               <button type="submit" class="send" id="send" aria-label="Enviar" title="Enviar (Enter)"><span data-icon="arrowRight"></span></button>
             </div>
           </form>
+          <div class="composer-hint" id="composer-hint"></div>
           <button type="button" class="link home-back" id="home-back" hidden></button>
         </div>
       </section>
@@ -105,6 +119,7 @@
         <h2>Pasta dos agentes</h2>
         <div class="set-row">
           <span class="set-path" id="mine-dir-path">nenhuma</span>
+          <button type="button" class="btn" id="mine-edit-2">Editar agentes…</button>
           <button type="button" class="btn" id="mine-dir">Escolher pasta…</button>
         </div>
         <h2>Sobre</h2>
@@ -114,6 +129,66 @@
         </div>
         <button type="submit" class="btn">Fechar</button>
       </form>
+    </dialog>
+
+    <dialog class="about costs" id="costs" aria-labelledby="costs-title">
+      <form method="dialog">
+        <div class="dlg-head">
+          <h1 id="costs-title">Custos</h1>
+          <span class="h-note" id="cost-range"></span>
+          <div class="dlg-fill"></div>
+          <div class="seg" id="cost-periods" role="group" aria-label="Período"></div>
+        </div>
+        <div class="cost-body" id="cost-body"></div>
+        <div class="cost-tip" id="cost-tip" role="tooltip" hidden></div>
+        <p class="h-note cost-note">Só as respostas do chat entram aqui (painéis de terminal não informam custo). É o custo estimado pelo preço da API que o Claude Code calcula; na assinatura Pro/Max ele não é cobrado à parte.</p>
+        <button type="submit" class="btn">Fechar</button>
+      </form>
+    </dialog>
+
+    <dialog class="about editor" id="agent-editor" aria-labelledby="ed-title">
+      <div class="dlg-head">
+        <h1 id="ed-title">Editar agentes</h1>
+        <span class="h-note ed-dir" id="ed-dir"></span>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn" id="ed-close">Fechar</button>
+      </div>
+      <div class="ed-grid">
+        <nav class="ed-side">
+          <div class="ed-list" id="ed-list"></div>
+          <div class="ed-new">
+            <button type="button" class="btn" id="ed-new-agent">+ Agente</button>
+            <button type="button" class="btn" id="ed-new-skill">+ Skill</button>
+          </div>
+        </nav>
+        <section class="ed-pane">
+          <div class="ed-main" id="ed-main">
+            <div class="ed-bar">
+              <span class="ed-path" id="ed-path"></span>
+              <span class="h-note">Ctrl+S salva</span>
+              <button type="button" class="btn btn-accent" id="ed-save" disabled>Salvar</button>
+            </div>
+            <div class="ed-unsaved" id="ed-unsaved" hidden>
+              <span>Há alterações não salvas.</span>
+              <button type="button" class="btn" id="ed-u-cancel">Continuar editando</button>
+              <button type="button" class="btn" id="ed-u-discard">Descartar</button>
+              <button type="button" class="btn btn-accent" id="ed-u-save">Salvar</button>
+            </div>
+            <textarea class="ed-text" id="ed-text" spellcheck="false" aria-label="Conteúdo do arquivo" disabled></textarea>
+            <div class="ed-status" id="ed-status" role="status" hidden></div>
+          </div>
+          <div class="ed-form" id="ed-form" hidden>
+            <h2 id="ed-form-title">Novo agente</h2>
+            <label>Nome <input id="ed-new-name" placeholder="ex.: radar-vagas" autocomplete="off" spellcheck="false" /></label>
+            <label>Descrição <input id="ed-new-desc" placeholder="Quando usar este agente (o Claude lê isto para delegar)" autocomplete="off" /></label>
+            <p class="h-note" id="ed-form-note"></p>
+            <div class="confirm-actions">
+              <button type="button" class="btn" id="ed-cancel-new">Cancelar</button>
+              <button type="button" class="btn btn-accent" id="ed-create">Criar</button>
+            </div>
+          </div>
+        </section>
+      </div>
     </dialog>
 
     <dialog class="about" id="about">

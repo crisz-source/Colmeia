@@ -51,6 +51,11 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/atualizacao.rs` | atualização: acha o `latest.json` da última release pelo `gh`, confere a assinatura e roda o instalador; adiamento de 3 h |
 | `src-tauri/src/relatorio.rs` | relatório completo: acha o HTML de cada agente (linha `RELATORIO:` na resposta, ou `.html` novo na pasta dele) e monta `relatorio-completo_DD-MM-AAAA.html` com um menu por agente |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
+| `src-tauri/src/custos.rs` | custo de cada resposta do chat (do `result`: diferença do acumulado do processo) em `custos.jsonl`; soma por dia, agente e modelo para o painel Custos |
+| `src-tauri/src/editor_agentes.rs` | editor de agentes: só os caminhos do formato do plugin; confere antes de gravar, backup em `backups/agentes/`, gravação atômica; cria agente e skill a partir de modelo |
+| `src-tauri/src/notificacao.rs` | notificação do sistema; no Windows o toast sai direto (`tauri-winrt-notification`) para o clique trazer a janela e mandar `notification-click` com o destino |
+| `src/render.ts` | blocos de código (linguagem, Copiar, highlight.js) e diff por linhas (LCS) das edições |
+| `src/custos.ts`, `src/editor.ts` | janelas Custos (gráfico SVG de colunas e tabelas) e Editar agentes |
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 
@@ -119,8 +124,10 @@ O modelo lê esse texto como resultado da ferramenta e decide o próximo passo.
 
 Por que a ponte: quem inicia o `colmeia mcp` é o Claude Code (um processo
 por sessão, sem janela nem terminais); quem tem os terminais é o app (um só,
-aberto pelo usuário). Com o app fechado, a ferramenta responde "O Colmeia
-não está aberto".
+aberto pelo usuário). Com o app fechado, o `colmeia mcp` abre o próprio
+executável solto do Claude Code (Windows: `DETACHED_PROCESS` e, se o job
+deixar, `CREATE_BREAKAWAY_FROM_JOB`; Linux: grupo de processos próprio) e
+espera o canal responder por até 30 s antes de repassar a ferramenta.
 
 ```
 modelo ──(decide chamar)──► Claude Code ──stdin/stdout──► colmeia mcp ──canal local──► app Colmeia ──► terminais

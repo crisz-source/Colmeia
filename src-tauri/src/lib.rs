@@ -4,11 +4,14 @@ mod chat;
 mod atualizacao;
 mod connect;
 mod control;
+mod custos;
+mod editor_agentes;
 mod historico;
 mod hook_cli;
 mod imagens;
 mod mcp;
 mod meus_agentes;
+mod notificacao;
 mod paths;
 mod relatorio;
 mod session;
@@ -82,6 +85,7 @@ fn list_shells() -> Shells {
 
 // async: achar o `claude` pode esperar o atualizador dele por até ~3 s.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn spawn_pane(
     app: State<'_, App>,
     kind: Kind,
@@ -89,22 +93,41 @@ async fn spawn_pane(
     cwd: String,
     agent: Option<String>,
     prompt: Option<String>,
+    model: Option<String>,
+    permission_mode: Option<String>,
 ) -> Result<PaneView, String> {
-    let (task, extra_args) = initial_prompt(kind, prompt);
+    let (task, prompt_args) = initial_prompt(kind, prompt);
+    let (model, mode) = match kind {
+        Kind::Claude => chat::check_choices(model, permission_mode)?,
+        Kind::Shell => (None, None),
+    };
+    // `--model` antes do `-- texto` da primeira mensagem.
+    let mut extra_args = chat::choice_args(model.as_deref(), None);
+    extra_args.extend(prompt_args);
+    let cwd = PathBuf::from(cwd);
+    if !cwd.is_dir() {
+        return Err(format!("a pasta {} não existe", cwd.display()));
+    }
     app.spawn(SpawnRequest {
         kind,
         shell,
-        cwd: PathBuf::from(cwd),
+        cwd,
         origin: Origin::User,
         name: None,
         task,
         branch: None,
-        permission_mode: None,
+        permission_mode: mode.filter(|m| m != "default"),
         agent,
         resume: None,
         history: vec![],
         extra_args,
     })
+}
+
+/// Quais destas pastas ainda existem (a lista de pastas recentes).
+#[tauri::command]
+fn dirs_exist(dirs: Vec<String>) -> Vec<bool> {
+    dirs.iter().map(|d| std::path::Path::new(d).is_dir()).collect()
 }
 
 /// Mensagem da tela inicial: vira a primeira instrução do Claude (`-- texto`,
@@ -122,19 +145,83 @@ fn initial_prompt(kind: Kind, prompt: Option<String>) -> (Option<String>, Vec<St
 /// Conversa nova em modo chat, com o agente (ou o Claude sem agente) e a
 /// primeira mensagem.
 #[tauri::command]
-async fn chat_start(handle: AppHandle, chats: State<'_, chat::Chats>, agent: Option<String>, cwd: String, prompt: Option<String>, images: Option<Vec<imagens::Image>>) -> Result<chat::ChatInfo, String> {
-    chats.start(&handle, chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, images: images.unwrap_or_default(), resume: None })
+#[allow(clippy::too_many_arguments)]
+async fn chat_start(
+    handle: AppHandle,
+    chats: State<'_, chat::Chats>,
+    agent: Option<String>,
+    cwd: String,
+    prompt: Option<String>,
+    images: Option<Vec<imagens::Image>>,
+    model: Option<String>,
+    permission_mode: Option<String>,
+) -> Result<chat::ChatInfo, String> {
+    chats.start(
+        &handle,
+        chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, images: images.unwrap_or_default(), resume: None, model, permission_mode },
+    )
 }
 
-/// Reabre uma conversa do Histórico em modo chat: devolve as mensagens já
-/// trocadas (do transcript) e continua com `--resume`.
+/// Conversa do Histórico para ler: as mensagens do transcript, sem abrir
+/// processo. O `claude --resume` só abre no primeiro envio (`chat_resume`).
 #[tauri::command]
-async fn chat_resume(handle: AppHandle, chats: State<'_, chat::Chats>, session: String) -> Result<Value, String> {
+async fn chat_transcript(session: String) -> Result<Value, String> {
     let e = historico::find(&session).ok_or("sessão não está no histórico")?;
     let messages = historico::transcript_of(&e).map(|p| historico::messages(&p)).unwrap_or_default();
+    let name = if e.agent.is_empty() { "Claude".to_string() } else { e.agent.rsplit(':').next().unwrap_or(&e.agent).to_string() };
+    Ok(json!({ "agent": Some(e.agent).filter(|a| !a.is_empty()), "name": name, "cwd": e.cwd, "messages": messages }))
+}
+
+/// Continua uma conversa do Histórico com `--resume`, no modelo e modo
+/// escolhidos.
+#[tauri::command]
+async fn chat_resume(handle: AppHandle, chats: State<'_, chat::Chats>, session: String, model: Option<String>, permission_mode: Option<String>) -> Result<chat::ChatInfo, String> {
+    let e = historico::find(&session).ok_or("sessão não está no histórico")?;
+    if !e.cwd.is_dir() {
+        return Err(format!("a pasta {} não existe mais", e.cwd.display()));
+    }
     let agent = Some(e.agent.clone()).filter(|a| !a.is_empty());
-    let info = chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, images: vec![], resume: Some(session) })?;
-    Ok(json!({ "chat": info, "messages": messages }))
+    chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, images: vec![], resume: Some(session), model, permission_mode })
+}
+
+/// Troca modelo e/ou modo da conversa aberta (`model: ""` volta ao padrão).
+#[tauri::command]
+fn chat_set(chats: State<'_, chat::Chats>, id: u64, model: Option<String>, permission_mode: Option<String>) -> Result<(), String> {
+    chats.set_choices(id, model, permission_mode)
+}
+
+/// Grava a conversa em Markdown no caminho escolhido no "Salvar como".
+#[tauri::command]
+async fn chat_export(session: String, title: Option<String>, path: String) -> Result<String, String> {
+    let e = historico::find(&session).ok_or("sessão não está no histórico")?;
+    let transcript = historico::transcript_of(&e).filter(|p| p.is_file()).ok_or("o transcript da conversa não foi encontrado")?;
+    let title = title.or(e.task.clone()).or(e.title.clone()).unwrap_or_else(|| "Conversa".to_string());
+    let when = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
+    let md = historico::markdown(&transcript, &title, &e.agent, &e.cwd, &when).map_err(|e| format!("não foi possível ler o transcript: {e}"))?;
+    let mut path = PathBuf::from(path);
+    if path.extension().is_none() {
+        path.set_extension("md");
+    }
+    fs::write(&path, md).map_err(|e| format!("não foi possível gravar {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
+/// Painel do Claude vira chat: a sessão entra no Histórico (se ainda não
+/// estava), o painel fecha e a interface abre a conversa no chat.
+#[tauri::command]
+async fn pane_to_chat(handle: AppHandle, app: State<'_, App>, id: u64) -> Result<String, String> {
+    let view = app.view(id).ok_or("painel não existe")?;
+    if view.meta.kind != Kind::Claude {
+        return Err("só painéis do Claude viram chat".into());
+    }
+    let session = view.meta.claude_session.clone().ok_or("o Claude deste painel ainda não abriu uma sessão: mande uma mensagem antes")?;
+    historico::record(&session, view.meta.agent.as_deref().unwrap_or_default(), &view.meta.cwd, view.meta.task.as_deref());
+    if let Some(w) = handle.get_webview_window(&popout_label(id)) {
+        let _ = w.destroy();
+    }
+    app.close(id, true)?;
+    let _ = handle.emit("history-changed", ());
+    Ok(session)
 }
 
 /// Comandos e skills do agente para o "/" da caixa de mensagem.
@@ -176,9 +263,11 @@ fn chat_interrupt(chats: State<'_, chat::Chats>, id: u64) -> Result<(), String> 
     chats.interrupt(id)
 }
 
+// async: espera o processo sair, fora da thread da janela.
 #[tauri::command]
-fn chat_close(chats: State<'_, chat::Chats>, id: u64) {
+async fn chat_close(chats: State<'_, chat::Chats>, id: u64) -> Result<(), String> {
     chats.close(id);
+    Ok(())
 }
 
 /// Link de uma resposta do chat: abre no navegador do sistema (dentro do app
@@ -331,12 +420,15 @@ async fn agent_history(app: State<'_, App>) -> Result<Vec<Value>, String> {
         .map(|e| {
             let pane = app.pane_with_session(&e.session);
             let name = if e.agent.is_empty() { "Claude".to_string() } else { e.agent.rsplit(':').next().unwrap_or(&e.agent).to_string() };
+            let title = historico::display_title(&e);
             json!({
                 "session": e.session,
                 "agent": e.agent,
                 "name": name,
                 "cwd": e.cwd,
-                "title": e.task.or(e.title),
+                "title": title,
+                "renamed": e.custom_title.is_some(),
+                "pinned": e.pinned,
                 "started_at": e.started_at,
                 "updated_at": e.updated_at,
                 "pane": pane,
@@ -374,6 +466,70 @@ async fn resume_history(app: State<'_, App>, session: String) -> Result<PaneView
 #[tauri::command]
 fn forget_history(session: String) {
     historico::forget(&session);
+}
+
+/// Título próprio da conversa no Histórico (vazio volta ao automático).
+#[tauri::command]
+fn rename_history(app: tauri::AppHandle, session: String, title: String) -> Result<(), String> {
+    historico::rename(&session, &title)?;
+    let _ = app.emit("history-changed", ());
+    Ok(())
+}
+
+/// Fixar no topo do Histórico; fixadas não saem pelo limite de conversas.
+#[tauri::command]
+fn pin_history(app: tauri::AppHandle, session: String, pinned: bool) -> Result<(), String> {
+    historico::pin(&session, pinned)?;
+    let _ = app.emit("history-changed", ());
+    Ok(())
+}
+
+/// Notificação do sistema; clicada, traz a janela e manda o `token` de volta
+/// (`notification-click`) para a interface abrir o agente certo.
+#[tauri::command]
+fn notify(app: tauri::AppHandle, window: tauri::WebviewWindow, title: String, body: String, token: String) -> Result<(), String> {
+    notificacao::show(&app, &window, &title, &body, &token)
+}
+
+/// Painel de custos: respostas do chat somadas por dia, agente e modelo.
+#[tauri::command]
+async fn cost_summary(days: Option<u32>) -> Value {
+    custos::summary(days)
+}
+
+fn plugin_dir() -> Result<PathBuf, String> {
+    meus_agentes::configured_dir().ok_or_else(|| "escolha antes a pasta dos agentes em Configurações".into())
+}
+
+/// Editor de agentes: arquivos do plugin configurado.
+#[tauri::command]
+async fn plugin_files() -> Result<Value, String> {
+    Ok(editor_agentes::files(&plugin_dir()?))
+}
+
+#[tauri::command]
+async fn plugin_read(file: String) -> Result<String, String> {
+    editor_agentes::read(&plugin_dir()?, &file)
+}
+
+#[tauri::command]
+async fn plugin_write(app: tauri::AppHandle, file: String, text: String) -> Result<Value, String> {
+    let out = editor_agentes::write(&plugin_dir()?, &file, &text)?;
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
+}
+
+/// `kind` é "agent" ou "skill".
+#[tauri::command]
+async fn plugin_create(app: tauri::AppHandle, kind: String, name: String, description: String) -> Result<Value, String> {
+    let dir = plugin_dir()?;
+    let out = match kind.as_str() {
+        "agent" => editor_agentes::create_agent(&dir, name.trim(), &description)?,
+        "skill" => editor_agentes::create_skill(&dir, name.trim(), &description)?,
+        _ => return Err(format!("tipo desconhecido: {kind}")),
+    };
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
 }
 
 /// A interface manda o layout a cada mudança; vira o salvamento automático.
@@ -753,19 +909,32 @@ pub fn run() {
             agent_history,
             resume_history,
             forget_history,
+            rename_history,
+            pin_history,
+            cost_summary,
+            notify,
+            plugin_files,
+            plugin_read,
+            plugin_write,
+            plugin_create,
             my_agents,
             set_agents_dir,
             update_check,
             update_later,
             update_now,
             chat_start,
+            chat_transcript,
             chat_resume,
+            chat_set,
+            chat_export,
             chat_commands,
             chat_send,
             save_image,
             chat_permission,
             chat_interrupt,
             chat_close,
+            pane_to_chat,
+            dirs_exist,
             open_url
         ])
         .build(context())

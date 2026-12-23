@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { type ChatImage, thumb } from "./images";
+import { copyCodeClick, decorateCode, editDiff } from "./render";
 
 export interface ChatInfo {
   id: number;
@@ -24,10 +25,61 @@ interface Events {
   onChange: () => void;
   /** Conversa passou a pedir permissão (para notificar fora da janela). */
   onNeedsYou: (thread: Thread, what: string) => void;
+  /** Uma resposta terminou (para avisar se a conversa não está à vista). */
+  onFinished: (thread: Thread, summary: string) => void;
   say: (text: string) => void;
 }
 
+/** Modelo e modo de permissão escolhidos; null/"default" são os padrões. */
+export interface Choices {
+  model: string | null;
+  mode: string;
+}
+
+/** Conversa parada fora da tela por mais que isto tem o processo fechado;
+ * ela volta sozinha (`--resume`) no próximo envio. */
+const IDLE_CLOSE_MS = 10 * 60 * 1000;
+
+const usd = (v: number) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 3 : 2 })
+    .format(v)
+    .replace(/ /g, " ");
+
+export function formatTokens(n: number): string {
+  if (n < 1000) return `${n}`;
+  if (n < 1_000_000) return `${(n / 1000).toLocaleString("pt-BR", { maximumFractionDigits: n < 10_000 ? 1 : 0 })} mil`;
+  return `${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+}
+
+export function formatDuration(ms: number): string {
+  const s = ms / 1000;
+  if (s < 60) return `${s.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} s`;
+  const m = Math.floor(s / 60);
+  return `${m} min ${String(Math.round(s - m * 60)).padStart(2, "0")} s`;
+}
+
+export function formatCost(v: number): string {
+  return usd(v);
+}
+
+/** Tokens de uma resposta: entrada (com cache) e saída. */
+function usageTokens(u: Json | undefined): { input: number; output: number; cacheRead: number; cacheWrite: number } {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return { input: n(u?.input_tokens), output: n(u?.output_tokens), cacheRead: n(u?.cache_read_input_tokens), cacheWrite: n(u?.cache_creation_input_tokens) };
+}
+
 const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }) as string);
+
+/** Markdown já desenhado num elemento, com os blocos de código decorados
+ * (`final` = resposta terminada: também colore a sintaxe). */
+function paintMd(node: HTMLElement, text: string, final = true): HTMLElement {
+  node.innerHTML = md(text);
+  decorateCode(node, final);
+  return node;
+}
+
+/** Linhas de texto de um subagente mostradas por mensagem. */
+const SUB_TEXT_MAX = 600;
 
 function esc(s: string): string {
   const d = document.createElement("div");
@@ -96,8 +148,26 @@ export class Thread {
   readonly el = el("div", "thread");
   state: ChatState = "starting";
   session: string | null = null;
+  /** Modelo e modo escolhidos para esta conversa. */
+  choices: Choices = { model: null, mode: "default" };
+  /** Modelo em uso, como o Claude Code informa no `system/init`. */
+  activeModel: string | null = null;
+  /** Custo dos processos anteriores desta conversa (o `total_cost_usd` do
+   * `result` é acumulado por processo e recomeça ao reabrir). */
+  private costBase = 0;
+  /** `total_cost_usd` do último `result` do processo atual. */
+  private costNow = 0;
+  tokens = 0;
+  /** Encerrada pelo usuário: o fim do processo não vira aviso de erro. */
+  closing = false;
+  /** Quando ficou parada (para fechar o processo de conversas esquecidas). */
+  idleSince = 0;
+  /** Primeira mensagem, para avisos e exportação. */
+  title = "";
   private live: { el: HTMLElement; text: string; frame: number } | null = null;
   private readonly tools = new Map<string, HTMLElement>();
+  /** Ferramentas chamadas por subagentes: id → linha dentro do subagente. */
+  private readonly subTools = new Map<string, HTMLElement>();
   private readonly cards = new Map<string, HTMLElement>();
   private readonly typing = el("div", "typing", "<span></span><span></span><span></span>");
 
@@ -111,12 +181,23 @@ export class Thread {
     return this.cards.size;
   }
 
+  /** Custo estimado da conversa inteira (todos os processos). */
+  get cost(): number {
+    return this.costBase + this.costNow;
+  }
+
+  /** Tem um `claude` rodando por trás. */
+  get alive(): boolean {
+    return this.state !== "exited";
+  }
+
   /** Cartões pendentes, na ordem em que chegaram (a doca mostra estes). */
   pendingCards(): HTMLElement[] {
     return [...this.cards.values()];
   }
 
   setState(s: ChatState): void {
+    if (s === "idle" && this.state !== "idle") this.idleSince = Date.now();
     this.state = s;
     this.paintTyping();
     this.mgr.changed(this);
@@ -144,6 +225,7 @@ export class Thread {
   }
 
   userBubble(text: string, images: ChatImage[] = []): void {
+    if (!this.title) this.title = text.trim().split("\n")[0].slice(0, 90) || (images.length ? "Imagem" : "");
     const b = el("div", "msg-user");
     b.textContent = text;
     if (images.length) {
@@ -174,19 +256,19 @@ export class Thread {
     if (!text.trim()) return;
     if (this.live) {
       cancelAnimationFrame(this.live.frame);
-      this.live.el.innerHTML = md(text);
+      paintMd(this.live.el, text);
       this.live = null;
       this.paintTyping();
       return;
     }
-    this.append(el("div", "msg-assistant", md(text)));
+    this.append(paintMd(el("div", "msg-assistant"), text));
   }
 
   private thinking(text: string): void {
     if (!text.trim()) return;
     const d = el("details", "thinking");
     d.innerHTML = `<summary>Pensamento</summary><div class="thinking-body"></div>`;
-    d.querySelector(".thinking-body")!.innerHTML = md(text);
+    paintMd(d.querySelector<HTMLElement>(".thinking-body")!, text);
     this.append(d);
   }
 
@@ -199,15 +281,103 @@ export class Thread {
       <div class="tool-body"><div class="tool-label">Entrada</div><pre class="tool-in"></pre></div>`;
     d.querySelector(".tool-verb")!.textContent = verb;
     d.querySelector(".tool-detail")!.textContent = detail;
-    d.querySelector(".tool-in")!.textContent = JSON.stringify(block.input ?? {}, null, 2);
+    const diff = editDiff(block.name, block.input ?? {});
+    if (diff) {
+      d.querySelector(".tool-label")!.textContent = "Alteração";
+      d.querySelector(".tool-in")!.replaceWith(diff);
+    } else d.querySelector(".tool-in")!.textContent = JSON.stringify(block.input ?? {}, null, 2);
+    if (block.name === "Agent" || block.name === "Task") {
+      d.classList.add("tool-agent");
+      d.querySelector("summary")!.append(el("span", "sub-status"), el("span", "sub-count"));
+      const prompt = typeof block.input?.prompt === "string" ? block.input.prompt : "";
+      if (prompt) {
+        // A tarefa passada ao subagente lê melhor como texto que como JSON.
+        d.querySelector(".tool-label")!.textContent = "Tarefa";
+        const pre = d.querySelector(".tool-in");
+        if (pre) pre.textContent = prompt.length > 4000 ? `${prompt.slice(0, 4000)}\n[…]` : prompt;
+      }
+    }
     this.tools.set(block.id, d);
     this.append(d);
+  }
+
+  // --- Subagentes ------------------------------------------------------------
+  /** Área dentro da linha do subagente onde aparece o que ele faz. */
+  private subLog(parent: string): HTMLElement | null {
+    const row = this.tools.get(parent);
+    if (!row) return null;
+    let log = row.querySelector<HTMLElement>(".sub-log");
+    if (!log) {
+      const body = row.querySelector(".tool-body")!;
+      body.append(el("div", "tool-label", "O que o subagente fez"));
+      log = el("div", "sub-log");
+      body.append(log);
+    }
+    return log;
+  }
+
+  private subCount(parent: string): void {
+    const row = this.tools.get(parent);
+    const n = row?.querySelectorAll(".sub-tool").length ?? 0;
+    const badge = row?.querySelector(".sub-count");
+    if (badge) badge.textContent = n ? `${n} ${n === 1 ? "ferramenta" : "ferramentas"}` : "";
+  }
+
+  /** Mensagem de um subagente (`parent_tool_use_id` = a chamada Agent/Task). */
+  private subMessage(parent: string, ev: Json): void {
+    const log = this.subLog(parent);
+    if (!log) return;
+    const content = ev.message?.content;
+    if (ev.type === "user") {
+      // A primeira mensagem "user" é a tarefa (já mostrada acima); depois vêm
+      // os resultados das ferramentas do subagente.
+      for (const part of Array.isArray(content) ? content : []) {
+        if (part.type !== "tool_result") continue;
+        const line = this.subTools.get(part.tool_use_id);
+        if (line) {
+          line.dataset.state = part.is_error ? "error" : "done";
+          if (part.is_error) line.title = resultText(part.content).slice(0, 500);
+        }
+      }
+      return;
+    }
+    for (const block of Array.isArray(content) ? content : []) {
+      if (block.type === "text" && String(block.text ?? "").trim()) {
+        const t = String(block.text).trim();
+        const p = el("div", "sub-text");
+        p.textContent = t.length > SUB_TEXT_MAX ? `${t.slice(0, SUB_TEXT_MAX)}…` : t;
+        log.append(p);
+      } else if ((block.type === "tool_use" || block.type === "server_tool_use") && !this.subTools.has(block.id)) {
+        const { verb, detail } = toolLabel(block.name, block.input ?? {});
+        const line = el("div", "sub-tool");
+        line.dataset.state = "running";
+        line.innerHTML = `<span class="tool-ico"></span><span class="tool-verb"></span><span class="tool-detail"></span>`;
+        line.querySelector(".tool-verb")!.textContent = verb;
+        line.querySelector(".tool-detail")!.textContent = detail;
+        this.subTools.set(block.id, line);
+        log.append(line);
+        this.subCount(parent);
+      }
+    }
+    this.scrollIfNear();
+  }
+
+  /** Andamento do subagente (`system/task_*`): frase curta ao lado do nome. */
+  private subTask(ev: Json): void {
+    const row = this.tools.get(ev.tool_use_id);
+    const status = row?.querySelector<HTMLElement>(".sub-status");
+    if (!row || !status) return;
+    const done = ev.subtype === "task_notification" || (ev.subtype === "task_updated" && ev.patch?.status && ev.patch.status !== "running");
+    if (done) status.textContent = "";
+    else if (typeof ev.description === "string" && ev.subtype === "task_progress") status.textContent = ev.description;
   }
 
   private toolResult(part: Json): void {
     const row = this.tools.get(part.tool_use_id);
     if (!row) return;
     row.dataset.state = part.is_error ? "error" : "done";
+    const status = row.querySelector(".sub-status");
+    if (status) status.textContent = "";
     const out = resultText(part.content).trim();
     if (out && !row.querySelector(".tool-out")) {
       const body = row.querySelector(".tool-body")!;
@@ -258,7 +428,7 @@ export class Thread {
       live.text += e.delta.text ?? "";
       cancelAnimationFrame(live.frame);
       live.frame = requestAnimationFrame(() => {
-        live.el.innerHTML = md(live.text);
+        paintMd(live.el, live.text, false);
         this.scrollIfNear();
       });
     }
@@ -340,11 +510,15 @@ export class Thread {
       card.append(title);
       if (req.description && name !== "ExitPlanMode") card.append(el("div", "perm-desc", esc(String(req.description))));
       if (name === "ExitPlanMode" && typeof input.plan === "string") {
-        card.append(el("div", "perm-plan msg-assistant", md(input.plan)));
+        card.append(paintMd(el("div", "perm-plan msg-assistant"), input.plan));
       } else {
-        const pre = el("pre", "perm-pre");
-        pre.textContent = permissionPreview(name, input);
-        card.append(pre);
+        const diff = editDiff(name, input);
+        if (diff) card.append(diff);
+        else {
+          const pre = el("pre", "perm-pre");
+          pre.textContent = permissionPreview(name, input);
+          card.append(pre);
+        }
       }
       const actions = el("div", "perm-actions");
       actions.append(this.button("Negar", "btn", () => void decide(false)));
@@ -386,18 +560,27 @@ export class Thread {
       case "system":
         if (ev.subtype === "init" && ev.session_id) {
           this.session = ev.session_id;
+          // O init de cada resposta diz o modelo e o modo em uso (aprovar o
+          // plano, por exemplo, tira do modo plano).
+          if (typeof ev.model === "string") this.activeModel = ev.model;
+          if (typeof ev.permissionMode === "string") this.choices = { ...this.choices, mode: ev.permissionMode };
           if (this.state === "starting") this.setState("working");
+          else this.mgr.changed(this);
+        } else if (typeof ev.subtype === "string" && ev.subtype.startsWith("task_") && ev.tool_use_id) {
+          this.subTask(ev);
         }
         break;
       case "stream_event":
         this.stream(ev.event ?? {});
         break;
       case "assistant":
-        if (!ev.parent_tool_use_id) this.assistant(ev.message);
+        if (ev.parent_tool_use_id) this.subMessage(ev.parent_tool_use_id, ev);
+        else this.assistant(ev.message);
         if (this.state !== "needs_you") this.setState("working");
         break;
       case "user":
-        if (!ev.parent_tool_use_id) this.user(ev.message, false);
+        if (ev.parent_tool_use_id) this.subMessage(ev.parent_tool_use_id, ev);
+        else this.user(ev.message, false);
         break;
       case "control_request":
         if (ev.request?.subtype === "can_use_tool") this.permission(ev.request_id, ev.request);
@@ -414,7 +597,7 @@ export class Thread {
         }
         break;
       }
-      case "result":
+      case "result": {
         if (this.live) this.text(this.live.text);
         for (const rid of [...this.cards.keys()]) this.resolveCard(rid, "Cancelado", "pedido de permissão");
         if (ev.subtype && ev.subtype !== "success") {
@@ -422,9 +605,39 @@ export class Thread {
         } else if (ev.is_error && ev.result) {
           this.notice(String(ev.result), "error");
         }
+        const summary = this.turnMeta(ev);
         this.setState("idle");
+        this.mgr.finished(this, summary);
         break;
+      }
     }
+  }
+
+  /** Linha discreta depois da resposta: duração, tokens e custo estimado.
+   * Devolve o resumo (vai no aviso de resposta terminada). */
+  private turnMeta(ev: Json): string {
+    const u = usageTokens(ev.usage);
+    const tokens = u.input + u.cacheRead + u.cacheWrite + u.output;
+    this.tokens += tokens;
+    let turnCost: number | null = null;
+    if (typeof ev.total_cost_usd === "number") {
+      turnCost = Math.max(0, ev.total_cost_usd - this.costNow);
+      this.costNow = ev.total_cost_usd;
+    }
+    const parts: string[] = [];
+    if (typeof ev.duration_ms === "number") parts.push(formatDuration(ev.duration_ms));
+    if (tokens) parts.push(`${formatTokens(tokens)} tokens`);
+    if (turnCost !== null) parts.push(formatCost(turnCost));
+    if (!parts.length) return "";
+    const line = el("div", "turn-meta");
+    line.textContent = parts.join(" · ");
+    line.title = [
+      `Entrada: ${u.input.toLocaleString("pt-BR")} · cache lido: ${u.cacheRead.toLocaleString("pt-BR")} · cache criado: ${u.cacheWrite.toLocaleString("pt-BR")} · saída: ${u.output.toLocaleString("pt-BR")}`,
+      "Custo estimado pelo preço da API. Na assinatura Pro/Max ele não é cobrado à parte.",
+    ].join("\n");
+    this.append(line);
+    this.mgr.changed(this);
+    return parts.join(" · ");
   }
 
   exited(code: number | null, stderr: string): void {
@@ -432,7 +645,15 @@ export class Thread {
     for (const c of this.cards.values()) c.remove();
     this.cards.clear();
     this.mgr.paintDock();
+    // O próximo processo recomeça a conta do custo.
+    this.costBase += this.costNow;
+    this.costNow = 0;
+    const asked = this.closing;
+    this.closing = false;
     this.setState("exited");
+    // Encerrada pelo usuário (ou por estar parada): sem aviso; o próximo
+    // envio reabre com --resume.
+    if (asked) return;
     const why = code && code !== 0 ? ` (código ${code})${stderr.trim() ? `: ${stderr.trim().split("\n").slice(-3).join(" ")}` : ""}` : "";
     this.notice(`Conversa encerrada${why}.`, code && code !== 0 ? "error" : "info", this.session ? { label: "Continuar", run: () => void this.mgr.revive(this) } : undefined);
   }
@@ -441,9 +662,6 @@ export class Thread {
 function permissionPreview(name: string, input: Json): string {
   const cut = (s: string, n = 1500) => (s.length > n ? `${s.slice(0, n)}\n[…]` : s);
   if ((name === "Bash" || name === "PowerShell") && typeof input.command === "string") return cut(input.command);
-  if (name === "Write" && typeof input.file_path === "string") return `${input.file_path}\n\n${cut(String(input.content ?? ""), 1200)}`;
-  if (name === "Edit" && typeof input.file_path === "string")
-    return `${input.file_path}\n\n- ${cut(String(input.old_string ?? ""), 600)}\n+ ${cut(String(input.new_string ?? ""), 600)}`;
   return cut(JSON.stringify(input, null, 2));
 }
 
@@ -462,6 +680,7 @@ export class ChatManager {
   ) {
     // Link da resposta abre no navegador do sistema, nunca dentro do app.
     log.addEventListener("click", (e) => {
+      if (copyCodeClick(e)) return;
       const a = (e.target as HTMLElement).closest?.("a[href]") as HTMLAnchorElement | null;
       if (!a) return;
       e.preventDefault();
@@ -470,6 +689,7 @@ export class ChatManager {
   }
 
   async listen(): Promise<void> {
+    window.setInterval(() => void this.sweep(), 60_000);
     await listen<{ id: number; ev: Json }>("chat-event", (e) => {
       const t = this.threads.get(e.payload.id);
       if (t) t.event(e.payload.ev);
@@ -515,6 +735,10 @@ export class ChatManager {
     this.events.onNeedsYou(t, what);
   }
 
+  finished(t: Thread, summary: string): void {
+    this.events.onFinished(t, summary);
+  }
+
   all(): Thread[] {
     const seen = new Set<Thread>(this.threads.values());
     if (this.active) seen.add(this.active);
@@ -545,9 +769,10 @@ export class ChatManager {
   }
 
   /** Conversa nova com a primeira mensagem. */
-  async start(agent: string | null, cwd: string, text: string, images: ChatImage[] = []): Promise<Thread> {
-    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text, images });
+  async start(agent: string | null, cwd: string, text: string, images: ChatImage[] = [], choices: Choices = { model: null, mode: "default" }): Promise<Thread> {
+    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text, images, model: choices.model, permissionMode: choices.mode });
     const t = new Thread(info, this);
+    t.choices = { ...choices };
     // Balão e estado antes dos eventos guardados: a resposta vem depois.
     this.activate(t);
     t.userBubble(text, images);
@@ -580,34 +805,75 @@ export class ChatManager {
     if (t && t.state !== "exited") await invoke("chat_interrupt", { id: t.info.id });
   }
 
-  /** Reabre uma conversa do Histórico como chat, com as mensagens antigas. */
-  async open(session: string): Promise<Thread> {
+  /** Reabre uma conversa do Histórico como chat, com as mensagens antigas.
+   * Só lê o transcript: o `claude --resume` abre no primeiro envio. */
+  async open(session: string, choices?: Choices): Promise<Thread> {
     const open = this.bySession(session);
     if (open) {
       this.activate(open);
       return open;
     }
-    const r = await invoke<{ chat: ChatInfo; messages: Json[] }>("chat_resume", { session });
-    const t = new Thread(r.chat, this);
+    const r = await invoke<{ agent: string | null; name: string; cwd: string; messages: Json[] }>("chat_transcript", { session });
+    // id 0: ainda sem processo no backend.
+    const t = new Thread({ id: 0, agent: r.agent, name: r.name, cwd: r.cwd }, this);
     t.session = session;
+    if (choices) t.choices = { ...choices };
     for (const m of r.messages) {
       if (m.type === "assistant") t.assistant(m.message);
       else t.user(m.message, true);
     }
     if (r.messages.length === 0) t.notice("Sem mensagens anteriores para mostrar.");
-    t.state = "idle";
+    t.state = "exited";
     this.activate(t);
-    this.register(r.chat.id, t);
     return t;
   }
 
-  /** Conversa encerrada (processo saiu): abre de novo com `--resume`. */
+  /** Conversa sem processo (encerrada ou só lida): abre de novo com
+   * `--resume`, no modelo e modo dela. */
   async revive(t: Thread): Promise<void> {
     if (!t.session) throw new Error("conversa sem sessão para retomar");
-    const r = await invoke<{ chat: ChatInfo; messages: Json[] }>("chat_resume", { session: t.session });
-    t.info = r.chat;
+    const info = await invoke<ChatInfo>("chat_resume", { session: t.session, model: t.choices.model, permissionMode: t.choices.mode });
+    t.info = info;
     t.setState("idle");
-    this.register(r.chat.id, t);
+    this.register(info.id, t);
+  }
+
+  /** Fecha o processo da conversa (ela continua no Histórico e na tela; o
+   * próximo envio reabre). Espera o processo sair. */
+  async close(t: Thread): Promise<void> {
+    if (!t.alive || !this.threads.has(t.info.id)) return;
+    t.closing = true;
+    await invoke("chat_close", { id: t.info.id });
+  }
+
+  /** Tira a conversa da tela e da memória (foi para o terminal). */
+  async drop(t: Thread): Promise<void> {
+    await this.close(t);
+    // O `chat-exit` do processo tira a conversa da lista.
+    if (this.active === t) this.activate(null);
+  }
+
+  /** Troca modelo e/ou modo. Com processo aberto vale já; sem, vale ao
+   * reabrir. */
+  async setChoices(t: Thread, next: Partial<Choices>): Promise<void> {
+    if (t.alive && this.threads.has(t.info.id)) {
+      await invoke("chat_set", {
+        id: t.info.id,
+        // "" volta ao modelo padrão; undefined não mexe.
+        model: "model" in next ? (next.model ?? "") : null,
+        permissionMode: next.mode ?? null,
+      });
+    }
+    t.choices = { ...t.choices, ...next };
+    this.events.onChange();
+  }
+
+  /** Fecha o processo de conversas paradas há muito tempo fora da tela. */
+  private async sweep(): Promise<void> {
+    const now = Date.now();
+    for (const t of [...this.threads.values()]) {
+      if (t !== this.active && t.state === "idle" && now - t.idleSince > IDLE_CLOSE_MS) await this.close(t).catch(() => undefined);
+    }
   }
 }
 

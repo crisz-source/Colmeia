@@ -167,16 +167,51 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
    resposta chega ao vivo em markdown, as ferramentas aparecem em linhas que
    abrem, e os pedidos de permissão ficam acima da caixa (**Negar**,
    **Permitir sempre nesta sessão**, **Permitir**).
+   - Blocos de código têm a linguagem, cores de sintaxe e **Copiar**.
+   - Edições de arquivo (Edit, MultiEdit, Write) aparecem como diff
+     colorido, no pedido de permissão e na linha da ferramenta.
+   - Quando o Claude delega a um subagente, a linha dele mostra o passo
+     atual ao vivo, quantas ferramentas usou e cada uma delas.
 2. **"/"** no começo da caixa lista as skills e os comandos do agente;
    "/les" filtra os que começam assim. ↑/↓ escolhem, Enter ou Tab completam.
-3. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
-   para voltar a ela, com as mensagens anteriores (`claude --resume`).
-4. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
+3. **Na linha de baixo da caixa:**
+   - **pasta** (📁): onde as conversas e os painéis novos abrem, com as
+     pastas recentes e "Escolher pasta…". Numa conversa aberta mostra a
+     pasta dela;
+   - **modelo** (Padrão, Opus, Sonnet, Haiku) e **permissões** (Pede
+     permissão, Plano, Aceitar edições, Automático). Trocar no meio da
+     conversa vale a partir da próxima resposta. Painéis novos do Claude
+     também abrem com essa escolha.
+4. **Custo:** depois de cada resposta, uma linha com a duração, os tokens e o
+   custo estimado; ao lado da pílula, o total da conversa. É o preço da API:
+   na assinatura Pro/Max não é cobrado à parte. **Custos** (rodapé da barra
+   esquerda) soma as respostas do chat por dia, agente e modelo (7, 30, 90
+   dias ou tudo), com gráfico e tabela. Painéis de terminal não entram (o
+   Claude Code não informa custo neles).
+5. **Botões da conversa** (ao lado da pílula): **Exportar** em Markdown,
+   **Continuar no terminal** (`claude --resume` num painel) e **Encerrar**
+   (fecha o Claude da conversa; ela fica no Histórico). Na aba de um painel
+   do Claude, o botão de balão leva a conversa de volta ao chat.
+6. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
+   para ler de novo; o Claude só é aberto (`claude --resume`) quando você
+   manda a próxima mensagem. Conversa parada há 10 minutos fora da tela tem
+   o Claude fechado e volta sozinha no próximo envio. Passando o mouse:
+   **★ favoritar** (fica no grupo Favoritas, no topo, e nunca sai pelo
+   limite de conversas), **✎ renomear** (vazio volta ao título automático)
+   e **×** tirar. Grupos por data (Hoje, Ontem, Últimos 7 dias) e, com 6
+   conversas ou mais, uma busca por título, agente ou pasta.
+7. **Avisos:** quando uma resposta termina numa conversa que não está na
+   tela, aparece um aviso no rodapé; com a janela sem foco, notificação do
+   Windows. Clicar na notificação traz o Colmeia e abre o agente que espera
+   você (ou a conversa que terminou).
+8. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
    (1×1 a 4×4) aparecem com o grid. Os agentes que um Claude abre pelo MCP
    ficam em terminais. Quando algo *precisa de você*, clique em **Ir** no
    alerta da barra esquerda.
-4. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
+9. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
    como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
+10. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
+    com ele fechado, o Colmeia abre sozinho e a ferramenta segue.
 
 ---
 
@@ -251,6 +286,16 @@ o agente certo, entrega as skills e aplica as permissões.
 ---
 
 ## Criar os seus agentes
+
+Pelo app: **Editar agentes** (embaixo da lista de Agentes, ou em
+Configurações) abre os arquivos da pasta configurada: agentes, skills,
+permissões e `CLAUDE.md`. **+ Agente** e **+ Skill** criam o arquivo com um
+modelo (e, sem `permissoes.json` na raiz, um `permissoes/<agente>.json` vazio,
+em que tudo pede permissão). Ao salvar (botão ou Ctrl+S), o Colmeia confere o
+arquivo (o `name` do cabeçalho igual ao nome do arquivo, JSON de permissões
+só com `permissions`) e avisa de skill que não existe; a versão anterior fica
+em `%APPDATA%\Colmeia\backups\agentes\<data-hora>\`. Na mão, a
+estrutura é esta:
 
 1. Crie uma pasta (por exemplo `C:\meus-agentes`) com esta estrutura:
 
