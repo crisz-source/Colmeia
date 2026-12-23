@@ -354,7 +354,11 @@ try {
     // Sem combinação: avisa; Esc fecha.
     await clearPrompt();
     await keys("/xyz");
-    const vazio = await until("aviso", async () => (await slashItems())?.vazio);
+    // "Carregando comandos…" aparece antes da lista chegar: espera o aviso de verdade.
+    const vazio = await until("aviso", async () => {
+      const v = (await slashItems())?.vazio;
+      return v && !v.startsWith("Carregando") ? v : null;
+    });
     await keys(KEY.esc);
     const fechou = await js("return document.querySelector('#slash-menu').hidden");
     // Enter com o menu aberto completa, não envia.
@@ -376,6 +380,8 @@ try {
 
   await check("chat: mensagem vira balão, resposta chega ao vivo em markdown e entra no Histórico", async () => {
     await click("#new-chat");
+    // Sobra de um teste anterior que falhou não vai junto na mensagem.
+    await clearPrompt();
     await click("#pill-pick");
     await click('#launch [data-kind="claude"]:not([data-agent])');
     await typeAndSend("Olá Colmeia");
