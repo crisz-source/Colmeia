@@ -926,9 +926,13 @@ try {
     }
     const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone'), prompt: document.querySelector('#prompt').value, theme: document.documentElement.dataset.theme, skin: document.documentElement.dataset.skin || '', launch: document.querySelector('#launch').hidden, chip: document.querySelector('#chip-menu').hidden, hl: document.querySelectorAll('.tour-hl').length }");
     const ok = fim.oculto && fim.pref === "1" && titulos.length === 8 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
-    const demos = viu.digitou && viu.conversa && viu.menu === 1 && viu.modelos >= 4 && viu.mapa === 6 && viu.custos === 7 && viu.temas?.length >= 3;
+    // Com "reduzir movimento" (o runner do CI tem) os temas não se alternam:
+    // a parada mostra todos de uma vez, já no estado final.
+    const calmo = await js("return matchMedia('(prefers-reduced-motion: reduce)').matches");
+    const temasOk = calmo ? viu.temas?.length === 1 && /mel/.test(viu.temas[0]) && /noite/.test(viu.temas[0]) : viu.temas?.length >= 3;
+    const demos = viu.digitou && viu.conversa && viu.menu === 1 && viu.modelos >= 4 && viu.mapa === 6 && viu.custos === 7 && temasOk;
     if (!ok || !demos) throw new Error(JSON.stringify({ fim, antes, viu, titulos }));
-    return `${primeira} → ${titulos.length} paradas; caixa "${viu.digitou}"; conversa na prévia; menu e ${viu.modelos} modelos abertos; mapa ${viu.mapa} favos; ${viu.custos} colunas; temas ${viu.temas.join(", ")}; tela restaurada`;
+    return `${primeira} → ${titulos.length} paradas; caixa "${viu.digitou}"; conversa na prévia; menu e ${viu.modelos} modelos abertos; mapa ${viu.mapa} favos; ${viu.custos} colunas; temas ${viu.temas.join(", ")}${calmo ? " (reduzir movimento)" : ""}; tela restaurada`;
   });
 
   await check("configurações em linguagem de uso", async () => {
