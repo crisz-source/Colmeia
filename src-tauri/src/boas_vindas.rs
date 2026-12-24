@@ -122,7 +122,6 @@ pub fn create_agents_dir(parent: &Path) -> Result<Value, String> {
         &editor_agentes::agent_template(
             "assistente",
             "Assistente geral: responde dúvidas e ajuda nas tarefas do dia a dia.",
-            &["O que você sabe fazer?", "Me ajude a organizar minha semana", "Explique um assunto de um jeito simples"],
         ),
     )?;
     write("permissoes.json", PERMISSOES_PADRAO)?;
@@ -154,13 +153,12 @@ mod tests {
         fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
         fs::write(dir.join(".claude-plugin/plugin.json"), "{\"name\":\"meus-agentes-2\"}").unwrap();
         fs::create_dir_all(dir.join("agents")).unwrap();
-        let text = editor_agentes::agent_template("assistente", "Assistente geral", &["A", "B"]);
+        let text = editor_agentes::agent_template("assistente", "Assistente geral");
         fs::write(dir.join("agents/assistente.md"), &text).unwrap();
         fs::write(dir.join("permissoes.json"), PERMISSOES_PADRAO).unwrap();
         let c = meus_agentes::load(&dir).unwrap();
         assert_eq!(c.agents[0].name, "assistente");
         assert_eq!(c.agents[0].description, "Assistente geral");
-        assert_eq!(c.agents[0].suggestions, ["A", "B"]);
         assert!(c.avisos.is_empty(), "{:?}", c.avisos);
         assert!(c.permissions_file("assistente").is_ok());
         let v: Value = serde_json::from_str(PERMISSOES_PADRAO).unwrap();

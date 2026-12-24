@@ -121,3 +121,20 @@ oferece ocultar.
   cresce.
 - Linux: ditado indisponível; o e2e do Linux continua desatualizado (ver
   0.10.0).
+
+## Depois da 0.11.0 (pedido do usuário, 2026-12-24)
+- **Cartões da tela inicial removidos**, junto com o campo `sugestoes:`
+  dos agentes (só existia para eles): `paintCards`, CSS, o parâmetro do
+  `agent_template` e o teste. O e2e agora confere que não há cartões.
+- **Tour mostra cada parte funcionando.** Na tela de verdade: digita um
+  pedido na caixa, abre o menu da pílula e o de modelos acendendo os itens,
+  acende os agentes e as conversas um a um, troca o tema do app (mel,
+  noite, claro, escuro). No balão, prévias com dados de exemplo: a conversa
+  acontecendo (pesquisa, resposta chegando, pergunta de memória), o mapa da
+  colmeia mudando de estado com as linhas de delegação, e as colunas de
+  custo subindo. Nada é enviado nem gravado; ao sair de cada parada tudo
+  volta (caixa, menus, tema, destaques). Clique dentro do tour não chega ao
+  documento (fecharia os menus abertos pela demonstração). Com "reduzir
+  movimento", cada demonstração aparece já no estado final.
+- Publicado na 0.11.1. Testes: `cargo test` 65, clippy sem avisos, tsc ok; e2e 57/57, com o
+  teste do tour conferindo cada demonstração e a tela restaurada no fim.

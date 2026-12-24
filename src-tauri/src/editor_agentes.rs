@@ -234,14 +234,8 @@ fn yaml_line(s: &str) -> String {
 }
 
 /// Modelo de agente explicado linha a linha: comentários `#` no cabeçalho
-/// (o YAML ignora) e `<!-- -->` no corpo. `suggestions` vazio deixa a linha
-/// `sugestoes:` comentada, com um exemplo.
-pub fn agent_template(name: &str, description: &str, suggestions: &[&str]) -> String {
-    let sugestoes = if suggestions.is_empty() {
-        "# sugestoes: Primeiro pedido de exemplo | Segundo pedido".to_string()
-    } else {
-        format!("sugestoes: {}", suggestions.join(" | "))
-    };
+/// (o YAML ignora) e `<!-- -->` no corpo.
+pub fn agent_template(name: &str, description: &str) -> String {
     format!(
         "---\n\
 # Cabeçalho: o Claude Code lê estas linhas para saber quem é o agente.\n\
@@ -249,8 +243,6 @@ pub fn agent_template(name: &str, description: &str, suggestions: &[&str]) -> St
 name: {name}\n\
 # description: QUANDO usar este agente. Quem delega tarefas lê isto para escolher.\n\
 description: {desc}\n\
-# sugestoes: pedidos prontos que viram cartões na tela inicial do Colmeia (separe com |).\n\
-{sugestoes}\n\
 # skills: roteiros passo a passo que o agente segue (pastas em skills/). Tire o # para usar.\n\
 # skills: nome-da-skill\n\
 ---\n\
@@ -290,7 +282,7 @@ pub fn create_agent(dir: &Path, name: &str, description: &str) -> Result<Value, 
     if path.exists() {
         return Err(format!("já existe um agente {name}"));
     }
-    let text = agent_template(name, description, &[]);
+    let text = agent_template(name, description);
     fs::create_dir_all(dir.join("agents")).map_err(|e| e.to_string())?;
     session::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut perm = None;

@@ -166,16 +166,17 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
 com ✓ ou com o que falta e um botão para resolver: (1) o Claude Code
 instalado e com a conta conectada, (2) a pasta dos seus agentes (**Criar
 minha colmeia** monta uma pasta nova com um primeiro agente explicado linha a
-linha) e (3) a primeira mensagem. No fim, um **tour** de um minuto com uma
-abelha que passa pelos pontos da tela (setas do teclado; Esc sai). As duas
+linha) e (3) a primeira mensagem. No fim, um **tour** de um minuto: uma
+abelha passa pelos pontos da tela e mostra cada um funcionando (digita um
+pedido na caixa e a conversa acontece no balão, abre os menus, acende os
+agentes, mostra o mapa e os custos com dados de exemplo e troca o tema por
+um instante). Nada é enviado nem gravado, e a tela volta como estava. Setas
+do teclado navegam; Esc sai. As duas
 coisas voltam por Configurações → Ajuda. As boas-vindas reaparecem sozinhas
 se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
 
-1. **Tela inicial:** até quatro **cartões** com pedidos prontos dos seus
-   agentes mais usados; um clique começa a conversa. Os pedidos vêm da linha
-   opcional `sugestoes:` do agente (veja *Criar os seus agentes*). Acima, a
-   **sua colmeia**: ganha favos conforme você cria agentes, conversa e
-   favorita (passe o mouse para ver a conta).
+1. **Tela inicial:** acima da caixa, a **sua colmeia** ganha favos conforme
+   você cria agentes, conversa e favorita (passe o mouse para ver a conta).
 2. **Novo chat** ou um agente em **Agentes** (barra esquerda) → escreva na
    caixa e dê Enter. A conversa é um chat, como no Claude Code desktop: a
    resposta chega ao vivo em markdown, as ferramentas aparecem em linhas que
@@ -393,9 +394,6 @@ estrutura é esta:
    - `description`: o que ele faz. É o que o Claude lê para escolher o agente.
    - `skills`: as skills dele (uma ou mais, separadas por vírgula).
    - `tools` / `disallowedTools`: ferramentas liberadas e bloqueadas.
-   - `sugestoes` (opcional, do Colmeia): pedidos prontos que viram cartões
-     na tela inicial, separados por `|`. Ex.:
-     `sugestoes: Vagas de hoje | Vagas remotas em Curitiba` (até 6).
    - O texto depois do `---` é o papel e as regras do agente. A seção
      `## Regras aprendidas` é onde o **Ensinar ao agente** acrescenta regras.
    - `memoria/<agente>.md` (opcional): o que o agente sabe sobre você, uma

@@ -532,7 +532,6 @@ function paintHome(): void {
   $("#layouts").hidden = visible;
   const chatting = !!chat?.active;
   $("#home").classList.toggle("chatting", chatting);
-  if (!chatting) paintCards();
   const back = $("#home-back");
   back.hidden = n === 0 || chatting;
   back.textContent = `Voltar aos painéis (${n}) · Esc`;
@@ -712,51 +711,6 @@ function wireHelp(): void {
   }
 }
 
-// --- Cartões da tela inicial ----------------------------------------------
-/** Até 4 cartões com pedidos prontos: os agentes mais usados primeiro, cada
- * um com o primeiro pedido sugerido dele (ou a descrição). Sem agentes, um
- * cartão para criar o primeiro. */
-function paintCards(): void {
-  const box = $("#home-cards");
-  const uses = new Map<string, number>();
-  for (const h of history) uses.set(h.name, (uses.get(h.name) ?? 0) + 1);
-  const agents = [...state.agents].sort((a, b) => (uses.get(b.name) ?? 0) - (uses.get(a.name) ?? 0) || a.name.localeCompare(b.name));
-  const cards: HTMLElement[] = [];
-  const card = (title: string, text: string, hint: string, run: () => void) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "home-card";
-    b.innerHTML = `<span class="home-card-ico">${icons.hexFilled}</span><span class="home-card-title"></span><span class="home-card-text"></span>`;
-    b.querySelector(".home-card-title")!.textContent = title;
-    b.querySelector(".home-card-text")!.textContent = text;
-    b.title = hint;
-    b.addEventListener("click", run);
-    return b;
-  };
-  // Um pedido por agente; se sobrar espaço, o segundo pedido dos primeiros.
-  const picks: { agent: AgentInfo; text: string | null }[] = agents.map((a) => ({ agent: a, text: a.suggestions?.[0] ?? null }));
-  for (const a of agents) for (const extra of (a.suggestions ?? []).slice(1)) picks.push({ agent: a, text: extra });
-  for (const p of picks.slice(0, 4)) {
-    const { agent, text } = p;
-    if (text) {
-      cards.push(card(text, agent.name, `Enviar "${text}" para ${agent.name}`, () => {
-        selectAgent(agent.name);
-        const t = $<HTMLTextAreaElement>("#prompt");
-        t.value = text;
-        growPrompt();
-        void sendPrompt();
-      }));
-    } else {
-      cards.push(card(agent.name, agent.description || "Converse com este agente", `Conversar com ${agent.name}`, () => selectAgent(agent.name)));
-    }
-  }
-  if (!agents.length) {
-    cards.push(card("Criar meu primeiro agente", "Um modelo explicado linha a linha", "Abrir as boas-vindas", () => void openWelcome()));
-  }
-  box.replaceChildren(...cards);
-  box.hidden = cards.length === 0;
-}
-
 function growPrompt(): void {
   const t = $<HTMLTextAreaElement>("#prompt");
   t.style.height = "auto";
@@ -899,8 +853,6 @@ function wireHome(): void {
 interface AgentInfo {
   name: string;
   description: string;
-  /** Pedidos prontos (`sugestoes:` no cabeçalho do agente). */
-  suggestions?: string[];
 }
 
 interface MyAgents {
@@ -947,7 +899,6 @@ async function renderMine(): Promise<void> {
   $("#mine").hidden = items.length === 0;
   paintMineSelection();
   renderLaunch();
-  paintCards();
   paintGrowthHome();
   paintHiveIfOpen();
   const note = $("#mine-note");
@@ -1135,7 +1086,6 @@ function refreshHistory(delay = 0): void {
       say(`Não foi possível ler o histórico: ${e}`);
     }
     paintHistory();
-    if (!chat?.active) paintCards();
     paintGrowthHome();
   }, delay);
 }

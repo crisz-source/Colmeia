@@ -880,7 +880,9 @@ try {
     return `notificação ${env.token} → clique → ${r.pill}, "${r.pedido}"`;
   });
 
-  await check("tour: a abelha passa pelas paradas, volta, e termina", async () => {
+  await check("tour: mostra cada parte funcionando e devolve a tela como estava", async () => {
+    const antes = await js("return { prompt: document.querySelector('#prompt').value, theme: document.documentElement.dataset.theme, skin: document.documentElement.dataset.skin || '' }");
+    const viu = {};
     await click("#settings-btn");
     await click("#help-tour");
     const primeira = await until("tour", () => js("const t = document.querySelector('#tour'); return !t.hidden && document.querySelector('#tour-title').textContent ? document.querySelector('#tour-count').textContent : null"));
@@ -897,6 +899,20 @@ try {
       const vis = await js("return document.querySelector('#tour').hidden ? null : document.querySelector('#tour-title').textContent");
       if (!vis) break;
       titulos.push(vis);
+      if (vis === "Aqui você conversa") viu.digitou = await until("digitando", () => js("const v = document.querySelector('#prompt').value; return v.length > 5 ? v : null"));
+      if (vis === "Aqui você conversa") viu.conversa = await until("conversa na prévia", () => js("return document.querySelector('#tour-demo .td-ans.on') ? document.querySelector('#tour-demo .td-user').textContent : null"), 12000);
+      if (vis === "Com quem falar") viu.menu = await js("return document.querySelector('#launch').hidden ? null : document.querySelectorAll('#launch .tour-hl').length");
+      if (vis === "Pasta, modelo e permissões") viu.modelos = await js("return document.querySelector('#chip-menu').hidden ? null : document.querySelectorAll('#chip-menu .menu-item').length");
+      if (vis === "A colmeia ao vivo") viu.mapa = await js("return document.querySelectorAll('#tour-demo .hive-cell').length");
+      if (vis === "Quanto custou o mel") viu.custos = await until("colunas", () => js("return document.querySelectorAll('#tour-demo .td-bar.on').length === 7 ? 7 : null"));
+      if (vis === "Do seu jeito") {
+        const temas = new Set();
+        for (let k = 0; k < 8 && temas.size < 3; k++) {
+          temas.add(await js("return document.querySelector('#tour-demo .td-theme').textContent"));
+          await sleep(500);
+        }
+        viu.temas = [...temas];
+      }
       if (i === 1) {
         await click("#tour-back");
         await parado();
@@ -905,12 +921,14 @@ try {
         await click("#tour-next");
         await parado();
       }
-      if (i === 2) await shot("26-tour");
+      await shot(`26-tour-${i}`);
       await click("#tour-next");
     }
-    const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone') }");
-    if (!fim.oculto || fim.pref !== "1" || titulos.length < 5) throw new Error(JSON.stringify({ fim, titulos }));
-    return `${primeira} → ${titulos.length} paradas: ${titulos.join(" / ")}`;
+    const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone'), prompt: document.querySelector('#prompt').value, theme: document.documentElement.dataset.theme, skin: document.documentElement.dataset.skin || '', launch: document.querySelector('#launch').hidden, chip: document.querySelector('#chip-menu').hidden, hl: document.querySelectorAll('.tour-hl').length }");
+    const ok = fim.oculto && fim.pref === "1" && titulos.length === 8 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
+    const demos = viu.digitou && viu.conversa && viu.menu === 1 && viu.modelos >= 4 && viu.mapa === 6 && viu.custos === 7 && viu.temas?.length >= 3;
+    if (!ok || !demos) throw new Error(JSON.stringify({ fim, antes, viu, titulos }));
+    return `${primeira} → ${titulos.length} paradas; caixa "${viu.digitou}"; conversa na prévia; menu e ${viu.modelos} modelos abertos; mapa ${viu.mapa} favos; ${viu.custos} colunas; temas ${viu.temas.join(", ")}; tela restaurada`;
   });
 
   await check("configurações em linguagem de uso", async () => {
@@ -939,16 +957,17 @@ try {
     return `mel ${mel.body} ${mel.accent} · noite ${noite.body} ${noite.accent} · volta para "${antes}"`;
   });
 
-  await check("cartões da tela inicial: sugestões do agente viram conversa com um clique", async () => {
-    const w = await invokeAsync("plugin_write", { file: "agents/vagas.md", text: "---\nname: vagas\ndescription: Acha vagas\nsugestoes: Vagas de hoje | Vagas remotas\n---\nVocê acha vagas." });
+  await check("tela inicial sem cartões; conversa com um agente novo pela barra", async () => {
+    const w = await invokeAsync("plugin_write", { file: "agents/vagas.md", text: "---\nname: vagas\ndescription: Acha vagas\n---\nVocê acha vagas." });
     if (!w.ok) throw new Error(JSON.stringify(w));
     await novaConversa();
-    const cards = await until("cartões", () => js("const c = [...document.querySelectorAll('#home-cards .home-card')]; return c.some(x => x.textContent.includes('Vagas de hoje')) ? c.map(x => x.textContent.trim().replace(/\\s+/g, ' ')) : null"));
-    await shot("28-cartoes");
-    await js("[...document.querySelectorAll('#home-cards .home-card')].find(x => x.textContent.includes('Vagas de hoje')).click(); return 1");
+    await until("vagas na barra", () => js("return document.querySelector('#mine [data-agent=\"vagas\"]') ? 1 : null"));
+    const cartoes = await js("return document.querySelectorAll('#home-cards, .home-card').length");
+    await js("document.querySelector('#mine [data-agent=\"vagas\"]').click(); return 1");
+    await typeAndSend("Vagas de hoje");
     const r = await until("conversa", () => js("const u = [...document.querySelectorAll('#chat-log .thread .msg-user')].pop(); return document.querySelector('#home').classList.contains('chatting') && u ? { pill: document.querySelector('#pill-name').textContent, msg: u.textContent } : null"));
-    if (r.pill !== "vagas" || r.msg !== "Vagas de hoje") throw new Error(JSON.stringify(r));
-    return `${cards.length} cartões (${cards.join(" | ").slice(0, 120)}) → ${r.pill}: "${r.msg}"`;
+    if (cartoes !== 0 || r.pill !== "vagas" || r.msg !== "Vagas de hoje") throw new Error(JSON.stringify({ cartoes, r }));
+    return `nenhum cartão; ${r.pill}: "${r.msg}"`;
   });
 
   await check("memória: o agente propõe, o cartão pergunta, Lembrar grava e o próximo prompt inclui", async () => {
@@ -1006,13 +1025,12 @@ try {
     const reply = await until("resposta", async () => ((await lastReply()) ?? "").includes("persist=") ? lastReply() : null);
     await until("terminou", () => js("return document.querySelector('#send').dataset.mode === 'send' ? 1 : null"));
     await sleep(800);
-    const cartoes = await js("const c = document.querySelector('#home-cards'); return c.hidden || getComputedStyle(c).display === 'none' ? 'ocultos' : 'visíveis'");
     const badge = await js("return { privada: !document.querySelector('#chat-private').hidden, exportar: document.querySelector('#chat-export').disabled }");
     await shot("31-privado");
     const [h1, c1] = [hist(), custos()];
     await novaConversa();
     const depois = await js("return document.querySelector('#private-chip').getAttribute('aria-pressed')");
-    if (cartoes !== "ocultos" || pressed !== "true" || !reply.includes("persist=nao") || !badge.privada || !badge.exportar || h1 !== h0 || c1 !== c0 || depois !== "false") throw new Error(JSON.stringify({ cartoes, pressed, reply: reply.slice(-80), badge, h0, h1, c0, c1, depois }));
+    if (pressed !== "true" || !reply.includes("persist=nao") || !badge.privada || !badge.exportar || h1 !== h0 || c1 !== c0 || depois !== "false") throw new Error(JSON.stringify({ pressed, reply: reply.slice(-80), badge, h0, h1, c0, c1, depois }));
     return `persist=nao; Histórico ${h0}→${h1}; custos ${c0}→${c1}; selo "Privada"; próxima conversa volta a normal`;
   });
 
