@@ -1,7 +1,7 @@
 //! Editor de agentes: ler e gravar os arquivos do plugin do usuário pela
 //! interface. Só caminhos conhecidos do formato do plugin:
 //! `agents/<nome>.md`, `skills/<nome>/SKILL.md`, `permissoes/<nome>.json`,
-//! `permissoes.json` e `CLAUDE.md`. Nada fora da pasta configurada.
+//! `permissoes.json`, `CLAUDE.md` e `memoria/<nome>.md`. Nada fora da pasta configurada.
 //!
 //! Ao gravar: confere o arquivo (erro impede gravar; aviso só informa),
 //! guarda a versão anterior em `<dados>/backups/agentes/<data-hora>/` e grava
@@ -26,6 +26,7 @@ enum Item {
     Skill(String),
     Permissions(Option<String>),
     Rules,
+    Memory(String),
 }
 
 fn parse_rel(rel: &str) -> Option<Item> {
@@ -36,6 +37,7 @@ fn parse_rel(rel: &str) -> Option<Item> {
         ["permissoes", f] => f.strip_suffix(".json").filter(|n| valid_name(n)).map(|n| Item::Permissions(Some(n.into()))),
         ["permissoes.json"] => Some(Item::Permissions(None)),
         ["CLAUDE.md"] => Some(Item::Rules),
+        ["memoria", f] => f.strip_suffix(".md").filter(|n| valid_name(n)).map(|n| Item::Memory(n.into())),
         _ => None,
     }
 }
@@ -99,6 +101,11 @@ fn check(dir: &Path, item: &Item, text: &str) -> Result<Vec<String>, String> {
             }
         }
         Item::Rules => {}
+        Item::Memory(name) => {
+            if !dir.join("agents").join(format!("{name}.md")).is_file() {
+                return Err(format!("não existe o agente {name} para esta memória"));
+            }
+        }
     }
     Ok(avisos)
 }
@@ -147,6 +154,7 @@ pub fn files(dir: &Path) -> Value {
                 "skills": def.skills,
                 "file": format!("agents/{name}.md"),
                 "permissions": perm.is_file().then(|| format!("permissoes/{name}.json")),
+                "memory": format!("memoria/{name}.md"),
             }));
         }
     }
@@ -180,7 +188,7 @@ pub fn read(dir: &Path, rel: &str) -> Result<String, String> {
     if !path.is_file() {
         // CLAUDE.md e permissoes.json podem ainda não existir: abre vazio.
         return match parse_rel(rel) {
-            Some(Item::Rules) => Ok(String::new()),
+            Some(Item::Rules | Item::Memory(_)) => Ok(String::new()),
             _ => Err(format!("{} não existe", path.display())),
         };
     }
@@ -193,6 +201,11 @@ pub fn read(dir: &Path, rel: &str) -> Result<String, String> {
 
 /// Grava o arquivo depois de conferir; devolve os avisos e o backup.
 pub fn write(dir: &Path, rel: &str, text: &str) -> Result<Value, String> {
+    write_with(dir, rel, text, &backup_root()?)
+}
+
+/// [`write`] com a pasta dos backups escolhida (os testes usam uma temporária).
+pub(crate) fn write_with(dir: &Path, rel: &str, text: &str, backups: &Path) -> Result<Value, String> {
     let item = parse_rel(rel).ok_or_else(|| format!("arquivo fora do formato do plugin: {rel}"))?;
     let path = path_of(dir, rel)?;
     // Arquivos de skill e permissões novos só nascem pelos botões de criar.
@@ -202,7 +215,7 @@ pub fn write(dir: &Path, rel: &str, text: &str) -> Result<Value, String> {
     let text = text.replace("\r\n", "\n");
     let avisos = check(dir, &item, &text)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
-    let saved = backup(&path, rel, &backup_root()?, &stamp)?;
+    let saved = backup(&path, rel, backups, &stamp)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -220,6 +233,52 @@ fn yaml_line(s: &str) -> String {
     format!("\"{}\"", one.replace('"', "'"))
 }
 
+/// Modelo de agente explicado linha a linha: comentários `#` no cabeçalho
+/// (o YAML ignora) e `<!-- -->` no corpo. `suggestions` vazio deixa a linha
+/// `sugestoes:` comentada, com um exemplo.
+pub fn agent_template(name: &str, description: &str, suggestions: &[&str]) -> String {
+    let sugestoes = if suggestions.is_empty() {
+        "# sugestoes: Primeiro pedido de exemplo | Segundo pedido".to_string()
+    } else {
+        format!("sugestoes: {}", suggestions.join(" | "))
+    };
+    format!(
+        "---\n\
+# Cabeçalho: o Claude Code lê estas linhas para saber quem é o agente.\n\
+# name: o nome do agente. Tem de ser igual ao nome do arquivo (sem o .md).\n\
+name: {name}\n\
+# description: QUANDO usar este agente. Quem delega tarefas lê isto para escolher.\n\
+description: {desc}\n\
+# sugestoes: pedidos prontos que viram cartões na tela inicial do Colmeia (separe com |).\n\
+{sugestoes}\n\
+# skills: roteiros passo a passo que o agente segue (pastas em skills/). Tire o # para usar.\n\
+# skills: nome-da-skill\n\
+---\n\
+\n\
+<!-- Daqui para baixo é o jeito de ser do agente: ele segue este texto em toda conversa.\n\
+     Escreva como se explicasse o trabalho a uma pessoa. Estes comentários podem ser apagados. -->\n\
+\n\
+# Quem você é\n\
+Você é o agente {name}. {quem}\n\
+\n\
+<!-- O que ele faz: a tarefa principal, em poucas linhas. -->\n\
+## O que você faz\n\
+- Descreva aqui a tarefa principal.\n\
+\n\
+<!-- Como ele faz: passos, fontes que pode usar e o formato da resposta. -->\n\
+## Como você faz\n\
+1. Entenda o pedido; se faltar algo importante, pergunte antes de começar.\n\
+2. Responda em português, direto ao ponto, com listas quando ajudar a ler.\n\
+\n\
+<!-- Limites: o que ele nunca faz. Evita surpresas. -->\n\
+## O que você nunca faz\n\
+- Nunca apaga nem altera arquivos sem perguntar antes.\n\
+- Nunca inventa informação: se não souber, diga que não sabe.\n",
+        desc = yaml_line(description),
+        quem = if description.trim().is_empty() { "Descreva aqui o seu papel.".to_string() } else { description.split_whitespace().collect::<Vec<_>>().join(" ") },
+    )
+}
+
 /// Agente novo com um modelo de arquivo. Sem `permissoes.json` na raiz, cria
 /// `permissoes/<nome>.json` vazio (tudo pede permissão): sem arquivo de
 /// permissões o agente não abre.
@@ -231,11 +290,7 @@ pub fn create_agent(dir: &Path, name: &str, description: &str) -> Result<Value, 
     if path.exists() {
         return Err(format!("já existe um agente {name}"));
     }
-    let text = format!(
-        "---\nname: {name}\ndescription: {}\n---\n\nVocê é o agente {name}. Descreva aqui o papel dele: o que faz, como faz e o que nunca faz.\n\n\
-<!-- Para usar uma skill, acrescente no cabeçalho a linha: skills: nome-da-skill -->\n",
-        yaml_line(description)
-    );
+    let text = agent_template(name, description, &[]);
     fs::create_dir_all(dir.join("agents")).map_err(|e| e.to_string())?;
     session::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut perm = None;

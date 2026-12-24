@@ -1,3 +1,9 @@
+import { type HiveData, type HiveState, favos, hiveSummary, paintGrowth, paintHive } from "./colmeia_viva";
+import { maybeWelcome, openWelcome, wireWelcome } from "./boas_vindas";
+import { startTour, wireTour } from "./tour";
+import { prefs } from "./prefs";
+import { openTeach, wireTeach } from "./ensinar";
+import { askSensitive, findSensitive, redact } from "./sensiveis";
 import { openCosts, wireCosts } from "./custos";
 import { openEditor, wireEditor } from "./editor";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,7 +18,7 @@ import { Attachments, guardDrops, hasFiles, imagesOf } from "./images";
 import { Notifier } from "./notify";
 import type { Kind, PaneView, Status } from "./pane";
 import { progress, statusLabel } from "./status";
-import { currentTheme, onThemeChange, setTheme, type Theme } from "./theme";
+import { chosenSkin, currentTheme, onThemeChange, setTheme, type Skin, type Theme, toggleTheme } from "./theme";
 import { MAX_PANES, Workspace } from "./workspace";
 
 interface ShellInfo {
@@ -32,24 +38,6 @@ function basename(path: string): string {
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
-
-// Preferências da interface: perder isso não quebra nada.
-const prefs = {
-  get(key: string): string | null {
-    try {
-      return localStorage.getItem(`colmeia.${key}`);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string): void {
-    try {
-      localStorage.setItem(`colmeia.${key}`, value);
-    } catch {
-      /* ignora */
-    }
-  },
-};
 
 /** Modelos e modos de permissão dos chips da caixa de mensagem. */
 const MODELS: { value: string | null; label: string; hint: string }[] = [
@@ -98,9 +86,11 @@ const state = {
   kind: (prefs.get("kind") === "shell" ? "shell" : "claude") as Kind,
   /** Agente escolhido na pílula da tela inicial; null é o Claude sem agente. */
   agent: prefs.get("agent") || null,
-  agents: [] as { name: string; description: string }[],
+  agents: [] as AgentInfo[],
   /** "Novo chat" mostra a tela inicial mesmo com painéis abertos. */
   homeView: false,
+  /** A próxima conversa nova é privada (vale só para ela). */
+  private: false,
   mcp: null as McpStatus | null,
   mcpBusy: false,
 };
@@ -352,9 +342,12 @@ function paintChatTools(): void {
   const cost = $("#chat-cost");
   cost.textContent = t.tokens || t.cost ? `${formatCost(t.cost)} · ${formatTokens(t.tokens)} tokens` : "";
   cost.title = "Custo estimado desta conversa no Colmeia (preço da API; na assinatura Pro/Max não é cobrado à parte)";
-  $<HTMLButtonElement>("#chat-export").disabled = !t.session;
-  $<HTMLButtonElement>("#chat-term").disabled = !t.session;
+  const priv = !!t.info.private;
+  $("#chat-private").hidden = !priv;
+  $<HTMLButtonElement>("#chat-export").disabled = !t.session || priv;
+  $<HTMLButtonElement>("#chat-term").disabled = !t.session || priv;
   $<HTMLButtonElement>("#chat-close").disabled = !t.alive;
+  $("#chat-teach").hidden = !t.info.agent;
 }
 
 /** Nome de arquivo a partir do título: sem caracteres que o Windows recusa. */
@@ -435,6 +428,12 @@ function wireChatTools(): void {
   $("#chat-export").addEventListener("click", run(exportChat, "exportar"));
   $("#chat-term").addEventListener("click", run(chatToTerminal, "abrir no terminal"));
   $("#chat-close").addEventListener("click", run(closeChat, "encerrar"));
+  $("#chat-teach").addEventListener("click", () => {
+    const t = chat?.active;
+    const name = t?.info.agent?.split(":").pop();
+    if (t && name) openTeach(name, t.lastUser);
+  });
+  wireTeach((msg) => say(msg));
 }
 
 /** Vai à conversa do chat (clique na notificação, alerta da barra). */
@@ -466,6 +465,9 @@ function paintComposer(): void {
   paintChips();
   paintChatTools();
   const t = chat?.active;
+  const pc = $("#private-chip");
+  pc.hidden = !!t;
+  pc.setAttribute("aria-pressed", String(state.private));
   $("#pill-name").textContent = t ? t.name : (state.agent ?? "Claude");
   const busy = !!t && (t.state === "working" || t.state === "starting");
   $("#composer-hint").textContent = t
@@ -530,11 +532,229 @@ function paintHome(): void {
   $("#layouts").hidden = visible;
   const chatting = !!chat?.active;
   $("#home").classList.toggle("chatting", chatting);
+  if (!chatting) paintCards();
   const back = $("#home-back");
   back.hidden = n === 0 || chatting;
   back.textContent = `Voltar aos painéis (${n}) · Esc`;
   $("#new-chat").setAttribute("aria-current", String(visible));
   if (!visible) closeMenu();
+}
+
+/** Boas-vindas na abertura, sem cobrir outra janela (restaurar sessão). */
+function welcomeWhenFree(): void {
+  const open = document.querySelector<HTMLDialogElement>("dialog[open]");
+  if (open) open.addEventListener("close", welcomeWhenFree, { once: true });
+  else window.setTimeout(() => void maybeWelcome(), 400);
+}
+
+// --- Colmeia ao vivo ---------------------------------------------------------
+const shortAgent = (a: string | null | undefined) => (a ? a.split(":").pop()! : null);
+
+/** Estado de cada agente pelos painéis e conversas abertos com ele. */
+function hiveData(): HiveData {
+  const rank: Record<HiveState, number> = { off: 0, ready: 1, working: 2, needs_you: 3 };
+  const max = (a: HiveState, b: HiveState) => (rank[b] > rank[a] ? b : a);
+  const fromPane = (s: Status["state"]): HiveState => (s === "needs_you" ? "needs_you" : s === "working" || s === "starting" ? "working" : s === "exited" ? "off" : "ready");
+  const fromChat = (s: ChatState): HiveState => (s === "needs_you" ? "needs_you" : s === "working" || s === "starting" ? "working" : s === "exited" ? "off" : "ready");
+  let coordinator: HiveState = "off";
+  const agents = state.agents.map((a) => {
+    let st: HiveState = "off";
+    let delegated = false;
+    let open = 0;
+    for (const v of workspace.views()) {
+      if (v.kind !== "claude") continue;
+      if (shortAgent(v.agent) !== a.name) continue;
+      const s = fromPane(v.status.state);
+      if (s !== "off") open++;
+      st = max(st, s);
+      if (v.origin === "agent" && (s === "working" || s === "needs_you")) delegated = true;
+    }
+    for (const t of chat.all()) {
+      if (shortAgent(t.info.agent) !== a.name) continue;
+      const s = fromChat(t.state);
+      if (s !== "off") open++;
+      st = max(st, s);
+    }
+    return { name: a.name, description: a.description, state: st, delegated, open };
+  });
+  for (const v of workspace.views()) if (v.kind === "claude" && !v.agent) coordinator = max(coordinator, fromPane(v.status.state));
+  for (const t of chat.all()) if (!t.info.agent) coordinator = max(coordinator, fromChat(t.state));
+  return { coordinator, agents };
+}
+
+/** Clique num favo: vai ao que precisa de você, ao que trabalha, ou abre uma
+ * conversa nova com o agente. */
+function hivePick(agent: string | null): void {
+  $<HTMLDialogElement>("#hive").close();
+  const panes = workspace.views().filter((v) => v.kind === "claude" && shortAgent(v.agent) === agent);
+  const threads = chat.all().filter((t) => shortAgent(t.info.agent) === agent);
+  const order = ["needs_you", "working", "starting", "idle"];
+  const pane = [...panes].sort((a, b) => order.indexOf(a.status.state) - order.indexOf(b.status.state))[0];
+  const thread = [...threads].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))[0];
+  if (thread && (thread.state === "needs_you" || !pane || pane.status.state !== "needs_you")) return goToThread(thread);
+  if (pane) return goToPane(pane.id);
+  selectAgent(agent);
+  showHome(true);
+}
+
+function paintHiveIfOpen(): void {
+  const data = workspace && chat ? hiveData() : null;
+  if (!data) return;
+  const busy = data.agents.filter((a) => a.state === "working" || a.state === "needs_you").length;
+  $("#map-count").textContent = busy ? String(busy) : "";
+  $("#map-count").dataset.alert = String(data.agents.some((a) => a.state === "needs_you"));
+  if (!$<HTMLDialogElement>("#hive").open) return;
+  paintHive($("#hive-map"), data, hivePick);
+  $("#hive-summary").textContent = hiveSummary(data);
+}
+
+function wireHive(): void {
+  const dialog = $<HTMLDialogElement>("#hive");
+  $("#map-btn").addEventListener("click", () => {
+    closeMenu();
+    if (!dialog.open) dialog.showModal();
+    paintHiveIfOpen();
+  });
+  $("#hive-close").addEventListener("click", () => dialog.close());
+}
+
+/** Colmeia da tela inicial: favos novos acendem com animação. */
+function paintGrowthHome(): void {
+  const g = { agents: state.agents.length, conversations: history.length, favorites: history.filter((h) => h.pinned).length };
+  const total = favos(g).total;
+  const before = Number(prefs.get("favos") ?? total);
+  paintGrowth($("#growth"), g, Math.max(0, Math.min(19, total - before)));
+  prefs.set("favos", String(total));
+}
+
+// --- Ajuda e notificações (Configurações) ---------------------------------
+// --- Privado, ditado e lembrete de pausa ---------------------------------
+function wirePrivacyAndVoice(): void {
+  $("#private-chip").addEventListener("click", () => {
+    state.private = !state.private;
+    paintComposer();
+    say(state.private ? "A próxima conversa é privada: fora do Histórico e dos custos, e some ao fechar." : "Conversa normal de novo.");
+  });
+  const mic = $<HTMLButtonElement>("#mic");
+  // A digitação por voz (Win+H) é do Windows.
+  mic.hidden = !navigator.userAgent.includes("Windows");
+  mic.addEventListener("click", () => {
+    const p = $<HTMLTextAreaElement>("#prompt");
+    p.focus();
+    p.setSelectionRange(p.value.length, p.value.length);
+    invoke("voice_typing").catch((e) => say(`Ditado indisponível: ${e}`));
+  });
+}
+
+/** Lembrete de pausa: conta os minutos de uso ativo (teclado ou mouse no
+ * último minuto, com a janela visível). Cinco minutos sem uso contam como
+ * pausa e zeram a conta. */
+function wirePause(): void {
+  const sel = $<HTMLSelectElement>("#pause-select");
+  sel.value = prefs.get("pause") ?? "50";
+  sel.addEventListener("change", () => {
+    prefs.set("pause", sel.value);
+    active = 0;
+  });
+  let last = Date.now();
+  let active = 0;
+  let snoozeUntil = 0;
+  for (const ev of ["keydown", "pointerdown", "wheel"]) window.addEventListener(ev, () => (last = Date.now()), { passive: true, capture: true });
+  const note = $("#pause-note");
+  const hide = () => (note.hidden = true);
+  $("#pause-ok").addEventListener("click", () => {
+    active = 0;
+    hide();
+  });
+  $("#pause-later").addEventListener("click", () => {
+    snoozeUntil = Date.now() + 15 * 60_000;
+    hide();
+  });
+  const tick = () => {
+    const limit = Number(prefs.get("pause") ?? "50");
+    const idle = Date.now() - last;
+    if (idle >= 5 * 60_000) {
+      active = 0;
+      hide();
+      return;
+    }
+    if (document.visibilityState === "visible" && idle < 60_000) active++;
+    if (limit > 0 && active >= limit && Date.now() >= snoozeUntil && note.hidden) {
+      $("#pause-text").textContent = `Você está há ${active} minutos seguidos por aqui. Que tal esticar as pernas e beber uma água?`;
+      note.hidden = false;
+    }
+  };
+  setInterval(tick, 60_000);
+  // Para o teste: simula minutos de uso sem esperar.
+  (window as unknown as { __pauseTick?: (n: number) => void }).__pauseTick = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      last = Date.now();
+      tick();
+    }
+  };
+}
+
+function wireHelp(): void {
+  const settings = $<HTMLDialogElement>("#settings");
+  $("#help-welcome").addEventListener("click", () => {
+    settings.close();
+    void openWelcome();
+  });
+  $("#help-tour").addEventListener("click", () => {
+    settings.close();
+    showHome(true);
+    startTour();
+  });
+  for (const [id, key] of [["#pref-notify-needs", "notifyNeeds"], ["#pref-notify-done", "notifyDone"]] as const) {
+    const box = $<HTMLInputElement>(id);
+    box.checked = prefs.on(key);
+    box.addEventListener("change", () => prefs.set(key, box.checked ? "1" : "0"));
+  }
+}
+
+// --- Cartões da tela inicial ----------------------------------------------
+/** Até 4 cartões com pedidos prontos: os agentes mais usados primeiro, cada
+ * um com o primeiro pedido sugerido dele (ou a descrição). Sem agentes, um
+ * cartão para criar o primeiro. */
+function paintCards(): void {
+  const box = $("#home-cards");
+  const uses = new Map<string, number>();
+  for (const h of history) uses.set(h.name, (uses.get(h.name) ?? 0) + 1);
+  const agents = [...state.agents].sort((a, b) => (uses.get(b.name) ?? 0) - (uses.get(a.name) ?? 0) || a.name.localeCompare(b.name));
+  const cards: HTMLElement[] = [];
+  const card = (title: string, text: string, hint: string, run: () => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "home-card";
+    b.innerHTML = `<span class="home-card-ico">${icons.hexFilled}</span><span class="home-card-title"></span><span class="home-card-text"></span>`;
+    b.querySelector(".home-card-title")!.textContent = title;
+    b.querySelector(".home-card-text")!.textContent = text;
+    b.title = hint;
+    b.addEventListener("click", run);
+    return b;
+  };
+  // Um pedido por agente; se sobrar espaço, o segundo pedido dos primeiros.
+  const picks: { agent: AgentInfo; text: string | null }[] = agents.map((a) => ({ agent: a, text: a.suggestions?.[0] ?? null }));
+  for (const a of agents) for (const extra of (a.suggestions ?? []).slice(1)) picks.push({ agent: a, text: extra });
+  for (const p of picks.slice(0, 4)) {
+    const { agent, text } = p;
+    if (text) {
+      cards.push(card(text, agent.name, `Enviar "${text}" para ${agent.name}`, () => {
+        selectAgent(agent.name);
+        const t = $<HTMLTextAreaElement>("#prompt");
+        t.value = text;
+        growPrompt();
+        void sendPrompt();
+      }));
+    } else {
+      cards.push(card(agent.name, agent.description || "Converse com este agente", `Conversar com ${agent.name}`, () => selectAgent(agent.name)));
+    }
+  }
+  if (!agents.length) {
+    cards.push(card("Criar meu primeiro agente", "Um modelo explicado linha a linha", "Abrir as boas-vindas", () => void openWelcome()));
+  }
+  box.replaceChildren(...cards);
+  box.hidden = cards.length === 0;
 }
 
 function growPrompt(): void {
@@ -558,16 +778,24 @@ async function sendPrompt(): Promise<void> {
   const t = $<HTMLTextAreaElement>("#prompt");
   const send = $<HTMLButtonElement>("#send");
   if (send.disabled) return t.focus();
-  const text = t.value.trim();
+  let text = t.value.trim();
   slash.close();
   send.disabled = true;
   try {
     const images = await attachments.ready();
     if (!text && !images.length) return t.focus();
+    const found = findSensitive(text);
+    if (found.length) {
+      const choice = await askSensitive(found);
+      if (choice === "edit") return t.focus();
+      if (choice === "hide") text = redact(text, found);
+    }
     if (chat.active) await chat.send(text, images);
     else {
-      await chat.start(state.agent, state.cwd, text, images, { ...state.choices });
-      addRecent(state.cwd);
+      await chat.start(state.agent, state.cwd, text, images, { ...state.choices }, state.private);
+      // Pasta de conversa privada não entra nas recentes.
+      if (!state.private) addRecent(state.cwd);
+      state.private = false;
     }
     attachments.remove(images);
     t.value = "";
@@ -668,9 +896,16 @@ function wireHome(): void {
 }
 
 // --- Meus agentes ------------------------------------------------------
+interface AgentInfo {
+  name: string;
+  description: string;
+  /** Pedidos prontos (`sugestoes:` no cabeçalho do agente). */
+  suggestions?: string[];
+}
+
 interface MyAgents {
   dir: string | null;
-  agents?: { name: string; description: string }[];
+  agents?: AgentInfo[];
   error?: string;
   /** Problemas da pasta que não impedem abrir (raiz_plugin, permissões). */
   avisos?: string[];
@@ -712,6 +947,9 @@ async function renderMine(): Promise<void> {
   $("#mine").hidden = items.length === 0;
   paintMineSelection();
   renderLaunch();
+  paintCards();
+  paintGrowthHome();
+  paintHiveIfOpen();
   const note = $("#mine-note");
   const avisos = info.avisos ?? [];
   note.textContent = !info.dir
@@ -812,7 +1050,13 @@ function wireTheme(): void {
   };
   paint(currentTheme());
   onThemeChange(paint);
-  btn.addEventListener("click", () => setTheme(currentTheme() === "dark" ? "light" : "dark"));
+  btn.addEventListener("click", toggleTheme);
+  // Configurações › Aparência.
+  const select = $<HTMLSelectElement>("#theme-select");
+  const sync = () => (select.value = chosenSkin());
+  sync();
+  onThemeChange(sync);
+  select.addEventListener("change", () => setTheme(select.value === "system" ? null : (select.value as Skin)));
 }
 
 /** Grid vazio: quem aparece é a tela inicial (#home), por cima. */
@@ -891,6 +1135,8 @@ function refreshHistory(delay = 0): void {
       say(`Não foi possível ler o histórico: ${e}`);
     }
     paintHistory();
+    if (!chat?.active) paintCards();
+    paintGrowthHome();
   }, delay);
 }
 
@@ -1254,6 +1500,7 @@ function wireUpdate(): void {
 
 function onChange(): void {
   paintHome();
+  paintHiveIfOpen();
   paintComposer();
   renderAgents();
   renderConnect();
@@ -1306,6 +1553,34 @@ export async function runMain(): Promise<void> {
   wireChips();
   wireChatTools();
   wireHistorySearch();
+  wirePrivacyAndVoice();
+  wirePause();
+  wireTour();
+  wireWelcome({
+    say,
+    conversations: () => history.length,
+    openLogin: async () => {
+      await invoke("spawn_pane", { kind: "claude", shell: "", cwd: state.home, agent: null });
+      showHome(false);
+    },
+    pickAgentsDir,
+    openEditor: (file?: string) => void openEditor(file),
+    firstMessage: () => {
+      selectAgent(state.agents[0]?.name ?? null);
+      showHome(true);
+      const t = $<HTMLTextAreaElement>("#prompt");
+      t.value = "Olá! O que você sabe fazer?";
+      growPrompt();
+      t.focus();
+      say("Sua primeira mensagem está pronta: é só dar Enter.");
+    },
+    startTour: () => {
+      showHome(true);
+      startTour();
+    },
+  });
+  wireHelp();
+  wireHive();
   wireCosts();
   wireEditor(say);
   $("#costs-btn").addEventListener("click", () => {
@@ -1372,7 +1647,8 @@ export async function runMain(): Promise<void> {
   onChange();
   showHome(workspace.count === 0);
   void refreshMcp();
-  if (workspace.count === 0) void offerRestore();
+  if (workspace.count === 0) void offerRestore().finally(welcomeWhenFree);
+  else welcomeWhenFree();
 }
 
 // --- Sessão anterior ----------------------------------------------------

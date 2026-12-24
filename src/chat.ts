@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { icons } from "./icons";
 import { type ChatImage, thumb } from "./images";
 import { copyCodeClick, decorateCode, editDiff } from "./render";
 
@@ -14,6 +15,8 @@ export interface ChatInfo {
   agent: string | null;
   name: string;
   cwd: string;
+  /** Privada: fora do Histórico e dos custos, sem transcript gravado. */
+  private?: boolean;
 }
 
 export type ChatState = "starting" | "working" | "needs_you" | "idle" | "exited";
@@ -76,6 +79,20 @@ function paintMd(node: HTMLElement, text: string, final = true): HTMLElement {
   node.innerHTML = md(text);
   decorateCode(node, final);
   return node;
+}
+
+/** Linhas `MEMORIA: ...` que o agente usa para propor o que lembrar. */
+const MEMORY_LINE = /^[ \t]*\**MEM[OÓ]RIA\**:[ \t]*(.+?)[ \t]*$/gim;
+
+/** Texto sem as linhas de memória, e os fatos propostos nelas. */
+export function splitMemory(text: string): { body: string; facts: string[] } {
+  const facts: string[] = [];
+  const body = text.replace(MEMORY_LINE, (_, f: string) => {
+    const fact = f.replace(/^[`*"]+|[`*"]+$/g, "").trim();
+    if (fact && !facts.includes(fact)) facts.push(fact);
+    return "";
+  });
+  return { body: body.replace(/\n{3,}/g, "\n\n").trimEnd(), facts };
 }
 
 /** Linhas de texto de um subagente mostradas por mensagem. */
@@ -164,6 +181,8 @@ export class Thread {
   idleSince = 0;
   /** Primeira mensagem, para avisos e exportação. */
   title = "";
+  /** Última mensagem do usuário (o "ensinar ao agente" parte dela). */
+  lastUser = "";
   private live: { el: HTMLElement; text: string; frame: number } | null = null;
   private readonly tools = new Map<string, HTMLElement>();
   /** Ferramentas chamadas por subagentes: id → linha dentro do subagente. */
@@ -226,6 +245,7 @@ export class Thread {
 
   userBubble(text: string, images: ChatImage[] = []): void {
     if (!this.title) this.title = text.trim().split("\n")[0].slice(0, 90) || (images.length ? "Imagem" : "");
+    if (text.trim()) this.lastUser = text.trim();
     const b = el("div", "msg-user");
     b.textContent = text;
     if (images.length) {
@@ -252,16 +272,45 @@ export class Thread {
     this.append(n);
   }
 
-  private text(text: string): void {
-    if (!text.trim()) return;
+  private text(raw: string): void {
+    const { body: text, facts } = splitMemory(raw);
+    if (!text.trim() && !facts.length) return;
     if (this.live) {
       cancelAnimationFrame(this.live.frame);
-      paintMd(this.live.el, text);
+      if (text.trim()) paintMd(this.live.el, text);
+      else this.live.el.remove();
       this.live = null;
       this.paintTyping();
-      return;
+    } else if (text.trim()) {
+      this.append(paintMd(el("div", "msg-assistant"), text));
     }
-    this.append(paintMd(el("div", "msg-assistant"), text));
+    for (const f of facts) this.memoryCard(f);
+  }
+
+  /** "Lembrar isto?": o fato só entra na memória do agente se o usuário aprovar. */
+  private memoryCard(fact: string): void {
+    const agent = this.info.agent?.split(":").pop();
+    if (!agent) return;
+    const card = el("div", "memory-card");
+    card.innerHTML = `<span class="ico">${icons.brain}</span><div class="memory-text"><b>Lembrar isto nas próximas conversas?</b><span></span></div><div class="memory-acts"><button type="button" class="btn">Agora não</button><button type="button" class="btn primary">Lembrar</button></div>`;
+    card.querySelector(".memory-text span")!.textContent = fact;
+    const [no, yes] = card.querySelectorAll<HTMLButtonElement>("button");
+    const done = (msg: string, ok = true) => {
+      card.dataset.done = ok ? "yes" : "no";
+      card.querySelector(".memory-acts")!.replaceChildren(Object.assign(el("span", "memory-done"), { textContent: msg }));
+    };
+    no.addEventListener("click", () => done("Não guardado", false));
+    yes.addEventListener("click", async () => {
+      yes.disabled = no.disabled = true;
+      try {
+        const r = await invoke<{ added: boolean }>("memory_add", { agent, fact });
+        done(r.added ? `Guardado na memória do ${agent}` : "Já estava na memória");
+      } catch (e) {
+        yes.disabled = no.disabled = false;
+        this.notice(`Não foi possível guardar: ${e}`, "error");
+      }
+    });
+    this.append(card);
   }
 
   private thinking(text: string): void {
@@ -428,7 +477,7 @@ export class Thread {
       live.text += e.delta.text ?? "";
       cancelAnimationFrame(live.frame);
       live.frame = requestAnimationFrame(() => {
-        paintMd(live.el, live.text, false);
+        paintMd(live.el, splitMemory(live.text).body, false);
         this.scrollIfNear();
       });
     }
@@ -769,8 +818,8 @@ export class ChatManager {
   }
 
   /** Conversa nova com a primeira mensagem. */
-  async start(agent: string | null, cwd: string, text: string, images: ChatImage[] = [], choices: Choices = { model: null, mode: "default" }): Promise<Thread> {
-    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text, images, model: choices.model, permissionMode: choices.mode });
+  async start(agent: string | null, cwd: string, text: string, images: ChatImage[] = [], choices: Choices = { model: null, mode: "default" }, priv = false): Promise<Thread> {
+    const info = await invoke<ChatInfo>("chat_start", { agent, cwd, prompt: text, images, model: choices.model, permissionMode: choices.mode, private: priv });
     const t = new Thread(info, this);
     t.choices = { ...choices };
     // Balão e estado antes dos eventos guardados: a resposta vem depois.
@@ -785,7 +834,11 @@ export class ChatManager {
   async send(text: string, images: ChatImage[] = []): Promise<void> {
     const t = this.active;
     if (!t) return;
-    if (t.state === "exited") await this.revive(t);
+    if (t.state === "exited") {
+      // Sem transcript gravado não há o que retomar.
+      if (t.info.private) throw new Error("a conversa privada terminou e não fica guardada; comece outra em Novo chat");
+      await this.revive(t);
+    }
     // Antes do envio: a resposta (até um pedido de permissão) pode chegar
     // antes de `chat_send` voltar, e o estado dela vale mais.
     const prev = t.state;
@@ -872,7 +925,8 @@ export class ChatManager {
   private async sweep(): Promise<void> {
     const now = Date.now();
     for (const t of [...this.threads.values()]) {
-      if (t !== this.active && t.state === "idle" && now - t.idleSince > IDLE_CLOSE_MS) await this.close(t).catch(() => undefined);
+      // A privada não reabre depois: fica aberta enquanto o app estiver.
+      if (t !== this.active && !t.info.private && t.state === "idle" && now - t.idleSince > IDLE_CLOSE_MS) await this.close(t).catch(() => undefined);
     }
   }
 }

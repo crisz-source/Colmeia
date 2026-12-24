@@ -56,6 +56,17 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/notificacao.rs` | notificação do sistema; no Windows o toast sai direto (`tauri-winrt-notification`) para o clique trazer a janela e mandar `notification-click` com o destino |
 | `src/render.ts` | blocos de código (linguagem, Copiar, highlight.js) e diff por linhas (LCS) das edições |
 | `src/custos.ts`, `src/editor.ts` | janelas Custos (gráfico SVG de colunas e tabelas) e Editar agentes |
+| `src-tauri/src/boas_vindas.rs`, `src/boas_vindas.ts`, `src/tour.ts` | boas-vindas: `claude --version` e `claude auth status` (JSON `loggedIn`), pasta dos agentes e MCP num só `setup_status`; `create_agents_dir` monta uma pasta nova com o primeiro agente; o tour com a abelha |
+| `src-tauri/src/aprender.rs`, `src/ensinar.ts` | memória (`memoria/<agente>.md`, linha `MEMORIA:` proposta pelo agente, gravada só com aprovação; entra no prompt pelo `Catalog::prompt`) e "Ensinar ao agente" (correção → regra por `claude -p --model haiku --tools ""`, diff, `plugin_write`) |
+| `src/colmeia_viva.ts` | mapa da colmeia (SVG de favos: estado de cada agente pelos painéis e conversas, linhas para os abertos pelo MCP) e a colmeia da tela inicial que cresce com o uso |
+| `src/sensiveis.ts` | detector de dados sensíveis antes do envio (CPF com dígitos conferidos, chaves e tokens conhecidos, `senha:`); ocultar troca por `[tipo oculto]` |
+| `src/theme.ts` | tema: base clara/escura (`data-theme`) e as peles mel e noite (`data-skin`), com a paleta do terminal de cada uma |
+
+Conversa privada: `chat_start` com `private: true` passa
+`--no-session-persistence` ao `claude` (nenhum transcript em
+`~/.claude/projects`) e o leitor do chat não grava Histórico nem
+`custos.jsonl`. Ditado: o comando `voice_typing` manda Win+H com
+`SendInput` (só Windows) depois que a interface põe o foco na caixa.
 
 ## O que é "oferecer ferramentas e repassar chamadas"
 

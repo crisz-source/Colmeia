@@ -89,6 +89,9 @@ pub struct ChatInfo {
     pub agent: Option<String>,
     pub name: String,
     pub cwd: PathBuf,
+    /// Conversa privada: fora do Histórico e dos custos, e o Claude Code não
+    /// grava o transcript (`--no-session-persistence`).
+    pub private: bool,
 }
 
 pub struct StartRequest {
@@ -101,6 +104,7 @@ pub struct StartRequest {
     pub model: Option<String>,
     /// Modo de permissão (`plan`, `acceptEdits`...); None = o padrão.
     pub permission_mode: Option<String>,
+    pub private: bool,
 }
 
 /// Modos de permissão que a interface oferece. O Claude Code aceita também
@@ -289,6 +293,10 @@ impl Chats {
         imagens::validate(&req.images)?;
         let (model, mode) = check_choices(req.model, req.permission_mode)?;
         let (mut cmd, program, agent) = chat_process(req.agent.as_deref(), &req.cwd, req.resume.as_deref(), model.as_deref(), mode.as_deref())?;
+        let private = req.private && req.resume.is_none();
+        if private {
+            cmd.arg("--no-session-persistence");
+        }
         let mut child = cmd.spawn().map_err(|e| format!("não foi possível abrir {}: {e}", program.display()))?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or("sem stdout")?;
@@ -296,7 +304,7 @@ impl Chats {
 
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let name = agent.as_deref().and_then(|a| a.rsplit(':').next()).unwrap_or("Claude").to_string();
-        let info = ChatInfo { id, agent: agent.clone(), name, cwd: req.cwd.clone() };
+        let info = ChatInfo { id, agent: agent.clone(), name, cwd: req.cwd.clone(), private };
         let chat = Chat { stdin: Arc::new(Mutex::new(stdin)), child: Arc::new(Mutex::new(child)) };
 
         let text = req.prompt.map(|p| p.trim().to_string()).unwrap_or_default();
@@ -332,7 +340,7 @@ impl Chats {
             let cwd = req.cwd.clone();
             std::thread::spawn(move || {
                 let mut recorded = req.resume.clone();
-                if let Some(s) = &recorded {
+                if let (Some(s), false) = (&recorded, private) {
                     crate::historico::record(s, &agent, &cwd, None);
                 }
                 // Para o painel de custos: modelo do último init e o custo
@@ -347,13 +355,13 @@ impl Chats {
                         if let Some(m) = ev["model"].as_str() {
                             model = m.to_string();
                         }
-                        if let Some(s) = ev["session_id"].as_str().filter(|s| recorded.as_deref() != Some(*s)) {
+                        if let Some(s) = ev["session_id"].as_str().filter(|s| !private && recorded.as_deref() != Some(*s)) {
                             crate::historico::record(s, &agent, &cwd, task.as_deref());
                             recorded = Some(s.to_string());
                             let _ = handle.emit("history-changed", ());
                         }
                     }
-                    if kind == "result" {
+                    if kind == "result" && !private {
                         let session = recorded.clone().or_else(|| ev["session_id"].as_str().map(str::to_owned)).unwrap_or_default();
                         let (turn, total) = crate::custos::from_result(&ev, total_cost, crate::session::now(), &session, &agent, &model);
                         total_cost = total;

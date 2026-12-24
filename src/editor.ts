@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 interface Files {
   dir: string;
-  agents: { name: string; description: string; skills: string[]; file: string; permissions: string | null }[];
+  agents: { name: string; description: string; skills: string[]; file: string; permissions: string | null; memory?: string }[];
   skills: { name: string; description: string; file: string }[];
   rules: boolean;
   permissions_root: boolean;
@@ -86,6 +86,7 @@ function paintList(): void {
   for (const a of files.agents) {
     parts.push(item(a.name, a.file, a.description));
     if (a.permissions) parts.push(item("permissões", a.permissions, "", true));
+    if (a.memory) parts.push(item("memória", a.memory, "o que ele sabe sobre você", true));
   }
   if (!files.agents.length) parts.push(heading("nenhum ainda"));
   parts.push(heading("Skills"));
@@ -199,12 +200,13 @@ async function create(): Promise<void> {
   }
 }
 
-export async function openEditor(): Promise<void> {
+export async function openEditor(file?: string): Promise<void> {
   const dialog = $<HTMLDialogElement>("#agent-editor");
   if (!dialog.open) dialog.showModal();
   status([]);
   await refresh();
   if (!files) return;
+  if (file) return load(file);
   if (!current) {
     const first = files.agents[0]?.file ?? files.skills[0]?.file ?? "CLAUDE.md";
     await load(first);

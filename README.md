@@ -162,7 +162,21 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
 
 ## Usar o Colmeia
 
-1. **Novo chat** ou um agente em **Agentes** (barra esquerda) → escreva na
+**Primeira vez:** o Colmeia abre as **boas-vindas** em três passos, cada um
+com ✓ ou com o que falta e um botão para resolver: (1) o Claude Code
+instalado e com a conta conectada, (2) a pasta dos seus agentes (**Criar
+minha colmeia** monta uma pasta nova com um primeiro agente explicado linha a
+linha) e (3) a primeira mensagem. No fim, um **tour** de um minuto com uma
+abelha que passa pelos pontos da tela (setas do teclado; Esc sai). As duas
+coisas voltam por Configurações → Ajuda. As boas-vindas reaparecem sozinhas
+se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
+
+1. **Tela inicial:** até quatro **cartões** com pedidos prontos dos seus
+   agentes mais usados; um clique começa a conversa. Os pedidos vêm da linha
+   opcional `sugestoes:` do agente (veja *Criar os seus agentes*). Acima, a
+   **sua colmeia**: ganha favos conforme você cria agentes, conversa e
+   favorita (passe o mouse para ver a conta).
+2. **Novo chat** ou um agente em **Agentes** (barra esquerda) → escreva na
    caixa e dê Enter. A conversa é um chat, como no Claude Code desktop: a
    resposta chega ao vivo em markdown, as ferramentas aparecem em linhas que
    abrem, e os pedidos de permissão ficam acima da caixa (**Negar**,
@@ -172,27 +186,39 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
      colorido, no pedido de permissão e na linha da ferramenta.
    - Quando o Claude delega a um subagente, a linha dele mostra o passo
      atual ao vivo, quantas ferramentas usou e cada uma delas.
-2. **"/"** no começo da caixa lista as skills e os comandos do agente;
+3. **"/"** no começo da caixa lista as skills e os comandos do agente;
    "/les" filtra os que começam assim. ↑/↓ escolhem, Enter ou Tab completam.
-3. **Na linha de baixo da caixa:**
+4. **Na linha de baixo da caixa:**
    - **pasta** (📁): onde as conversas e os painéis novos abrem, com as
      pastas recentes e "Escolher pasta…". Numa conversa aberta mostra a
      pasta dela;
    - **modelo** (Padrão, Opus, Sonnet, Haiku) e **permissões** (Pede
      permissão, Plano, Aceitar edições, Automático). Trocar no meio da
      conversa vale a partir da próxima resposta. Painéis novos do Claude
-     também abrem com essa escolha.
-4. **Custo:** depois de cada resposta, uma linha com a duração, os tokens e o
+     também abrem com essa escolha;
+   - **Privado**: a próxima conversa não entra no Histórico nem nos Custos,
+     e o Claude Code não grava o conteúdo (`--no-session-persistence`).
+     Some ao fechar e não dá para retomar; vale só para aquela conversa;
+   - **microfone** (Windows): abre a digitação por voz do Windows (Win+H) na
+     caixa. Na primeira vez o Windows pode pedir para ligar o
+     reconhecimento de voz online.
+   - Antes de enviar, o Colmeia procura **dados sensíveis** na mensagem (CPF
+     válido, `senha: ...`, chaves e tokens da Anthropic, OpenAI, GitHub,
+     AWS, Google, Slack, JWT e chaves privadas). Achando, mostra o que
+     encontrou mascarado e pergunta: **Ocultar e enviar** (troca por
+     `[CPF oculto]`...), **Enviar assim mesmo** ou **Voltar e editar**. A
+     checagem roda só no computador.
+5. **Custo:** depois de cada resposta, uma linha com a duração, os tokens e o
    custo estimado; ao lado da pílula, o total da conversa. É o preço da API:
    na assinatura Pro/Max não é cobrado à parte. **Custos** (rodapé da barra
    esquerda) soma as respostas do chat por dia, agente e modelo (7, 30, 90
    dias ou tudo), com gráfico e tabela. Painéis de terminal não entram (o
    Claude Code não informa custo neles).
-5. **Botões da conversa** (ao lado da pílula): **Exportar** em Markdown,
+6. **Botões da conversa** (ao lado da pílula): **Exportar** em Markdown,
    **Continuar no terminal** (`claude --resume` num painel) e **Encerrar**
    (fecha o Claude da conversa; ela fica no Histórico). Na aba de um painel
    do Claude, o botão de balão leva a conversa de volta ao chat.
-6. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
+7. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
    para ler de novo; o Claude só é aberto (`claude --resume`) quando você
    manda a próxima mensagem. Conversa parada há 10 minutos fora da tela tem
    o Claude fechado e volta sozinha no próximo envio. Passando o mouse:
@@ -200,17 +226,42 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
    limite de conversas), **✎ renomear** (vazio volta ao título automático)
    e **×** tirar. Grupos por data (Hoje, Ontem, Últimos 7 dias) e, com 6
    conversas ou mais, uma busca por título, agente ou pasta.
-7. **Avisos:** quando uma resposta termina numa conversa que não está na
+8. **O agente aprende com você** (as duas coisas só gravam com a sua
+    aprovação):
+    - **Memória:** quando você revela uma preferência duradoura ("prefiro
+      vagas remotas"), o agente propõe guardar e o chat mostra **Lembrar
+      isto nas próximas conversas?**. Aceitando, o fato vai para
+      `memoria/<agente>.md` na pasta dos agentes e entra no prompt do agente
+      nas próximas conversas. Para ver, editar ou apagar: **Editar agentes**
+      → *memória*, embaixo do agente.
+    - **Ensinar ao agente** (botão do cérebro ao lado da pílula, em conversas
+      com agente): escreva a correção ("não, eu quis dizer só Curitiba"); um
+      Claude rápido (Haiku, sem ferramentas) a reescreve como regra, você
+      ajusta se quiser, vê o diff do arquivo do agente e **Aprova**. A regra
+      entra na seção `## Regras aprendidas` do `agents/<agente>.md` (com
+      backup da versão anterior).
+9. **Colmeia ao vivo** (barra esquerda): um favo por agente, com o estado
+    em palavras (trabalhando, precisa de você, pronto, dormindo) e um "!"
+    quando ele espera você. Quando um Claude delega pelo MCP, linhas animadas
+    ligam o Claude do centro aos agentes que ele abriu. Clique num favo para
+    ir ao agente. O número ao lado do botão conta quem precisa de você.
+10. **Avisos:** quando uma resposta termina numa conversa que não está na
    tela, aparece um aviso no rodapé; com a janela sem foco, notificação do
    Windows. Clicar na notificação traz o Colmeia e abre o agente que espera
    você (ou a conversa que terminou).
-8. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
+11. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
    (1×1 a 4×4) aparecem com o grid. Os agentes que um Claude abre pelo MCP
    ficam em terminais. Quando algo *precisa de você*, clique em **Ir** no
    alerta da barra esquerda.
-9. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
+12. **Configurações** por assunto: *Conectar ao Claude Code*, *Onde ficam
+    meus agentes*, *Aparência* (seguir o sistema, claro, escuro, **mel** e
+    **noite na colmeia**; o botão do sol/lua no alto alterna entre os pares),
+    *Notificações* (ligar ou não cada aviso), *Bem-estar* (lembrete de pausa
+    depois de 30, 50 ou 90 minutos de uso ativo; cinco minutos parado contam
+    como pausa) e *Ajuda* (boas-vindas e tour).
+13. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
    como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
-10. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
+14. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
     com ele fechado, o Colmeia abre sozinho e a ferramenta segue.
 
 ---
@@ -342,7 +393,14 @@ estrutura é esta:
    - `description`: o que ele faz. É o que o Claude lê para escolher o agente.
    - `skills`: as skills dele (uma ou mais, separadas por vírgula).
    - `tools` / `disallowedTools`: ferramentas liberadas e bloqueadas.
-   - O texto depois do `---` é o papel e as regras do agente.
+   - `sugestoes` (opcional, do Colmeia): pedidos prontos que viram cartões
+     na tela inicial, separados por `|`. Ex.:
+     `sugestoes: Vagas de hoje | Vagas remotas em Curitiba` (até 6).
+   - O texto depois do `---` é o papel e as regras do agente. A seção
+     `## Regras aprendidas` é onde o **Ensinar ao agente** acrescenta regras.
+   - `memoria/<agente>.md` (opcional): o que o agente sabe sobre você, uma
+     linha por fato. Entra no prompt do agente; o chat acrescenta fatos
+     quando você aprova.
 
 4. `skills\revisao-terraform\SKILL.md`: o roteiro. O nome da pasta é o que
    vai em `skills:`.

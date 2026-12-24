@@ -11,6 +11,7 @@
 
       <nav class="nav" aria-label="Principal">
         <button type="button" class="nav-item" id="new-chat"><span class="ico" data-icon="chat"></span><span class="nav-label">Novo chat</span><kbd>Ctrl N</kbd></button>
+        <button type="button" class="nav-item" id="map-btn"><span class="ico" data-icon="map"></span><span class="nav-label">Colmeia ao vivo</span><span class="map-count" id="map-count"></span></button>
       </nav>
 
       <section class="restore" id="restore" hidden>
@@ -71,7 +72,9 @@
           </button>
           <button type="button" class="pill-btn" id="pill-settings" aria-label="Configurações" title="Configurações"><span class="ico" data-icon="gear"></span></button>
           <div class="chat-tools" id="chat-tools" role="group" aria-label="Esta conversa" hidden>
+            <span class="chat-private" id="chat-private" title="Conversa privada: fora do Histórico e dos custos; some ao fechar" hidden><span class="ico" data-icon="eyeOff"></span>Privada</span>
             <span class="chat-cost" id="chat-cost"></span>
+            <button type="button" class="pill-btn" id="chat-teach" aria-label="Ensinar ao agente" title="Ensinar ao agente: uma correção sua vira regra no arquivo dele" hidden><span class="ico" data-icon="brain"></span></button>
             <button type="button" class="pill-btn" id="chat-export" aria-label="Exportar em Markdown" title="Exportar a conversa em Markdown"><span class="ico" data-icon="download"></span></button>
             <button type="button" class="pill-btn" id="chat-term" aria-label="Continuar no terminal" title="Continuar a conversa num terminal"><span class="ico" data-icon="prompt"></span></button>
             <button type="button" class="pill-btn" id="chat-close" aria-label="Encerrar a conversa" title="Encerrar a conversa (fecha o Claude dela; ela continua no Histórico)"><span class="ico" data-icon="power"></span></button>
@@ -81,7 +84,9 @@
         </div>
         <div class="chat-log" id="chat-log" aria-live="polite"></div>
         <div class="home-center">
+          <div class="growth" id="growth" role="img" aria-label="Sua colmeia"></div>
           <h1 class="home-title">Como posso ajudar hoje?</h1>
+          <div class="home-cards" id="home-cards" aria-label="Pedidos sugeridos" hidden></div>
           <div class="chat-dock" id="chat-dock" aria-label="Pedidos de permissão" hidden></div>
           <form class="composer" id="composer">
             <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
@@ -94,7 +99,9 @@
               <button type="button" class="chip" id="cwd-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-ico" data-icon="folder"></span><span class="chip-label" id="cwd-label"></span></button>
               <button type="button" class="chip" id="model-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="model-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>
               <button type="button" class="chip" id="mode-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="mode-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>
+              <button type="button" class="chip" id="private-chip" aria-pressed="false" title="Conversa privada: não entra no Histórico nem nos custos, e o Claude Code não grava o conteúdo. Some ao fechar."><span class="chip-ico" data-icon="eyeOff"></span><span class="chip-label">Privado</span></button>
               <span class="composer-fill"></span>
+              <button type="button" class="attach-btn" id="mic" aria-label="Ditar por voz" title="Ditar por voz (digitação por voz do Windows, Win+H)"><span data-icon="mic"></span></button>
               <button type="submit" class="send" id="send" aria-label="Enviar" title="Enviar (Enter)"><span data-icon="arrowRight"></span></button>
             </div>
           </form>
@@ -104,10 +111,11 @@
       </section>
     </div>
 
-    <dialog class="about settings" id="settings">
+    <dialog class="about settings" id="settings" aria-labelledby="settings-title">
       <form method="dialog">
-        <h1>Configurações</h1>
-        <h2>Claude Code</h2>
+        <h1 id="settings-title">Configurações</h1>
+        <h2>Conectar ao Claude Code</h2>
+        <p class="set-note">Deixa um Claude do terminal (ou do Claude Code desktop) abrir os seus agentes aqui.</p>
         <div class="agent-card" id="connect-card">
           <span class="agent-mark" id="agent-mark"></span>
           <div class="agent-text">
@@ -116,11 +124,41 @@
           </div>
           <div class="connect-actions" id="connect-actions"></div>
         </div>
-        <h2>Pasta dos agentes</h2>
+        <h2>Onde ficam meus agentes</h2>
         <div class="set-row">
           <span class="set-path" id="mine-dir-path">nenhuma</span>
           <button type="button" class="btn" id="mine-edit-2">Editar agentes…</button>
           <button type="button" class="btn" id="mine-dir">Escolher pasta…</button>
+        </div>
+        <h2>Aparência</h2>
+        <div class="set-row">
+          <label class="set-label" for="theme-select">Tema</label>
+          <select class="set-select" id="theme-select">
+            <option value="system">Seguir o Windows</option>
+            <option value="light">Claro</option>
+            <option value="dark">Escuro</option>
+            <option value="mel">Mel</option>
+            <option value="noite">Noite na colmeia</option>
+          </select>
+        </div>
+        <h2>Notificações</h2>
+        <label class="set-check"><input type="checkbox" id="pref-notify-needs" /> Avisar quando um agente precisa de mim</label>
+        <label class="set-check"><input type="checkbox" id="pref-notify-done" /> Avisar quando uma resposta termina e eu estou em outra janela</label>
+        <h2>Bem-estar</h2>
+        <div class="set-row">
+          <label class="set-label" for="pause-select">Lembrete de pausa</label>
+          <select class="set-select" id="pause-select">
+            <option value="0">Desligado</option>
+            <option value="30">A cada 30 min de uso</option>
+            <option value="50">A cada 50 min de uso</option>
+            <option value="90">A cada 1 h 30 de uso</option>
+          </select>
+        </div>
+        <h2>Ajuda</h2>
+        <div class="set-row">
+          <span class="set-path">Primeiros passos e um passeio pela tela.</span>
+          <button type="button" class="btn" id="help-welcome">Boas-vindas</button>
+          <button type="button" class="btn" id="help-tour">Fazer o tour</button>
         </div>
         <h2>Sobre</h2>
         <div class="set-row">
@@ -129,6 +167,91 @@
         </div>
         <button type="submit" class="btn">Fechar</button>
       </form>
+    </dialog>
+
+    <dialog class="about sensitive" id="sensitive" aria-labelledby="sensitive-title">
+      <div class="dlg-head">
+        <span class="ico sensitive-ico" data-icon="eyeOff"></span>
+        <h1 id="sensitive-title">Isto parece dado sensível</h1>
+      </div>
+      <p>Antes de enviar, encontrei na mensagem:</p>
+      <ul id="sensitive-list"></ul>
+      <p class="h-note">Ocultar troca cada um por um aviso, como <code>[CPF oculto]</code>. Esta checagem roda só no seu computador.</p>
+      <div class="teach-row">
+        <button type="button" class="btn" id="sensitive-edit">Voltar e editar</button>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn" id="sensitive-send">Enviar assim mesmo</button>
+        <button type="button" class="btn primary" id="sensitive-hide">Ocultar e enviar</button>
+      </div>
+    </dialog>
+
+    <div class="pause-note" id="pause-note" role="status" hidden>
+      <span class="ico" data-icon="bee"></span>
+      <span id="pause-text"></span>
+      <button type="button" class="link" id="pause-ok">Vou dar uma pausa</button>
+      <button type="button" class="link" id="pause-later">Mais tarde</button>
+    </div>
+
+    <dialog class="about teach" id="teach" aria-labelledby="teach-title">
+      <div class="dlg-head">
+        <h1 id="teach-title">Ensinar ao <span id="teach-agent"></span></h1>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn" id="teach-close">Fechar</button>
+      </div>
+      <label class="teach-label" for="teach-text">O que ele deve fazer diferente daqui em diante?</label>
+      <textarea id="teach-text" rows="3" placeholder="Ex.: não, eu quis dizer só vagas em Curitiba"></textarea>
+      <div class="teach-row">
+        <span class="h-note" id="teach-status"></span>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn primary" id="teach-make">Transformar em regra</button>
+      </div>
+      <div id="teach-result" hidden>
+        <label class="teach-label" for="teach-rule">Regra (pode ajustar)</label>
+        <div class="teach-row">
+          <input id="teach-rule" type="text" spellcheck="true" />
+          <button type="button" class="btn" id="teach-redo" title="Mostrar o diff com a regra ajustada">Atualizar</button>
+        </div>
+        <p class="h-note">O que muda em <code id="teach-file"></code>:</p>
+        <div id="teach-diff"></div>
+        <div class="teach-row">
+          <div class="dlg-fill"></div>
+          <button type="button" class="btn primary" id="teach-save">Aprovar e gravar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="about hive" id="hive" aria-labelledby="hive-title">
+      <div class="dlg-head">
+        <h1 id="hive-title">Colmeia ao vivo</h1>
+        <span class="h-note" id="hive-summary"></span>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn" id="hive-close">Fechar</button>
+      </div>
+      <div class="hive-map" id="hive-map"></div>
+      <div class="hive-legend" aria-hidden="true">
+        <span data-state="working">trabalhando</span>
+        <span data-state="needs_you">precisa de você</span>
+        <span data-state="ready">pronto</span>
+        <span data-state="off">dormindo</span>
+        <span class="hive-legend-line">pedido por um Claude</span>
+      </div>
+      <p class="h-note hive-note">Clique num favo para ir ao agente: ao painel ou à conversa dele, ou a uma conversa nova.</p>
+    </dialog>
+
+    <dialog class="about welcome" id="welcome" aria-labelledby="welcome-title">
+      <div class="welcome-hero">
+        <span class="welcome-mark" id="welcome-mark"></span>
+        <div>
+          <h1 id="welcome-title">Bem-vindo à sua colmeia</h1>
+          <p class="welcome-sub">Três passos e seus agentes começam a trabalhar.</p>
+        </div>
+      </div>
+      <ol class="wsteps" id="welcome-steps"></ol>
+      <p class="h-note" id="welcome-ready"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn" id="welcome-skip">Agora não</button>
+        <button type="button" class="btn btn-accent" id="welcome-tour">Fazer o tour (1 min)</button>
+      </div>
     </dialog>
 
     <dialog class="about costs" id="costs" aria-labelledby="costs-title">
@@ -225,5 +348,19 @@
     </dialog>
 
     <script type="module" src="/src/main.ts"></script>
+    <div class="tour" id="tour" hidden>
+      <div class="tour-spot" id="tour-spot"></div>
+      <div class="tour-bee" id="tour-bee"></div>
+      <div class="tour-bubble" id="tour-bubble" role="dialog" aria-labelledby="tour-title" aria-describedby="tour-text">
+        <div class="tour-title" id="tour-title"></div>
+        <div class="tour-text" id="tour-text"></div>
+        <div class="tour-actions">
+          <button type="button" class="link" id="tour-skip">Pular</button>
+          <span class="tour-count" id="tour-count"></span>
+          <button type="button" class="btn" id="tour-back">Voltar</button>
+          <button type="button" class="btn btn-accent" id="tour-next">Próximo</button>
+        </div>
+      </div>
+    </div>
   </body>
 </html>

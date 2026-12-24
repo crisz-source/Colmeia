@@ -154,7 +154,7 @@ function fold(lines: DiffLine[]): (DiffLine | { kind: "…"; text: string })[] {
   return out;
 }
 
-function diffBox(lines: DiffLine[]): HTMLElement {
+export function diffBox(lines: DiffLine[]): HTMLElement {
   const box = document.createElement("div");
   box.className = "diff";
   const rows = fold(lines);

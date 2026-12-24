@@ -2,7 +2,13 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ITheme } from "@xterm/xterm";
 
+/** Base clara ou escura (o resto do app e o xterm seguem esta). */
 export type Theme = "light" | "dark";
+/** O que o usuário escolhe: a base pura ou uma pele com identidade própria
+ * ("mel" é clara; "noite na colmeia", escura). */
+export type Skin = Theme | "mel" | "noite";
+const SKINS: Skin[] = ["light", "dark", "mel", "noite"];
+const baseOf = (s: Skin): Theme => (s === "mel" ? "light" : s === "noite" ? "dark" : s);
 
 const KEY = "colmeia.theme";
 const EVENT = "colmeia-theme";
@@ -11,25 +17,40 @@ const listeners = new Set<(t: Theme) => void>();
 
 // Sem preferência salva, segue o sistema. Perder a preferência só volta ao
 // tema do sistema.
-function saved(): Theme | null {
+function saved(): Skin | null {
   try {
-    const v = localStorage.getItem(KEY);
-    return v === "light" || v === "dark" ? v : null;
+    const v = localStorage.getItem(KEY) as Skin | null;
+    return v && SKINS.includes(v) ? v : null;
   } catch {
     return null;
   }
 }
 
 /** Tema fixado pelo usuário nesta janela; null segue o sistema. */
-let chosen: Theme | null = saved();
+let chosen: Skin | null = saved();
+
+export function currentSkin(): Skin {
+  return chosen ?? (system.matches ? "light" : "dark");
+}
+
+/** O que está escolhido ("system" = seguir o Windows). */
+export function chosenSkin(): Skin | "system" {
+  return chosen ?? "system";
+}
 
 export function currentTheme(): Theme {
-  return chosen ?? (system.matches ? "light" : "dark");
+  return baseOf(currentSkin());
 }
 
 /** Cores do xterm por tema. No escuro, a paleta ANSI padrão do xterm já
  * funciona; no claro, amarelo e branco padrão somem no fundo. */
-export function terminalTheme(t: Theme = currentTheme()): ITheme {
+export function terminalTheme(t: Theme = currentTheme(), skin: Skin = currentSkin()): ITheme {
+  if (skin === "noite") {
+    return { background: "#121020", foreground: "#ece8f5", cursor: "#ffb627", selectionBackground: "#ffb62750" };
+  }
+  if (skin === "mel") {
+    return { ...terminalTheme("light", "light"), background: "#fffaf0", cursor: "#b8650a", cursorAccent: "#fffaf0", selectionBackground: "#e8a93e55" };
+  }
   if (t === "dark") {
     return { background: "#1a1a1a", foreground: "#ececec", cursor: "#f5a524", selectionBackground: "#f5a52455" };
   }
@@ -60,9 +81,12 @@ export function terminalTheme(t: Theme = currentTheme()): ITheme {
 
 function apply(): void {
   const t = currentTheme();
+  const skin = currentSkin();
   document.documentElement.dataset.theme = t;
+  if (skin === "mel" || skin === "noite") document.documentElement.dataset.skin = skin;
+  else delete document.documentElement.dataset.skin;
   // Barra de título nativa acompanha; null devolve ao tema do sistema.
-  void getCurrentWindow().setTheme(chosen).catch(() => undefined);
+  void getCurrentWindow().setTheme(chosen ? baseOf(chosen) : null).catch(() => undefined);
   listeners.forEach((fn) => fn(t));
 }
 
@@ -70,22 +94,31 @@ function apply(): void {
 export function initTheme(): void {
   apply();
   system.addEventListener("change", apply);
-  void listen<Theme>(EVENT, (e) => {
+  void listen<Skin | null>(EVENT, (e) => {
     chosen = e.payload;
     apply();
   });
 }
 
-/** Fixa o tema escolhido e avisa as janelas destacadas. */
-export function setTheme(t: Theme): void {
+/** Fixa o tema escolhido (null volta a seguir o sistema) e avisa as janelas
+ * destacadas. */
+export function setTheme(t: Skin | null): void {
   chosen = t;
   try {
-    localStorage.setItem(KEY, t);
+    if (t) localStorage.setItem(KEY, t);
+    else localStorage.removeItem(KEY);
   } catch {
     /* sem armazenamento: vale só até fechar */
   }
   apply();
   void emit(EVENT, t);
+}
+
+/** Botão da barra: troca entre claro e escuro, mantendo a família (mel ↔
+ * noite na colmeia). */
+export function toggleTheme(): void {
+  const s = currentSkin();
+  setTheme(s === "mel" ? "noite" : s === "noite" ? "mel" : s === "dark" ? "light" : "dark");
 }
 
 export function onThemeChange(fn: (t: Theme) => void): () => void {

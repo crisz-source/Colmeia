@@ -501,6 +501,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-updater",
  "tauri-winrt-notification",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

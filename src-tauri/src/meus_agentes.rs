@@ -40,6 +40,10 @@ pub struct AgentDef {
     pub description: String,
     #[serde(skip)]
     pub skills: Vec<String>,
+    /// Pedidos prontos para os cartões da tela inicial (`sugestoes:` no
+    /// cabeçalho, separados por `|`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<String>,
 }
 
 /// Padrão visual dos relatórios: todo agente do usuário recebe, para os
@@ -211,7 +215,7 @@ para os arquivos valerem também fora do Colmeia, troque raiz_plugin e rode pyth
 /// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
 /// arquivo. `skills` aceita `a, b`, `[a, b]` ou lista em linhas `- a`.
 pub(crate) fn parse_agent(text: &str, stem: &str) -> AgentDef {
-    let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![] };
+    let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![], suggestions: vec![] };
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return def;
@@ -230,6 +234,9 @@ pub(crate) fn parse_agent(text: &str, stem: &str) -> AgentDef {
         match k.trim() {
             "name" if !v.is_empty() => def.name = v,
             "description" => def.description = v,
+            "sugestoes" | "sugestões" => {
+                def.suggestions = v.split('|').map(|x| x.trim().trim_matches('"').to_string()).filter(|x| !x.is_empty()).take(6).collect()
+            }
             "skills" if v.is_empty() => in_skills = true,
             "skills" => {
                 def.skills = v
@@ -283,6 +290,7 @@ impl Catalog {
                 .map_err(|e| format!("o agente {short} usa a skill '{skill}', mas {} não abre: {e}", file.display()))?;
             out.push_str(&format!("# Skill `{skill}` (já carregada; siga-a)\n\n{}\n\n", skill_body(&text, &dir).trim_end()));
         }
+        out.push_str(&crate::aprender::memory_prompt(&self.dir, short));
         out.push_str(PADRAO_RELATORIO);
         out.push_str(crate::relatorio::PADRAO_CSS);
         out.push_str("```\n");
@@ -367,6 +375,13 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sugestoes_do_cabecalho_viram_cartoes() {
+        let d = parse_agent("---\nname: vagas\nsugestoes: Vagas de hoje | \"Vagas remotas\" |  | Resumo da semana\n---\n", "vagas");
+        assert_eq!(d.suggestions, ["Vagas de hoje", "Vagas remotas", "Resumo da semana"]);
+        assert!(parse_agent("---\nname: x\n---\n", "x").suggestions.is_empty());
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -397,9 +412,10 @@ mod tests {
                 AgentDef {
                     name: "k8s-auditor".into(),
                     description: "Auditor de clusters. Somente leitura.".into(),
-                    skills: vec!["k8s-cluster-audit".into()]
+                    skills: vec!["k8s-cluster-audit".into()],
+                    suggestions: vec![]
                 },
-                AgentDef { name: "log-hunter".into(), description: String::new(), skills: vec![] },
+                AgentDef { name: "log-hunter".into(), description: String::new(), skills: vec![], suggestions: vec![] },
             ]
         );
         assert_eq!(c.resolve("k8s-auditor").unwrap(), "meus-agentes:k8s-auditor");
@@ -449,7 +465,7 @@ mod tests {
         assert!(p.contains("# Auditoria\nRode sh ") && p.contains(&format!("{dir}/scripts/a.sh")), "{p}");
         assert!(!p.contains("allowed-tools") && !p.contains("CLAUDE_SKILL_DIR") && !p.contains("Outra skill"), "{p}");
         let sem_skill = c.prompt("meus-agentes:log-hunter", None).unwrap();
-        assert!(sem_skill.starts_with("# Padrão visual dos relatórios") && !sem_skill.contains("# Skill"), "sem skills: só o padrão de relatório");
+        assert!(sem_skill.starts_with("# Memória") && sem_skill.contains("# Padrão visual dos relatórios") && !sem_skill.contains("# Skill"), "sem skills: memória e padrão de relatório");
         assert!(p.contains("colmeia-padrao-relatorio v1") && p.trim_end().ends_with("```"), "todo agente recebe o CSS padrão");
 
         fs::remove_dir_all(d.join("skills/k8s-cluster-audit")).unwrap();

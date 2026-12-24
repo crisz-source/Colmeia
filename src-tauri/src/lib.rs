@@ -2,6 +2,8 @@ mod agents;
 mod app;
 mod chat;
 mod atualizacao;
+mod aprender;
+mod boas_vindas;
 mod connect;
 mod control;
 mod custos;
@@ -155,10 +157,20 @@ async fn chat_start(
     images: Option<Vec<imagens::Image>>,
     model: Option<String>,
     permission_mode: Option<String>,
+    private: Option<bool>,
 ) -> Result<chat::ChatInfo, String> {
     chats.start(
         &handle,
-        chat::StartRequest { agent, cwd: PathBuf::from(cwd), prompt, images: images.unwrap_or_default(), resume: None, model, permission_mode },
+        chat::StartRequest {
+            agent,
+            cwd: PathBuf::from(cwd),
+            prompt,
+            images: images.unwrap_or_default(),
+            resume: None,
+            model,
+            permission_mode,
+            private: private.unwrap_or(false),
+        },
     )
 }
 
@@ -181,7 +193,7 @@ async fn chat_resume(handle: AppHandle, chats: State<'_, chat::Chats>, session: 
         return Err(format!("a pasta {} não existe mais", e.cwd.display()));
     }
     let agent = Some(e.agent.clone()).filter(|a| !a.is_empty());
-    chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, images: vec![], resume: Some(session), model, permission_mode })
+    chats.start(&handle, chat::StartRequest { agent, cwd: e.cwd, prompt: None, images: vec![], resume: Some(session), model, permission_mode, private: false })
 }
 
 /// Troca modelo e/ou modo da conversa aberta (`model: ""` volta ao padrão).
@@ -484,6 +496,21 @@ fn pin_history(app: tauri::AppHandle, session: String, pinned: bool) -> Result<(
     Ok(())
 }
 
+/// Boas-vindas: Claude Code instalado e logado, pasta dos agentes, MCP.
+#[tauri::command]
+async fn setup_status() -> Value {
+    let exe = exe_path();
+    tauri::async_runtime::spawn_blocking(move || boas_vindas::status(&exe)).await.unwrap_or_else(|e| json!({ "error": e.to_string() }))
+}
+
+/// Cria `<parent>/meus-agentes` com o primeiro agente e passa a usá-la.
+#[tauri::command]
+async fn create_agents_dir(app: tauri::AppHandle, parent: String) -> Result<Value, String> {
+    let out = boas_vindas::create_agents_dir(std::path::Path::new(&parent))?;
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
+}
+
 /// Notificação do sistema; clicada, traz a janela e manda o `token` de volta
 /// (`notification-click`) para a interface abrir o agente certo.
 #[tauri::command]
@@ -517,6 +544,53 @@ async fn plugin_write(app: tauri::AppHandle, file: String, text: String) -> Resu
     let out = editor_agentes::write(&plugin_dir()?, &file, &text)?;
     let _ = app.emit("agents-changed", ());
     Ok(out)
+}
+
+/// Ditado: abre a digitação por voz do Windows (Win+H) no campo com foco.
+/// A interface põe o foco na caixa antes de chamar.
+#[tauri::command]
+fn voice_typing() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_H, VK_LWIN};
+        let key = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
+        };
+        let inputs = [key(VK_LWIN, false), key(VK_H, false), key(VK_H, true), key(VK_LWIN, true)];
+        // SAFETY: vetor de INPUT válido, com o tamanho de cada item.
+        let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            return Err("o Windows não aceitou o atalho Win+H".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("o ditado usa a digitação por voz do Windows".into())
+}
+
+/// Guarda um fato na memória do agente (o usuário aprovou no chat).
+#[tauri::command]
+async fn memory_add(app: tauri::AppHandle, agent: String, fact: String) -> Result<Value, String> {
+    let out = aprender::memory_add(&plugin_dir()?, &agent, &fact)?;
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
+}
+
+/// "Ensinar ao agente": a correção vira regra e volta o arquivo novo, para o
+/// diff. Quem grava é `plugin_write`, depois do "Aprovar".
+#[tauri::command]
+async fn teach_preview(agent: String, correction: String, rule: Option<String>) -> Result<Value, String> {
+    let dir = plugin_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let rule = match rule.filter(|r| !r.trim().is_empty()) {
+            Some(r) => r,
+            None => aprender::rule_from_correction(&agent, &correction),
+        };
+        aprender::with_rule(&dir, &agent, &rule)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// `kind` é "agent" ou "skill".
@@ -912,6 +986,11 @@ pub fn run() {
             rename_history,
             pin_history,
             cost_summary,
+            memory_add,
+            voice_typing,
+            teach_preview,
+            setup_status,
+            create_agents_dir,
             notify,
             plugin_files,
             plugin_read,

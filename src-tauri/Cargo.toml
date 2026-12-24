@@ -30,3 +30,5 @@ libc = "0.2"
 interprocess = "=2.4.4"
 # Toast com clique (o plugin de notificação não avisa o clique no Windows).
 tauri-winrt-notification = "0.8"
+# Ditado por voz: aperta Win+H (digitação por voz do Windows).
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }

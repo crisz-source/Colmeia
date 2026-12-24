@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import type { PaneView, Status } from "./pane";
+import { prefs } from "./prefs";
 
 /** Agentes que pedem ajuda juntos (vários diálogos de confiança ao
  * restaurar) viram uma notificação só. */
@@ -66,7 +67,7 @@ export class Notifier {
    * do sistema e o ícone piscando de leve (sem a urgência do "precisa de
    * você"). Quem chama decide o aviso dentro da janela. */
   done(title: string, body: string, go?: Go): void {
-    if (document.hasFocus()) return;
+    if (document.hasFocus() || !prefs.on("notifyDone")) return;
     void getCurrentWindow().requestUserAttention(UserAttentionType.Informational).catch(() => undefined);
     void this.send(title, body, go);
   }
@@ -75,7 +76,7 @@ export class Notifier {
     const lines = this.pending;
     this.pending = [];
     // Com a janela em foco, a badge e a lista de Agentes já avisam.
-    if (lines.length === 0 || document.hasFocus()) return;
+    if (lines.length === 0 || document.hasFocus() || !prefs.on("notifyNeeds")) return;
     const win = getCurrentWindow();
     void win.requestUserAttention(UserAttentionType.Critical).catch(() => undefined);
     const title = lines.length === 1 ? "Um agente precisa de você" : `${lines.length} agentes precisam de você`;

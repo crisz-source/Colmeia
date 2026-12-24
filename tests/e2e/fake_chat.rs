@@ -54,6 +54,10 @@ fn field(line: &str, key: &str) -> Option<String> {
 /// `<CLAUDE_CONFIG_DIR>/projects/<pasta com o que não é letra ou número
 /// virando ->/<sessão>.jsonl`.
 fn transcript(session: &str, cwd: &str, kind: &str, text: &str) {
+    // Como o Claude Code: com --no-session-persistence não grava nada.
+    if std::env::args().any(|a| a == "--no-session-persistence") {
+        return;
+    }
     let Some(base) = std::env::var_os("CLAUDE_CONFIG_DIR") else { return };
     let slug: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let dir = std::path::Path::new(&base).join("projects").join(slug);
@@ -152,6 +156,11 @@ fn main() {
             emit(format!(r#"{{"type":"system","subtype":"task_notification","task_id":"t1","tool_use_id":"{a}","status":"completed","session_id":"{session}"}}"#));
             emit(format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{a}","content":[{{"type":"text","text":"São 2 arquivos."}}]}}]}},"parent_tool_use_id":null,"session_id":"{session}"}}"#));
             emit(format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"O subagente contou 2 arquivos."}}]}},"parent_tool_use_id":null,"session_id":"{session}"}}"#));
+        } else if text.contains("lembra") {
+            let full = "Anotado: vou buscar só remotas.\n\nMEMORIA: Prefere vagas remotas";
+            emit(format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{}"}}]}},"parent_tool_use_id":null,"session_id":"{session}"}}"#, esc(full)));
+            transcript(&session, &cwd, "user", &text);
+            transcript(&session, &cwd, "assistant", full);
         } else if text.contains("codigo") {
             let full = "Exemplo:\n\n```python\ndef soma(a, b):\n    return a + b  # comentário\n```\n\nPronto.";
             emit(format!(r#"{{"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":"{}"}}]}},"parent_tool_use_id":null,"session_id":"{session}"}}"#, esc(full)));
@@ -190,6 +199,10 @@ fn main() {
             let mut extra = String::new();
             if text.contains("pasta") {
                 extra.push_str(&format!("\n\npasta={cwd}"));
+            }
+            if text.contains("privado") {
+                let p = std::env::args().any(|a| a == "--no-session-persistence");
+                extra.push_str(if p { "\n\npersist=nao" } else { "\n\npersist=sim" });
             }
             if text.contains("modelo") {
                 extra.push_str(&format!("\n\nmodelo={model} modo={mode}"));

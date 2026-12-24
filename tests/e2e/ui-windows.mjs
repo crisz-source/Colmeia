@@ -102,7 +102,7 @@ async function check(name, fn) {
     console.log(`❌ ${name}\n   ${e.message}`);
     await shot(`falha-${name.replace(/\W+/g, "-").slice(0, 50)}`).catch(() => {});
     // Um diálogo aberto pela falha cobriria a tela dos testes seguintes.
-    await js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); return 1").catch(() => {});
+    await js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); const t = document.querySelector('#tour'); if (t && !t.hidden) document.querySelector('#tour-skip').click(); return 1").catch(() => {});
   }
 }
 const groups = () => js("return [...document.querySelectorAll('.dv-groupview')].map(g => { const r = g.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), g.querySelectorAll('[data-pane-tab]').length]; })");
@@ -136,6 +136,22 @@ await sleep(1500);
 try {
   session = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: BIN } } } })).sessionId;
   await until("app carregado", () => js("return document.querySelectorAll('#launch [data-kind]').length > 1"), 30000);
+
+  // Primeiro uso: as boas-vindas abrem sozinhas e ficam por cima de tudo.
+  await check("boas-vindas no primeiro uso: três passos com ✓ e o que falta", async () => {
+    const r = await until("boas-vindas", () =>
+      js(`const d = document.querySelector('#welcome'); const st = [...document.querySelectorAll('#welcome-steps .wstep')];
+        return d?.open && st.length === 3 && st.every(x => x.dataset.state !== 'checking')
+          ? { estados: st.map(x => x.dataset.state), textos: st.map(x => x.querySelector('.wstep-text').textContent) } : null`), 20000);
+    await shot("00-boas-vindas");
+    const t = r.textos.join(" | ");
+    if (r.estados[0] !== "done" || r.estados[1] !== "done" || !t.includes("9.9.9") || !/1 agente/.test(t)) throw new Error(JSON.stringify(r));
+    await click("#welcome-skip");
+    await until("fechou", () => js("return document.querySelector('#welcome').open ? null : 1"));
+    const pref = await js("return localStorage.getItem('colmeia.welcomeDone')");
+    if (pref !== "1") throw new Error(`welcomeDone=${pref}`);
+    return `${r.estados.join(", ")} · ${t.slice(0, 110)}`;
+  });
 
   await check("barra lateral com Novo chat, Agentes e Histórico; tela inicial no centro", async () => {
     const r = await js(`const b = (s) => document.querySelector(s)?.getBoundingClientRect();
@@ -862,6 +878,207 @@ try {
     await js("delete document.hasFocus; return 1");
     if (longe !== "fora" || r.pill !== quem) throw new Error(JSON.stringify({ longe, r, quem }));
     return `notificação ${env.token} → clique → ${r.pill}, "${r.pedido}"`;
+  });
+
+  await check("tour: a abelha passa pelas paradas, volta, e termina", async () => {
+    await click("#settings-btn");
+    await click("#help-tour");
+    const primeira = await until("tour", () => js("const t = document.querySelector('#tour'); return !t.hidden && document.querySelector('#tour-title').textContent ? document.querySelector('#tour-count').textContent : null"));
+    const titulos = [];
+    // O balão desliza até a parada nova: clica depois que ele para.
+    const parado = () => until("balão parado", async () => {
+      const a = await js("const r = document.querySelector('#tour-bubble').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top)");
+      await sleep(120);
+      const b = await js("const r = document.querySelector('#tour-bubble').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top)");
+      return a === b ? 1 : null;
+    });
+    for (let i = 0; i < 12; i++) {
+      await parado();
+      const vis = await js("return document.querySelector('#tour').hidden ? null : document.querySelector('#tour-title').textContent");
+      if (!vis) break;
+      titulos.push(vis);
+      if (i === 1) {
+        await click("#tour-back");
+        await parado();
+        const back = await js("return document.querySelector('#tour-title').textContent");
+        if (back !== titulos[0]) throw new Error(`voltar: ${back}`);
+        await click("#tour-next");
+        await parado();
+      }
+      if (i === 2) await shot("26-tour");
+      await click("#tour-next");
+    }
+    const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone') }");
+    if (!fim.oculto || fim.pref !== "1" || titulos.length < 5) throw new Error(JSON.stringify({ fim, titulos }));
+    return `${primeira} → ${titulos.length} paradas: ${titulos.join(" / ")}`;
+  });
+
+  await check("configurações em linguagem de uso", async () => {
+    await click("#settings-btn");
+    const h = await js("return [...document.querySelectorAll('#settings h2')].map(x => x.textContent)");
+    await click("#settings form > .btn");
+    for (const want of ["Conectar ao Claude Code", "Onde ficam meus agentes", "Aparência", "Notificações", "Bem-estar", "Ajuda"]) if (!h.includes(want)) throw new Error(`falta ${want}: ${h.join(" | ")}`);
+    return h.join(" · ");
+  });
+
+  await check("temas mel e noite: cores próprias, terminal junto, e lembrados", async () => {
+    const pick = (v) => js("const s = document.querySelector('#theme-select'); s.value = arguments[0]; s.dispatchEvent(new Event('change')); return 1", v);
+    const read = () => js("const r = document.documentElement; return { skin: r.dataset.skin || '', theme: r.dataset.theme, body: getComputedStyle(document.body).backgroundColor, accent: getComputedStyle(r).getPropertyValue('--accent').trim() }");
+    const antes = await js("return document.querySelector('#theme-select').value");
+    await pick("mel");
+    await sleep(200);
+    const mel = await read();
+    await shot("27-tema-mel");
+    await pick("noite");
+    await sleep(200);
+    const noite = await read();
+    await shot("27-tema-noite");
+    const salvo = await js("return localStorage.getItem('colmeia.theme')");
+    await pick(antes);
+    if (mel.skin !== "mel" || mel.theme !== "light" || noite.skin !== "noite" || noite.theme !== "dark" || mel.body === noite.body || salvo !== "noite") throw new Error(JSON.stringify({ mel, noite, salvo }));
+    return `mel ${mel.body} ${mel.accent} · noite ${noite.body} ${noite.accent} · volta para "${antes}"`;
+  });
+
+  await check("cartões da tela inicial: sugestões do agente viram conversa com um clique", async () => {
+    const w = await invokeAsync("plugin_write", { file: "agents/vagas.md", text: "---\nname: vagas\ndescription: Acha vagas\nsugestoes: Vagas de hoje | Vagas remotas\n---\nVocê acha vagas." });
+    if (!w.ok) throw new Error(JSON.stringify(w));
+    await novaConversa();
+    const cards = await until("cartões", () => js("const c = [...document.querySelectorAll('#home-cards .home-card')]; return c.some(x => x.textContent.includes('Vagas de hoje')) ? c.map(x => x.textContent.trim().replace(/\\s+/g, ' ')) : null"));
+    await shot("28-cartoes");
+    await js("[...document.querySelectorAll('#home-cards .home-card')].find(x => x.textContent.includes('Vagas de hoje')).click(); return 1");
+    const r = await until("conversa", () => js("const u = [...document.querySelectorAll('#chat-log .thread .msg-user')].pop(); return document.querySelector('#home').classList.contains('chatting') && u ? { pill: document.querySelector('#pill-name').textContent, msg: u.textContent } : null"));
+    if (r.pill !== "vagas" || r.msg !== "Vagas de hoje") throw new Error(JSON.stringify(r));
+    return `${cards.length} cartões (${cards.join(" | ").slice(0, 120)}) → ${r.pill}: "${r.msg}"`;
+  });
+
+  await check("memória: o agente propõe, o cartão pergunta, Lembrar grava e o próximo prompt inclui", async () => {
+    await until("vagas respondeu", () => js("return document.querySelector('#pill-name').textContent === 'vagas' && document.querySelector('#chat-log .thread .msg-assistant') ? 1 : null"));
+    await typeAndSend("lembra que prefiro remotas");
+    const card = await until("cartão", () => js("const c = [...document.querySelectorAll('#chat-log .thread .memory-card')].pop(); return c ? { fato: c.querySelector('.memory-text span').textContent, linhaCrua: document.querySelector('#chat-log .thread').textContent.includes('MEMORIA:') } : null"));
+    if (card.fato !== "Prefere vagas remotas" || card.linhaCrua) throw new Error(JSON.stringify(card));
+    await shot("29-memoria");
+    await js("[...document.querySelectorAll('#chat-log .thread .memory-card')].pop().querySelector('.btn.primary').click(); return 1");
+    const done = await until("guardado", () => js("const c = [...document.querySelectorAll('#chat-log .thread .memory-card')].pop(); return c.dataset.done ? c.querySelector('.memory-done').textContent : null"));
+    const file = readFileSync(join(PLUGIN, "memoria", "vagas.md"), "utf8");
+    if (!file.includes("- Prefere vagas remotas")) throw new Error(file);
+    // Conversa nova com o vagas: o prompt dele traz a memória.
+    await novaConversa();
+    await js("document.querySelector('#mine [data-agent=\"vagas\"]').click(); return 1");
+    await typeAndSend("oi de novo");
+    const prompt = await until("prompt com memória", () => {
+      for (const l of cmdlines(process.env.FAKE_CHAT.split(/[\\/]/).pop())) {
+        const m = l.match(/--append-system-prompt-file\s+"?([^"]+?agent-prompt-vagas-user\.md)"?/);
+        if (m) return readFileSync(m[1], "utf8");
+      }
+      return null;
+    });
+    if (!prompt.includes("- Prefere vagas remotas") || !prompt.includes("MEMORIA:")) throw new Error(prompt.slice(0, 400));
+    await click("#mine-edit");
+    const ed = await until("editor", () => js("return [...document.querySelectorAll('#ed-list .ed-file')].find(b => b.dataset.file === 'memoria/vagas.md')?.textContent ?? null"));
+    await js("document.querySelector('#ed-close').click(); return 1");
+    return `cartão "${card.fato}" → "${done}"; memoria/vagas.md e prompt do agente com o fato; no editor: "${ed}"`;
+  });
+
+  await check("ensinar ao agente: correção vira regra, com diff, e grava ao aprovar", async () => {
+    await until("vagas respondeu", () => js("return document.querySelectorAll('#chat-log .thread .msg-assistant').length ? 1 : null"));
+    const vis = await js("return !document.querySelector('#chat-teach').hidden");
+    await click("#chat-teach");
+    const pre = await until("diálogo", () => js("return document.querySelector('#teach').open ? document.querySelector('#teach-text').value : null"));
+    await js("document.querySelector('#teach-text').value = 'não, eu quis dizer só Curitiba'; return 1");
+    await click("#teach-make");
+    const r = await until("regra", () => js("return document.querySelector('#teach-result').hidden ? null : { regra: document.querySelector('#teach-rule').value, arquivo: document.querySelector('#teach-file').textContent, add: [...document.querySelectorAll('#teach-diff .dl-add')].map(x => x.textContent) }"), 25000);
+    await shot("30-ensinar");
+    await click("#teach-save");
+    await until("gravou", () => js("return document.querySelector('#teach').open ? null : 1"));
+    const file = readFileSync(join(PLUGIN, "agents", "vagas.md"), "utf8");
+    if (!vis || pre !== "oi de novo" || r.regra !== "Busque vagas só em Curitiba." || r.arquivo !== "agents/vagas.md" || !r.add.some((x) => x.includes("Busque vagas só em Curitiba.")) || !file.includes("## Regras aprendidas") || !file.includes("- Busque vagas só em Curitiba.")) throw new Error(JSON.stringify({ vis, pre, r, file }));
+    return `"${r.regra}" em ${r.arquivo}; diff +${r.add.length} linhas; gravado`;
+  });
+
+  await check("modo privado: sem transcript, fora do Histórico e dos custos; vale só para uma conversa", async () => {
+    const hist = () => JSON.parse(readFileSync(join(TMP, "data", "historico.json"), "utf8")).length;
+    const custos = () => { try { return readFileSync(join(TMP, "data", "custos.jsonl"), "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+    const [h0, c0] = [hist(), custos()];
+    await novaConversa();
+    await click("#private-chip");
+    const pressed = await js("return document.querySelector('#private-chip').getAttribute('aria-pressed')");
+    await typeAndSend("conversa privado aqui");
+    const reply = await until("resposta", async () => ((await lastReply()) ?? "").includes("persist=") ? lastReply() : null);
+    await until("terminou", () => js("return document.querySelector('#send').dataset.mode === 'send' ? 1 : null"));
+    await sleep(800);
+    const cartoes = await js("const c = document.querySelector('#home-cards'); return c.hidden || getComputedStyle(c).display === 'none' ? 'ocultos' : 'visíveis'");
+    const badge = await js("return { privada: !document.querySelector('#chat-private').hidden, exportar: document.querySelector('#chat-export').disabled }");
+    await shot("31-privado");
+    const [h1, c1] = [hist(), custos()];
+    await novaConversa();
+    const depois = await js("return document.querySelector('#private-chip').getAttribute('aria-pressed')");
+    if (cartoes !== "ocultos" || pressed !== "true" || !reply.includes("persist=nao") || !badge.privada || !badge.exportar || h1 !== h0 || c1 !== c0 || depois !== "false") throw new Error(JSON.stringify({ cartoes, pressed, reply: reply.slice(-80), badge, h0, h1, c0, c1, depois }));
+    return `persist=nao; Histórico ${h0}→${h1}; custos ${c0}→${c1}; selo "Privada"; próxima conversa volta a normal`;
+  });
+
+  await check("dados sensíveis: avisa antes de enviar; Voltar mantém o texto; Ocultar troca e envia", async () => {
+    await novaConversa();
+    await typeAndSend("meu cpf é 529.982.247-25 e senha: Abc12345");
+    const lista = await until("aviso", () => js("return document.querySelector('#sensitive').open ? [...document.querySelectorAll('#sensitive-list li')].map(x => x.textContent) : null"));
+    if (lista.join().includes("529.982")) throw new Error(`mostrou inteiro: ${lista}`);
+    await shot("32-sensivel");
+    await click("#sensitive-edit");
+    const ficou = await js("return document.querySelector('#prompt').value");
+    await typeAndSend("");
+    await until("aviso de novo", () => js("return document.querySelector('#sensitive').open ? 1 : null"));
+    await click("#sensitive-hide");
+    const enviado = await until("balão", () => js("const u = [...document.querySelectorAll('#chat-log .thread .msg-user')].pop(); return u ? u.textContent : null"));
+    if (lista.length !== 2 || !ficou.includes("529.982.247-25") || enviado !== "meu cpf é [CPF oculto] e senha: [senha oculta]") throw new Error(JSON.stringify({ lista, ficou, enviado }));
+    return `${lista.join(" · ")} → "${enviado}"`;
+  });
+
+  await check("lembrete de pausa: aparece depois do tempo de uso escolhido; Mais tarde esconde", async () => {
+    const sel = await js("const s = document.querySelector('#pause-select'); s.value = '30'; s.dispatchEvent(new Event('change')); return localStorage.getItem('colmeia.pause')");
+    await js("window.__pauseTick(29); return 1");
+    const cedo = await js("return document.querySelector('#pause-note').hidden");
+    await js("window.__pauseTick(1); return 1");
+    const texto = await until("aviso", () => js("return document.querySelector('#pause-note').hidden ? null : document.querySelector('#pause-text').textContent"));
+    await shot("33-pausa");
+    await click("#pause-later");
+    const some = await js("return document.querySelector('#pause-note').hidden");
+    await js("const s = document.querySelector('#pause-select'); s.value = '0'; s.dispatchEvent(new Event('change')); window.__pauseTick(200); return 1");
+    const desligado = await js("return document.querySelector('#pause-note').hidden");
+    if (sel !== "30" || !cedo || !some || !desligado) throw new Error(JSON.stringify({ sel, cedo, some, desligado }));
+    return `29 min: nada; 30 min: "${texto.slice(0, 60)}…"; Mais tarde esconde; Desligado não avisa`;
+  });
+
+  await check("ditado: botão do microfone na caixa (Windows)", async () => {
+    const r = await js("const m = document.querySelector('#mic'); return { visivel: !m.hidden && m.getBoundingClientRect().width > 0, titulo: m.title }");
+    if (!r.visivel) throw new Error(JSON.stringify(r));
+    return r.titulo;
+  });
+
+  await check("colmeia ao vivo: favo por agente, estados em palavras e clique leva ao agente", async () => {
+    await novaConversa();
+    await js("document.querySelector('#mine [data-agent=\"k8s-auditor\"]').click(); return 1");
+    await typeAndSend("pede permissão");
+    await until("pedido", () => js("return document.querySelector('#chat-dock .perm') ? 1 : null"));
+    await novaConversa();
+    await click("#map-btn");
+    const r = await until("mapa", () => js("const cells = [...document.querySelectorAll('#hive-map .hive-cell')]; return document.querySelector('#hive').open && cells.length ? { n: cells.length, estados: Object.fromEntries(cells.map(c => [c.querySelector('.hive-name').textContent, c.dataset.state])), resumo: document.querySelector('#hive-summary').textContent, badge: document.querySelector('#map-count').textContent } : null"));
+    await shot("34-colmeia-viva");
+    const agentes = await js("return document.querySelectorAll('#mine [data-agent]').length");
+    if (r.n !== agentes + 1 || r.estados["k8s-auditor"] !== "needs_you" || !r.resumo.includes("precisa de você")) throw new Error(JSON.stringify(r));
+    await js("[...document.querySelectorAll('#hive-map .hive-cell')].find(c => c.querySelector('.hive-name').textContent === 'k8s-auditor').dispatchEvent(new MouseEvent('click', { bubbles: true })); return 1");
+    const foi = await until("foi ao agente", () => js("return !document.querySelector('#hive').open && document.querySelector('#chat-dock .perm') ? document.querySelector('#pill-name').textContent : null"));
+    await click("#chat-dock .perm .btn");
+    if (foi !== "k8s-auditor") throw new Error(foi);
+    return `${r.n} favos; ${r.resumo}; badge ${r.badge || "-"}; clique → ${foi}`;
+  });
+
+  await check("colmeia crescendo: favos acesos conforme agentes e conversas", async () => {
+    await novaConversa();
+    const r = await js("return { total: document.querySelectorAll('#growth .growth-cell').length, acesos: document.querySelectorAll('#growth .growth-cell.on').length, dica: document.querySelector('#growth').title }");
+    await shot("35-crescendo");
+    // 2 por agente, 1 a cada 5 conversas, até 3 pelas favoritas (19 por nível).
+    const agentes = await js("return document.querySelectorAll('#mine [data-agent]').length");
+    if (r.total !== 19 || r.acesos < Math.min(19, agentes * 2) || !r.dica.includes("favo")) throw new Error(JSON.stringify({ r, agentes }));
+    return `${r.acesos} favos acesos; ${r.dica.slice(0, 90)}`;
   });
 
   // Por último: recarrega a página para o painel novo aparecer.
