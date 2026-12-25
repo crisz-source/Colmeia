@@ -89,6 +89,9 @@ jobs:
         shell: pwsh
         run: |
           cargo install tauri-driver --locked
+          # O Claude Code real só entra no "Conectar ao Colmeia" das boas-vindas
+          # (registro do MCP num CLAUDE_CONFIG_DIR temporário).
+          npm install -g @anthropic-ai/claude-code
           rustc -O tests/e2e/fake_trust.rs -o target/fake_trust.exe
           rustc -O tests/e2e/fake_chat.rs -o target/fake_chat.exe
           # msedgedriver da mesma versão do WebView2 do runner.

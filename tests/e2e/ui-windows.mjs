@@ -914,7 +914,7 @@ try {
       if (vis === "Aqui você conversa") viu.conversa = await until("conversa na prévia", () => js("return document.querySelector('#tour-demo .td-ans.on') ? document.querySelector('#tour-demo .td-user').textContent : null"), 12000);
       if (vis === "Com quem falar") viu.menu = await js("return document.querySelector('#launch').hidden ? null : document.querySelectorAll('#launch .tour-hl').length");
       if (vis === "Pasta, modelo e permissões") viu.modelos = await js("return document.querySelector('#chip-menu').hidden ? null : document.querySelectorAll('#chip-menu .menu-item').length");
-      if (vis === "Ligado ao Claude Code") viu.ligacao = await until("terminal na prévia", () => js("return document.querySelectorAll('#tour-demo .td-term > .on').length === 4 && document.querySelector('#tour-text').textContent.includes('ponto aceso') ? 4 : null"), 6000);
+      if (vis === "Ligado ao Claude Code") viu.ligacao = await until("terminal na prévia", () => js("return document.querySelectorAll('#tour-demo .td-term > .on').length === 4 && /Este ponto (aceso|mostra)/.test(document.querySelector('#tour-text').textContent) ? 4 : null"), 6000);
       if (vis === "A colmeia ao vivo") viu.mapa = await js("return document.querySelectorAll('#tour-demo .hive-cell').length");
       if (vis === "Quanto custou o mel") viu.custos = await until("colunas", () => js("return document.querySelectorAll('#tour-demo .td-bar.on').length === 7 ? 7 : null"));
       if (vis === "Do seu jeito") {
