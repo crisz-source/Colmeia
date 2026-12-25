@@ -1,601 +1,326 @@
-# Colmeia
+<div align="center">
 
-**A mesa de trabalho do Claude Code:** vários Claude Code e terminais lado a
-lado, o status de cada um ao vivo, e os seus próprios agentes, cada um com o
-seu roteiro, abertos sob demanda.
+# ⬢ Colmeia
 
-## Sumário
+### A sua equipe de agentes do Claude Code, numa janela só.
 
-1. [O que é o Colmeia](#o-que-é-o-colmeia)
-2. [Que problema resolve](#que-problema-resolve)
-3. [Como funciona por dentro](#como-funciona-por-dentro)
-4. [Instalar](#instalar)
-5. [Usar o Colmeia](#usar-o-colmeia)
-6. [Agentes e skills](#agentes-e-skills)
-7. [Criar os seus agentes](#criar-os-seus-agentes)
-8. [Ferramentas MCP do Colmeia](#ferramentas-mcp-do-colmeia)
-9. [Relatório completo](#relatório-completo)
-10. [Atualização](#atualização)
-11. [Documentação](#documentação)
-12. [Para desenvolvedores](#para-desenvolvedores)
+Converse, delegue e acompanhe cada agente trabalhando ao vivo,
+sem perder nenhum de vista.
+
+![Tela inicial do Colmeia](docs/img/inicio.png)
+
+**Windows 10/11** · gratuito · tudo roda na sua máquina, com a sua conta do Claude
+
+</div>
 
 ---
 
-## O que é o Colmeia
+## Por que o Colmeia existe
 
-O Colmeia é um **aplicativo desktop para Windows** (também compila para
-Linux) que funciona como mesa de trabalho para o Claude Code. Ele não é um
-modelo de IA nem substitui o Claude Code: ele **abre, organiza e acompanha**
-sessões do Claude Code que rodam na sua máquina, com a sua conta.
+O Claude Code é poderoso, mas vive no terminal. Quando você passa a ter
+**vários agentes** (um que pesquisa, um que revisa, um que organiza a sua
+semana), começam os problemas: janelas soltas, nenhuma ideia de qual
+terminou, qual travou e qual está parada esperando a sua resposta.
 
-Na mesma janela você tem:
+O Colmeia junta tudo isso numa mesa de trabalho:
 
-- **Terminais reais** com Claude Code, PowerShell, cmd ou Git Bash, num grid
-  de até 16 painéis;
-- **o status de cada Claude** ao vivo: *trabalhando*, *concluído*, *precisa
-  de você*;
-- **os seus agentes**, que ficam numa pasta sua e abrem num painel com um
-  clique ou a pedido de outro Claude;
-- **um relatório completo**, que junta os relatórios de todos os agentes num
-  HTML só.
-
-Além disso:
-
-- **Sessão salva:** layout e painéis são salvos sozinhos. Ao reabrir, o
-  Claude retoma a conversa (`--resume`) e o shell volta com a tela de antes.
-- **Várias janelas:** abra o Colmeia de novo para ter "Colmeia 2", "Colmeia 3".
-- **Atualização automática:** aviso no canto superior esquerdo quando sai
-  versão nova, com instalador assinado.
-- **Tudo local:** os terminais, os agentes e os relatórios ficam na sua
-  máquina. O Colmeia em si só fala com o GitHub, para procurar atualização
-  (o Claude Code de cada painel fala com a Anthropic, como sempre).
-
----
-
-## Que problema resolve
-
-Quem trabalha com o Claude Code em mais de uma frente ao mesmo tempo
-(revisar um cluster, investigar logs, corrigir testes) acaba com várias
-janelas de terminal soltas e sem saber qual delas terminou, qual travou e
-qual está parada esperando uma resposta. Quando o trabalho é dividido entre
-agentes, eles ficam escondidos dentro de uma conversa, sem que dê para ver
-o que cada um está fazendo.
-
-| Problema | O que o Colmeia faz |
+| Sem o Colmeia | Com o Colmeia |
 |---|---|
-| Vários terminais espalhados | **Grid** com até 16 terminais reais, em abas e divisões que você arrasta |
-| Não saber o estado de cada Claude | **Status ao vivo** em cada aba, com notificação do Windows quando um deles espera resposta |
-| Agentes rodando sem ninguém ver | Cada agente abre **num painel do grid**: você acompanha, responde e intervém |
-| Agentes genéricos, sem padrão | Só abre **os seus agentes**, definidos numa pasta sua, cada um com o próprio roteiro (skill) e as próprias regras |
-| Um relatório por agente, espalhados | **Relatório completo**: um HTML só, com um menu por agente e tudo o que cada um encontrou |
-| Perder o trabalho ao fechar | **Sessão salva**: ao abrir de novo, os painéis voltam e o Claude retoma a conversa |
-| Precisar de mais espaço | **Várias janelas** do Colmeia ao mesmo tempo |
+| Um terminal por agente, espalhados | Um chat por agente, e um grid de até 16 terminais quando precisar |
+| Descobrir no olho quem terminou | Status ao vivo: *trabalhando*, *pronto*, *precisa de você* |
+| Pedido de permissão perdido numa janela de fundo | Notificação do Windows que leva direto ao agente que espera você |
+| Agentes escondidos dentro de outra conversa | Cada agente aparece no mapa da colmeia, com as delegações em tempo real |
+| Não saber quanto gastou | Painel de custos por dia, por agente e por modelo |
 
 ---
 
-## Como funciona por dentro
+## O que dá para fazer
 
-O Colmeia é formado por quatro partes:
+### 💬 Conversar como num chat de verdade
 
-| Parte | O que é | O que faz |
-|---|---|---|
-| **A janela** | o app que você abre | barra esquerda (Novo chat, seus agentes, Histórico), no meio o chat com o agente ou o grid de terminais |
-| **Os painéis** | terminais reais (PTY no Linux, ConPTY no Windows) | cada um roda um processo independente: um Claude Code, um agente seu ou um shell |
-| **Os hooks** | avisos que cada Claude aberto pelo Colmeia manda ao app | é por eles que a aba mostra *trabalhando*, *concluído* ou *precisa de você*. Vão por `--settings` em cada painel: o seu `~/.claude/settings.json` não é alterado |
-| **O servidor MCP** | a ponte entre um Claude e o app | dá a um Claude as ferramentas para abrir os seus agentes no grid, esperar, ler os resultados e montar o relatório completo |
+Respostas em markdown ao vivo, código com cores e botão de copiar, diffs
+coloridos, ferramentas em linhas que abrem, pedidos de permissão acima da
+caixa. Escolha a pasta, o modelo (Opus, Sonnet, Haiku) e o modo de permissão
+na própria caixa de mensagem.
 
-### O Colmeia também é um servidor MCP
+![Conversa com um agente](docs/img/conversa.png)
 
-O mesmo executável funciona de dois jeitos:
+### ⬢ Ver a colmeia trabalhando
 
-| Modo | Como roda | Quem inicia |
-|---|---|---|
-| **App** (a janela) | `colmeia.exe` | você, pelo menu Iniciar |
-| **Servidor MCP** | `colmeia.exe mcp`, conversando pela entrada e saída padrão (stdio) | o Claude Code, ao abrir uma sessão |
+Cada agente é um favo que acende enquanto trabalha e fica âmbar quando
+precisa de você. Quando um Claude delega tarefas para os seus agentes, as
+linhas aparecem ao vivo no mapa.
 
-Ao clicar em **Conectar ao Claude Code** (em **Configurações**, no rodapé esquerdo), o Colmeia se
-registra no Claude Code com o comando oficial:
+![Mapa da colmeia ao vivo](docs/img/colmeia-ao-vivo.png)
+
+### ✍️ Criar e ensinar os seus agentes
+
+Os agentes são **seus**: ficam numa pasta sua, cada um com o próprio roteiro
+e as próprias regras. Crie e edite pelo app, com backup automático. Depois de
+uma conversa, **Ensinar** transforma a sua correção numa regra nova do agente,
+e **Lembrar** guarda o que ele aprendeu sobre você. Você aprova cada mudança
+vendo o diff.
+
+![Editor de agentes](docs/img/editor.png)
+
+### 💰 Saber quanto custou
+
+Custo, tokens e tempo de cada resposta, e um painel com o gasto por dia, por
+agente e por modelo.
+
+![Painel de custos](docs/img/custos.png)
+
+### 🐝 Começar sem manual
+
+Na primeira vez, as boas-vindas conferem tudo em três passos (Claude Code
+instalado, conectado e com uma pasta de agentes) e resolvem o que faltar com
+um clique. Depois, um tour de um minuto com uma abelha mostra cada parte
+**funcionando**. Ainda não tem agentes? O tour mostra agentes de exemplo e,
+no fim, ajuda a criar o seu.
+
+![Tour guiado](docs/img/tour.png)
+
+### 🍯 E mais
+
+- **Histórico** com busca, favoritas, renomear e grupos por data
+- **Conversa privada**, que não fica no Histórico nem nos custos
+- **Aviso de dados sensíveis** (CPF, senhas, chaves de API) antes de enviar
+- **Ditado por voz**, com a digitação por voz do Windows
+- **Temas** claro, escuro, *mel* e *noite na colmeia*
+- **Terminais reais** (Claude Code, PowerShell, cmd, Git Bash) em abas e divisões
+- **Sessão salva:** ao reabrir, os painéis voltam e o Claude retoma a conversa
+- **Exportar** a conversa em Markdown, ou continuar no terminal
+- **Lembrete de pausa** depois de muito tempo seguido
+- **Atualização automática**, com instalador assinado
+
+![Tema mel](docs/img/tema-mel.png)
+
+---
+
+## Como funciona
+
+O Colmeia **não é um modelo de IA** e não substitui o Claude Code. Ele abre e
+acompanha o Claude Code que já está instalado no seu computador, com a sua
+conta. Nada passa por servidores do Colmeia.
 
 ```
-claude mcp add --transport stdio --scope user colmeia -- <caminho do colmeia.exe> mcp
+Você ──> Colmeia ──> Claude Code (seu, logado na sua conta) ──> Anthropic
+                │
+                └──> os seus agentes, numa pasta sua
 ```
 
-**Desconectar** desfaz com `claude mcp remove`. Daí em diante, toda sessão
-nova do Claude Code inicia o `colmeia.exe mcp` sozinha.
+Ele também é um **servidor MCP**: conectado ao Claude Code (o que acontece
+sozinho na primeira vez que você abre o app), qualquer sessão do Claude pode
+abrir os seus agentes, esperar o resultado e juntar tudo num relatório só.
 
-O servidor MCP não faz o trabalho: ele só repassa cada chamada para o app
-aberto, por um canal local (`\\.\pipe\colmeia-<usuário>` no Windows). Quem
-abre os painéis, acompanha o status e monta o relatório é o app. Por isso as
-ferramentas exigem o Colmeia aberto. Sem ele, a resposta é "O Colmeia não
-está aberto".
+Leve por construção: feito em **Tauri + Rust**, não em Electron. Executável
+de cerca de 5 MB e ~60 MB de memória na janela.
+
+---
+
+## Estrutura ideal de uma colmeia
+
+Uma colmeia é uma pasta sua com os agentes, as skills (o roteiro de cada
+tarefa) e as regras. O exemplo abaixo segue a mesma organização de uma
+colmeia real em uso diário, com quatro agentes fictícios.
 
 ```
-Claude Code ──(MCP, stdio)──> colmeia.exe mcp ──(canal local)──> Colmeia aberto ──> painéis no grid
+minha-colmeia/
+├── .claude-plugin/
+│   └── plugin.json             nome e descrição da colmeia (obrigatório)
+├── agents/                     um arquivo por agente
+│   ├── carreira.md
+│   ├── pesquisador.md
+│   ├── professor.md
+│   └── organizador.md
+├── skills/                     uma pasta por skill; um agente pode usar várias
+│   ├── perfil-usuario/         skill compartilhada: quem é você
+│   │   ├── SKILL.md
+│   │   └── references/
+│   │       ├── curriculo.md
+│   │       └── objetivos.md
+│   ├── busca-vagas/
+│   │   └── SKILL.md
+│   ├── aula-visual/
+│   │   ├── SKILL.md
+│   │   └── assets/
+│   │       └── modelo.html     arquivo de apoio usado pelo roteiro
+│   ├── relatorio-semanal/
+│   │   ├── SKILL.md
+│   │   └── scripts/
+│   │       └── juntar_tarefas.py
+│   └── saudacao/               skill pequena que todos os agentes usam
+│       └── SKILL.md
+├── memoria/                    criada pelo app: o que cada agente sabe de você
+│   └── carreira.md
+├── permissoes.json             o que os agentes podem e não podem fazer
+└── CLAUDE.md                   opcional: qual agente cuida de quê
 ```
 
-**As ferramentas são próprias do Colmeia.** As 8 ferramentas foram escritas
-para ele, em Rust, e não vêm do Claude Code nem de outro servidor:
+<details>
+<summary><b>Ver um agente, uma skill e as permissões por dentro</b></summary>
 
-| Onde | O quê |
-|---|---|
-| `src-tauri/src/mcp.rs` | definição: nome, descrição e parâmetros que o Claude vê |
-| `src-tauri/src/agents.rs` | execução, dentro do app |
-| `src-tauri/src/meus_agentes.rs` | os seus agentes, skills e regras |
-| `src-tauri/src/relatorio.rs` | o relatório completo |
+**`.claude-plugin/plugin.json`**
 
-No Claude Code elas aparecem com o prefixo do servidor, por exemplo
-`mcp__colmeia__spawn_agents`. O servidor implementa só a parte de
-ferramentas do protocolo MCP (`initialize`, `tools/list`, `tools/call`); não
-oferece recursos nem prompts.
+```json
+{
+  "name": "minha-colmeia",
+  "version": "1.0.0",
+  "description": "4 agentes pessoais: carreira, pesquisa, estudos e organização da semana."
+}
+```
 
-### Por que consome pouco
+**`agents/carreira.md`**: o cabeçalho diz quem é o agente; o texto abaixo é
+o papel e as regras dele.
 
-O Colmeia só repassa a saída dos terminais e espera avisos; quem pesa são os
-Claudes que ele abre. Medido no Windows com `scripts/monitor-uso.ps1`: a
-janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
+```markdown
+---
+name: carreira
+description: Busca vagas, adapta o currículo para cada vaga e acompanha as candidaturas. Use para tudo sobre emprego.
+skills:
+  - perfil-usuario
+  - busca-vagas
+  - saudacao
+---
 
-- **Tauri, não Electron:** a interface usa o WebView2 que já vem no Windows,
-  sem embutir um Chromium; o núcleo é Rust nativo.
-- **Executável de ~5 MB:** compilado para tamanho (`opt-level = "s"`, LTO,
-  `strip`).
-- **Nada fica perguntando:** cada painel tem uma thread que dorme até chegar
-  saída, repassa e volta a dormir; o status vem dos hooks, sem ler a tela.
-- **Memória com teto:** histórico de 2 MB por painel, até 16 painéis (32 MB no
-  pior caso).
-- **Tela sem desperdício:** a saída vai em binário até o terminal, e
-  redimensionar faz no máximo um ajuste por quadro.
+# Agente Carreira
+
+Você cuida da carreira do usuário. Antes de qualquer tarefa, leia a skill
+`perfil-usuario` para saber a experiência e os objetivos dele.
+
+## Como trabalhar
+- Vagas: siga a skill `busca-vagas` e entregue uma tabela com link, empresa,
+  modelo (remoto, híbrido) e por que a vaga combina com o perfil.
+- Nunca se candidate em nome do usuário: prepare o material e peça aprovação.
+
+## Regras aprendidas
+- Mostrar só vagas remotas ou na cidade do usuário.
+```
+
+> A seção `## Regras aprendidas` é preenchida pelo botão **Ensinar ao
+> agente**, e o arquivo `memoria/carreira.md`, pelo **Lembrar**. Você aprova
+> cada mudança antes de ela ser gravada.
+
+**`skills/busca-vagas/SKILL.md`**: o roteiro, em passos com critério de
+pronto.
+
+```markdown
+---
+name: busca-vagas
+description: Procura vagas compatíveis com o perfil e monta uma lista comparável.
+---
+
+# Busca de vagas
+
+1. Leia `${CLAUDE_SKILL_DIR}/../perfil-usuario/references/objetivos.md`.
+   Pronto quando souber cargo, senioridade, cidade e faixa salarial.
+2. Pesquise em pelo menos três fontes. Descarte vagas com mais de 30 dias.
+3. Para cada vaga, dê uma nota de 0 a 10 de aderência ao perfil e explique.
+4. Entregue as 10 melhores numa tabela, da maior nota para a menor.
+```
+
+**`permissoes.json`**: vale para todos os agentes. Para um agente ter regras
+próprias, crie `permissoes/<agente>.json` no mesmo formato.
+
+```json
+{
+  "permissions": {
+    "allow": ["WebSearch", "WebFetch", "Read", "Glob", "Grep", "Bash(mkdir *)"],
+    "deny": [
+      "Bash(rm -rf *)",
+      "Bash(git push --force*)",
+      "Read(**/.env)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(~/.ssh/**)"
+    ]
+  }
+}
+```
+
+**`CLAUDE.md`**: as regras para o Claude que escolhe e delega.
+
+```markdown
+| Agente | Cuida de |
+| :--- | :--- |
+| `carreira` | vagas, currículo, candidaturas |
+| `pesquisador` | pesquisas na web com fontes |
+| `professor` | aulas e exercícios sobre qualquer assunto |
+| `organizador` | agenda e relatório da semana |
+
+Sempre delegue ao agente dono do assunto. Um pedido com dois assuntos vira
+um agente para cada um.
+```
+
+</details>
+
+**Boas práticas**
+
+- **A `description` é o que mais importa:** é por ela que o Claude decide qual
+  agente chamar. Diga o que o agente faz e quando usá-lo.
+- **Um agente por área, uma skill por tarefa.** O agente diz *quem* é; a skill
+  diz *como* fazer. Skills pequenas são reaproveitadas por vários agentes.
+- **O que é longo vai para `references/`** (currículo, guias de estilo,
+  exemplos), e o que é código vai para `scripts/`. O roteiro os cita com
+  `${CLAUDE_SKILL_DIR}`, que vira o caminho da pasta da skill.
+- **Passos com critério de pronto:** "pronto quando…" deixa claro quando o
+  agente pode seguir para o passo seguinte.
+- **Comece pelo `deny`:** bloqueie apagar em massa, `push --force` e a leitura
+  de segredos (`.env`, chaves, `~/.ssh`) antes de liberar qualquer outra coisa.
+- **Nome sem espaços nem acentos** (`busca-vagas`), igual no arquivo e no
+  `name:` do cabeçalho.
+
+Não quer montar na mão? Nas boas-vindas, **Criar minha colmeia** cria essa
+estrutura com um primeiro agente explicado linha a linha, e o **editor de
+agentes** do app confere o formato antes de salvar. Os detalhes de cada campo
+estão no [Guia completo](docs/GUIA.md#criar-os-seus-agentes).
 
 ---
 
 ## Instalar
 
 1. Instale o [Claude Code](https://docs.claude.com/en/docs/claude-code) e
-   faça login (`claude --version` deve responder).
-2. Baixe o `Colmeia_<versão>_x64-setup.exe` em
-   [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório
-   é privado: precisa de acesso) e rode. O Windows avisa "Editor
-   desconhecido": **Mais informações → Executar assim mesmo**.
-3. Para a atualização automática: GitHub CLI logado numa conta com acesso ao
-   repositório (`gh auth login`).
+   entre na sua conta (precisa de um plano pago do Claude ou de uma chave de
+   API).
+2. Baixe o `Colmeia_<versão>_x64-setup.exe` na página de
+   [Releases](https://github.com/crisz-source/Colmeia/releases) e rode.
+3. O Windows pode mostrar "O Windows protegeu o computador", porque o
+   instalador não tem certificado de editor: clique em **Mais informações →
+   Executar assim mesmo**.
+4. Abra o Colmeia. As boas-vindas fazem o resto.
 
 ---
 
-## Usar o Colmeia
+## Perguntas comuns
 
-**Primeira vez:** o Colmeia abre as **boas-vindas** em três passos, cada um
-com ✓ ou com o que falta e um botão para resolver: (1) o Claude Code
-instalado e com a conta conectada, (2) a pasta dos seus agentes (**Criar
-minha colmeia** monta uma pasta nova com um primeiro agente explicado linha a
-linha) e (3) a primeira mensagem. No fim, um **tour** de um minuto: uma
-abelha passa pelos pontos da tela e mostra cada um funcionando (digita um
-pedido na caixa e a conversa acontece no balão, abre os menus, acende os
-agentes, mostra o mapa e os custos com dados de exemplo e troca o tema por
-um instante). Nada é enviado nem gravado, e a tela volta como estava. Setas
-do teclado navegam; Esc sai. As duas
-coisas voltam por Configurações → Ajuda. As boas-vindas reaparecem sozinhas
-se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
+**Preciso pagar pelo Colmeia?**
+Não. Você usa a sua própria conta do Claude; o custo do Claude é o da sua
+assinatura ou da sua chave de API.
 
-1. **Tela inicial:** acima da caixa, a **sua colmeia** ganha favos conforme
-   você cria agentes, conversa e favorita (passe o mouse para ver a conta).
-2. **Novo chat** ou um agente em **Agentes** (barra esquerda) → escreva na
-   caixa e dê Enter. A conversa é um chat, como no Claude Code desktop: a
-   resposta chega ao vivo em markdown, as ferramentas aparecem em linhas que
-   abrem, e os pedidos de permissão ficam acima da caixa (**Negar**,
-   **Permitir sempre nesta sessão**, **Permitir**).
-   - Blocos de código têm a linguagem, cores de sintaxe e **Copiar**.
-   - Edições de arquivo (Edit, MultiEdit, Write) aparecem como diff
-     colorido, no pedido de permissão e na linha da ferramenta.
-   - Quando o Claude delega a um subagente, a linha dele mostra o passo
-     atual ao vivo, quantas ferramentas usou e cada uma delas.
-3. **"/"** no começo da caixa lista as skills e os comandos do agente;
-   "/les" filtra os que começam assim. ↑/↓ escolhem, Enter ou Tab completam.
-4. **Na linha de baixo da caixa:**
-   - **pasta** (📁): onde as conversas e os painéis novos abrem, com as
-     pastas recentes e "Escolher pasta…". Numa conversa aberta mostra a
-     pasta dela;
-   - **modelo** (Padrão, Opus, Sonnet, Haiku) e **permissões** (Pede
-     permissão, Plano, Aceitar edições, Automático). Trocar no meio da
-     conversa vale a partir da próxima resposta. Painéis novos do Claude
-     também abrem com essa escolha;
-   - **Privado**: a próxima conversa não entra no Histórico nem nos Custos,
-     e o Claude Code não grava o conteúdo (`--no-session-persistence`).
-     Some ao fechar e não dá para retomar; vale só para aquela conversa;
-   - **microfone** (Windows): abre a digitação por voz do Windows (Win+H) na
-     caixa. Na primeira vez o Windows pode pedir para ligar o
-     reconhecimento de voz online.
-   - Antes de enviar, o Colmeia procura **dados sensíveis** na mensagem (CPF
-     válido, `senha: ...`, chaves e tokens da Anthropic, OpenAI, GitHub,
-     AWS, Google, Slack, JWT e chaves privadas). Achando, mostra o que
-     encontrou mascarado e pergunta: **Ocultar e enviar** (troca por
-     `[CPF oculto]`...), **Enviar assim mesmo** ou **Voltar e editar**. A
-     checagem roda só no computador.
-5. **Custo:** depois de cada resposta, uma linha com a duração, os tokens e o
-   custo estimado; ao lado da pílula, o total da conversa. É o preço da API:
-   na assinatura Pro/Max não é cobrado à parte. **Custos** (rodapé da barra
-   esquerda) soma as respostas do chat por dia, agente e modelo (7, 30, 90
-   dias ou tudo), com gráfico e tabela. Painéis de terminal não entram (o
-   Claude Code não informa custo neles).
-6. **Botões da conversa** (ao lado da pílula): **Exportar** em Markdown,
-   **Continuar no terminal** (`claude --resume` num painel) e **Encerrar**
-   (fecha o Claude da conversa; ela fica no Histórico). Na aba de um painel
-   do Claude, o botão de balão leva a conversa de volta ao chat.
-7. **Histórico** (embaixo dos agentes): cada conversa fica guardada. Clique
-   para ler de novo; o Claude só é aberto (`claude --resume`) quando você
-   manda a próxima mensagem. Conversa parada há 10 minutos fora da tela tem
-   o Claude fechado e volta sozinha no próximo envio. Passando o mouse:
-   **★ favoritar** (fica no grupo Favoritas, no topo, e nunca sai pelo
-   limite de conversas), **✎ renomear** (vazio volta ao título automático)
-   e **×** tirar. Grupos por data (Hoje, Ontem, Últimos 7 dias) e, com 6
-   conversas ou mais, uma busca por título, agente ou pasta.
-8. **O agente aprende com você** (as duas coisas só gravam com a sua
-    aprovação):
-    - **Memória:** quando você revela uma preferência duradoura ("prefiro
-      vagas remotas"), o agente propõe guardar e o chat mostra **Lembrar
-      isto nas próximas conversas?**. Aceitando, o fato vai para
-      `memoria/<agente>.md` na pasta dos agentes e entra no prompt do agente
-      nas próximas conversas. Para ver, editar ou apagar: **Editar agentes**
-      → *memória*, embaixo do agente.
-    - **Ensinar ao agente** (botão do cérebro ao lado da pílula, em conversas
-      com agente): escreva a correção ("não, eu quis dizer só Curitiba"); um
-      Claude rápido (Haiku, sem ferramentas) a reescreve como regra, você
-      ajusta se quiser, vê o diff do arquivo do agente e **Aprova**. A regra
-      entra na seção `## Regras aprendidas` do `agents/<agente>.md` (com
-      backup da versão anterior).
-9. **Colmeia ao vivo** (barra esquerda): um favo por agente, com o estado
-    em palavras (trabalhando, precisa de você, pronto, dormindo) e um "!"
-    quando ele espera você. Quando um Claude delega pelo MCP, linhas animadas
-    ligam o Claude do centro aos agentes que ele abriu. Clique num favo para
-    ir ao agente. O número ao lado do botão conta quem precisa de você.
-10. **Avisos:** quando uma resposta termina numa conversa que não está na
-   tela, aparece um aviso no rodapé; com a janela sem foco, notificação do
-   Windows. Clicar na notificação traz o Colmeia e abre o agente que espera
-   você (ou a conversa que terminou).
-11. Terminais: a pílula no alto (agente ▾) também abre shells; os layouts
-   (1×1 a 4×4) aparecem com o grid. Os agentes que um Claude abre pelo MCP
-   ficam em terminais. Quando algo *precisa de você*, clique em **Ir** no
-   alerta da barra esquerda.
-12. **Configurações** por assunto: *Conectar ao Claude Code*, *Onde ficam
-    meus agentes*, *Aparência* (seguir o sistema, claro, escuro, **mel** e
-    **noite na colmeia**; o botão do sol/lua no alto alterna entre os pares),
-    *Notificações* (ligar ou não cada aviso), *Bem-estar* (lembrete de pausa
-    depois de 30, 50 ou 90 minutos de uso ativo; cinco minutos parado contam
-    como pausa) e *Ajuda* (boas-vindas e tour).
-13. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
-   como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
-14. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
-    com ele fechado, o Colmeia abre sozinho e a ferramenta segue.
+**Meus dados vão para algum lugar?**
+Não para o Colmeia. As conversas, os agentes e os custos ficam no seu
+computador. O Claude Code fala com a Anthropic, como sempre; o Colmeia só
+fala com o GitHub, para procurar atualização.
+
+**Preciso saber programar para criar um agente?**
+Não. **Criar minha colmeia** monta uma pasta com um agente de exemplo
+explicado linha a linha, e o editor confere o formato antes de salvar.
+
+**Funciona no Linux?**
+O app compila para Linux e tem testes automáticos lá, mas o foco hoje é o
+Windows.
 
 ---
 
-## Agentes e skills
+## Saiba mais
 
-### Agentes
-
-Um agente é um Claude Code com um papel definido: quem ele é, o que pode
-fazer, quais ferramentas usa e qual roteiro segue. Exemplos: um auditor de
-Kubernetes, um analista de custos da Azure, um investigador de logs.
-
-**No Colmeia, os agentes são seus.** Ficam numa pasta que você escolhe, e o
-Colmeia não traz nenhum agente pronto nem abre um Claude genérico no lugar
-deles. Trocar ou criar um agente é editar essa pasta, sem mexer no Colmeia.
-
-Há duas formas de abrir um agente:
-
-1. **Você clica** no agente em **Agentes** (barra esquerda) e conversa com
-   ele no chat.
-2. **Um Claude pede ao Colmeia** (pelo MCP). Você diz a um Claude conectado
-   ao Colmeia, por exemplo: *"Usando o Colmeia, abra o k8s-auditor no
-   cluster de homologação e o log-hunter nos pods da API, e junte os achados
-   num resumo"*. O Claude:
-   1. consulta quais agentes existem (`available_agents`);
-   2. abre cada um num painel com a tarefa dele (`spawn_agents`);
-   3. espera todos (`wait_for_agents`) e lê as respostas (`read_agent_result`);
-   4. junta os relatórios num só (`build_full_report`).
-
-   Se o nome pedido não estiver na sua pasta, o Colmeia recusa e lista os
-   que existem.
-
-Cada agente começa com **contexto próprio**: não vê a conversa de quem o
-abriu nem o trabalho dos outros agentes. Ele recebe só a tarefa, o próprio
-papel e o próprio roteiro.
-
-### Skills: o roteiro de cada agente
-
-Uma skill é um arquivo `SKILL.md` com o passo a passo de um trabalho:
-quais comandos rodar, o que verificar e como montar o relatório. O agente
-diz qual skill usa no campo `skills:`.
-
-**A skill vai junto com o agente.** Quando o Colmeia abre um agente, ele
-coloca o conteúdo das skills desse agente, e só delas, nas instruções
-iniciais dele. O agente já começa sabendo o roteiro, sem precisar carregar
-nada. Se o agente bloqueia a ferramenta `Skill` (`disallowedTools: Skill`),
-ele não consegue carregar a skill de outro agente: cada um fica no próprio
-roteiro.
-
-| | Agente | Skill |
-|---|---|---|
-| O que é | quem faz: papel, regras, ferramentas | como fazer: passo a passo do trabalho |
-| Arquivo | `agents/<nome>.md` | `skills/<nome>/SKILL.md` |
-| Ligação | lista as skills no campo `skills:` | é lida pelo Colmeia e entregue ao agente que a lista |
-
-### O que cada um recebe
-
-| Quem | Recebe do Colmeia |
-|---|---|
-| **O agente** | a tarefa, o papel dele, o conteúdo das skills dele, o padrão visual de relatório, as permissões dele (`permissoes/<agente>.json`, ou o `permissoes.json` da raiz) e acesso de leitura à pasta de agentes (para os `references/` e `scripts/` da skill) |
-| **O Claude que pede os agentes** | a lista de agentes (nome e descrição) e o `CLAUDE.md` da pasta, com as suas regras de delegação |
-
-O `CLAUDE.md` da pasta nunca vai para os agentes, e as skills nunca vão para
-quem pede.
-
-### Preciso entender de plugin do Claude Code?
-
-Não. A pasta segue o formato de plugin do Claude Code porque é o que o
-Claude Code entende, mas você só precisa criar os arquivos no formato da
-próxima seção. O Colmeia cuida do resto: aponta o Claude para a pasta, abre
-o agente certo, entrega as skills e aplica as permissões.
-
----
-
-## Criar os seus agentes
-
-Pelo app: **Editar agentes** (embaixo da lista de Agentes, ou em
-Configurações) abre os arquivos da pasta configurada: agentes, skills,
-permissões e `CLAUDE.md`. **+ Agente** e **+ Skill** criam o arquivo com um
-modelo (e, sem `permissoes.json` na raiz, um `permissoes/<agente>.json` vazio,
-em que tudo pede permissão). Ao salvar (botão ou Ctrl+S), o Colmeia confere o
-arquivo (o `name` do cabeçalho igual ao nome do arquivo, JSON de permissões
-só com `permissions`) e avisa de skill que não existe; a versão anterior fica
-em `%APPDATA%\Colmeia\backups\agentes\<data-hora>\`. Na mão, a
-estrutura é esta:
-
-1. Crie uma pasta (por exemplo `C:\meus-agentes`) com esta estrutura:
-
-   ```
-   C:\meus-agentes\
-     .claude-plugin\
-       plugin.json                        obrigatório: o nome da pasta de agentes
-     agents\
-       revisor-terraform.md               um arquivo por agente (pelo menos 1)
-     skills\
-       revisao-terraform\
-         SKILL.md                         o roteiro de cada skill
-         scripts\  references\            arquivos de apoio da skill (opcional)
-     CLAUDE.md                            opcional: regras de quem escolhe e delega
-     permissoes<agente>.json             o que cada agente pode rodar (ou permissoes.json)
-     permissoes.json                      o que todos podem rodar (se faltar o do agente)
-   ```
-
-2. `.claude-plugin\plugin.json`: o nome da pasta de agentes (só letras,
-   números, `-` e `_`):
-
-   ```json
-   { "name": "meus-agentes" }
-   ```
-
-3. `agents\revisor-terraform.md`: um arquivo por agente:
-
-   ```markdown
-   ---
-   name: revisor-terraform
-   description: Revisa código Terraform e aponta riscos. Somente leitura.
-   skills: revisao-terraform
-   tools: Bash, Read, Glob, Grep
-   disallowedTools: Skill, Agent
-   model: inherit
-   ---
-
-   Você é um engenheiro de plataforma sênior. Revise o Terraform da pasta
-   atual seguindo a sua skill e entregue um relatório por severidade.
-   Não altere arquivos.
-   ```
-
-   - `name`: como o agente aparece e como é pedido. Sem espaços nem acentos.
-   - `description`: o que ele faz. É o que o Claude lê para escolher o agente.
-   - `skills`: as skills dele (uma ou mais, separadas por vírgula).
-   - `tools` / `disallowedTools`: ferramentas liberadas e bloqueadas.
-   - O texto depois do `---` é o papel e as regras do agente. A seção
-     `## Regras aprendidas` é onde o **Ensinar ao agente** acrescenta regras.
-   - `memoria/<agente>.md` (opcional): o que o agente sabe sobre você, uma
-     linha por fato. Entra no prompt do agente; o chat acrescenta fatos
-     quando você aprova.
-
-4. `skills\revisao-terraform\SKILL.md`: o roteiro. O nome da pasta é o que
-   vai em `skills:`.
-
-   ```markdown
-   ---
-   name: revisao-terraform
-   description: Checklist de revisão de Terraform.
-   ---
-   # Revisão de Terraform
-   1. Rode `terraform validate` e `terraform plan` (nunca `apply`).
-   2. Verifique: estado remoto, versões fixadas, segredos no código, tags.
-   3. Monte o relatório com o modelo em ${CLAUDE_SKILL_DIR}/references/modelo.md
-   ```
-
-   `${CLAUDE_SKILL_DIR}` vira o caminho da pasta da skill, para ela usar
-   arquivos de apoio (`scripts/`, `references/`).
-
-5. Permissões: `permissoes<agente>.json` (o `name` do agente) vale só
-   para ele; sem esse arquivo, vale o `permissoes.json` da raiz, para todos.
-   **Agente sem nenhum dos dois não abre.** Formato:
-
-   ```json
-   {
-     "permissions": {
-       "allow": ["Bash(terraform validate*)", "Bash(terraform plan*)"],
-       "deny":  ["Bash(terraform apply*)", "Bash(terraform destroy*)"]
-     }
-   }
-   ```
-
-   As regras `deny` barram o comando escrito do jeito previsto. Para
-   garantir somente leitura, use também uma credencial de leitura.
-
-6. `CLAUDE.md` (opcional): as regras para o Claude que **escolhe e delega**
-   os agentes. Normalmente traz uma tabela de qual agente cuida de qual
-   área e como delegar:
-
-   ```markdown
-   # Regras dos meus agentes
-
-   | Agente | Skill | Escopo |
-   | :--- | :--- | :--- |
-   | `revisor-terraform` | `revisao-terraform` | Código Terraform |
-   | `k8s-auditor` | `k8s-cluster-audit` | Clusters Kubernetes |
-
-   1. Sempre delegue ao agente dono da área; não rode as skills você mesmo.
-   2. Um pedido que cobre duas áreas vira um agente por área, cada um com a sua parte.
-   3. Itens na seção "Fora do escopo" de um relatório: mostre ao usuário e pergunte
-      antes de acionar outro agente.
-   ```
-
-   O Colmeia envia esse arquivo na resposta de `available_agents` (campo
-   `rules`), a ferramenta que o Claude consulta antes de abrir agentes. Mudou
-   o arquivo, vale no próximo pedido. O Claude Code não carrega sozinho um
-   `CLAUDE.md` de dentro de uma pasta de plugin; por isso o Colmeia faz essa
-   entrega. Limite: 20 KB.
-
-7. No Colmeia: **Configurações** → **Escolher pasta…** → escolha a pasta. Os
-   agentes aparecem na lista. Agente novo ou editado vale ao voltar para a
-   janela, sem reiniciar.
-
-8. Para um Claude pedir os agentes: em **Configurações** (rodapé esquerdo), **Conectar ao
-   Claude Code** (uma vez). Numa sessão nova do Claude, peça pelo nome:
-   *"Usando o Colmeia, abra o revisor-terraform na pasta infra/"*.
-
-Se algo estiver fora do formato, o Colmeia diz o quê: pasta sem
-`plugin.json`, nome inválido, skill listada sem `SKILL.md`, ou
-arquivo de permissões com chave diferente de `permissions` ou agente sem
-nenhum arquivo de permissões.
-
-Se `permissoesonte.json` declarar `raiz_plugin` diferente da pasta
-escolhida, as regras de caminho geradas para aquela pasta não casariam com
-a real (e um agente leria a skill do outro, porque o Colmeia libera leitura
-da pasta de agentes). O Colmeia troca o caminho nas regras ao abrir cada
-agente, sem editar os arquivos, e mostra o aviso embaixo de **Agentes** (passe
-o mouse sobre a linha da pasta).
-
----
-
-## Ferramentas MCP do Colmeia
-
-Depois de **Conectar ao Claude Code** (uma vez), toda sessão nova do Claude
-Code ganha estas 8 ferramentas. Você não as chama diretamente: pede em
-linguagem normal ("Usando o Colmeia, ...") e o Claude usa as ferramentas.
-Elas precisam do Colmeia aberto. Como elas chegam ao Claude está em
-[O Colmeia também é um servidor MCP](#o-colmeia-também-é-um-servidor-mcp).
-
-| Ferramenta | Para que serve | O que recebe | O que devolve |
-|---|---|---|---|
-| `available_agents` | ver quais agentes você tem. O Claude chama esta primeiro | nada | nome e descrição de cada agente e, se existir, o `CLAUDE.md` da pasta (`rules`) |
-| `spawn_agents` | abrir agentes no grid, cada um com a sua tarefa | lista de `{ agent, task }` (e opcionais: `name`, `cwd`, `worktree`, `permission_mode`) | o id de cada agente aberto. Recusa nome que não esteja na sua pasta |
-| `wait_for_agents` | esperar os agentes terminarem ou precisarem de você | ids (opcional) e tempo máximo (até 60 s por chamada) | situação de cada um e, dos concluídos, o caminho dos relatórios (`reports`) |
-| `read_agent_result` | ler a resposta final de um agente | id | o texto da resposta e os relatórios citados |
-| `build_full_report` | juntar os relatórios de todos num só | ids, pasta e relatórios avulsos (todos opcionais) | o caminho do `relatorio-completo_DD-MM-AAAA.html` |
-| `send_to_agent` | mandar mais uma mensagem a um agente aberto | id e texto | confirmação |
-| `list_agents` | ver os agentes abertos e a situação de cada um | nada | lista com tarefa, pasta e situação |
-| `close_agent` | fechar um agente | id | confirmação (o agente continua entrando no relatório completo) |
-
-Regras que valem para todas:
-
-- **Só os seus agentes:** nenhuma ferramenta abre um Claude genérico.
-- **Só os agentes que ela abriu:** terminais que você abriu à mão ficam fora
-  do alcance do MCP.
-- **Você no controle:** agentes abrem no modo de permissão manual. Pedido de
-  permissão ou pergunta aparece no painel e só você responde.
-  `bypassPermissions`, `auto` e `dontAsk` nunca são aceitos pelo MCP.
-
----
-
-## Relatório completo
-
-Quando os agentes terminam, o Claude que os pediu chama `build_full_report` e
-o Colmeia grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes:
-
-- **Menu à esquerda:** *Visão geral* e um item por agente. Clicando num
-  agente, aparece tudo o que ele encontrou.
-- **Como o Colmeia acha cada relatório:** o agente termina a resposta com
-  `RELATORIO: <caminho>` para cada arquivo que gravou. Sem essa linha, vale um
-  `.html` novo na pasta dele.
-- **Dados do relatório:** uma linha `DADOS: <caminho>.json` aponta o JSON
-  do relatório (`meus-agentes/relatorio@1`). `read_agent_result` devolve em
-  `data` o resumo validado: contagem por severidade, destaque, tendência
-  (novos/resolvidos) e `fora_do_escopo`, que o Claude mostra ao usuário como
-  sugestão, sem acionar outro agente sozinho.
-- **Agente sem relatório HTML:** entra com a resposta final, para nenhum
-  achado ficar de fora.
-- **Exportar PDF:** botão no topo do menu. Monta todos os agentes em sequência,
-  um por página, e abre a janela de impressão: escolha **Salvar como PDF**.
-- **Agentes já fechados** também entram.
-- **Mesmo visual:** todo agente recebe o mesmo padrão de CSS para os
-  relatórios, e o relatório completo aplica esse padrão também aos
-  relatórios antigos.
-- **Nome do arquivo:** usa hífens (`28-10-2026`) porque o Windows não aceita
-  barra em nome de arquivo. Gerado de novo no mesmo dia, vira `_2`, `_3`, sem
-  sobrescrever.
-
----
-
-## Atualização
-
-O Colmeia consulta as releases ao abrir e a cada 30 minutos. Quando sai
-uma versão nova, aparece um aviso no canto superior esquerdo:
-
-- **Atualizar agora**: salva a sessão, baixa a versão, confere a assinatura,
-  instala e abre de novo. Feche as outras janelas do Colmeia antes.
-- **Atualizar depois**: o aviso volta em 3 horas.
-
-O instalador de cada versão é assinado com a chave do projeto, e o Colmeia
-só instala o que tiver essa assinatura.
-
----
-
-## Documentação
-
-- [Manual de uso](docs/MANUAL.md): tela, atalhos, problemas comuns
+- [Guia completo](docs/GUIA.md): cada recurso em detalhe, como criar agentes e skills, ferramentas MCP
+- [Manual de uso](docs/MANUAL.md): tela, atalhos e problemas comuns
 - [Arquitetura](docs/ARQUITETURA.md): como funciona por dentro
-- [Regras](docs/REGRAS.md): cada regra e onde está no código
-- [Windows](docs/WINDOWS.md): compilar e testar no Windows
-- [Worklogs](docs/worklog/): decisões, problemas com causa raiz e testes
-- [Diagramas](excalidraw/): visões em Excalidraw, como
-  [Colmeia e agentes](excalidraw/25-colmeia-e-agentes.excalidraw) e
-  [Relatório completo](excalidraw/26-relatorio-completo.excalidraw)
+- [Compilar no Windows](docs/WINDOWS.md)
 
----
+<div align="center">
 
-## Para desenvolvedores
+Feito com Rust, TypeScript e muito mel. 🐝
 
-App em Tauri 2 (Rust + TypeScript; WebView2 no Windows, WebKitGTK no Linux).
-
-| Caminho | O que é |
-|---|---|
-| `crates/colmeia-core` | Núcleo sem interface: terminais (PTY), histórico, status e detector do diálogo de confiança |
-| `src-tauri` | App Tauri; também os subcomandos `colmeia hook` e `colmeia mcp` |
-| `src` | Interface (TypeScript, xterm.js, dockview) |
-| `tests/e2e` | Testes de ponta a ponta (WebDriver) e o Claude simulado |
-
-```bash
-npm install
-npm run tauri dev          # desenvolvimento
-npm run tauri build        # Windows: .exe e .msi em target\release\bundle\ (precisa da chave de assinatura, ver docs/WINDOWS.md)
-cargo test --workspace     # testes
-```
-
-**Publicar uma versão:** troque a versão em `Cargo.toml`, `package.json` e
-`src-tauri/tauri.conf.json` (e rode `npm install --package-lock-only`),
-faça o commit e crie a tag: `git tag -a vX.Y.Z -m "o que mudou"` e
-`git push origin main vX.Y.Z`. A CI testa, gera e assina os instaladores e
-publica a release; os Colmeias instalados recebem o aviso.
-
-Linux (Ubuntu 22.04+), dependências do sistema:
-
-```bash
-sudo apt-get install -y build-essential pkg-config libssl-dev file \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev \
-  libayatana-appindicator3-dev librsvg2-dev
-```
-
-Testes de interface: `node tests/e2e/ui-windows.mjs` (Windows) e
-`scripts/e2e-webdriver.sh` (Linux), ambos com o Claude simulado.
+</div>

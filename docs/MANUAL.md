@@ -25,8 +25,7 @@ shells.
 Instalação:
 
 1. Baixe o `Colmeia_<versão>_x64-setup.exe` em
-   [Releases](https://github.com/crisz-source/Colmeia/releases) (o repositório
-   é privado: precisa de acesso), ou gere com `npm run tauri build` (fica em
+   [Releases](https://github.com/crisz-source/Colmeia/releases), ou gere com `npm run tauri build` (fica em
    `target\release\bundle\nsis\`).
 2. **Feche o Colmeia** antes de instalar uma versão nova.
 3. Rode o instalador. O SmartScreen avisa "Editor desconhecido" (o
@@ -43,9 +42,8 @@ X.Y.Z** (sem travar o resto do app) com dois botões:
   agentes trabalhando, ele pergunta antes.
 - **Atualizar depois**: o aviso volta em 3 horas (mesmo fechando o app).
 
-O repositório é privado: a atualização usa o login do GitHub CLI desta
-máquina (`gh auth login`, com uma conta que acesse o repositório). Sem ele,
-o aviso não aparece e **Sobre** mostra o motivo.
+A atualização lê a última release pública do GitHub, sem login. Sem
+internet, o aviso não aparece e **Sobre** mostra o motivo.
 
 Se o atalho continuar com o ícone antigo depois de atualizar, é o cache de
 ícones do Windows: rode `ie4uinit.exe -show`.

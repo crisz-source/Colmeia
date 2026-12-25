@@ -3,7 +3,7 @@
 // Rodado por scripts/e2e-webdriver.sh, que prepara Xvfb, D-Bus isolado,
 // XDG_RUNTIME_DIR e CLAUDE_CONFIG_DIR temporários e o Claude simulado.
 import { execFileSync, execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -92,6 +92,24 @@ const typeInPane = async (id, text) => {
   await click(`[data-pane-host="${id}"] .xterm-screen`);
   await wd("POST", s(`/element/${await find(`[data-pane-host="${id}"] .xterm-helper-textarea`)}/value`), { text });
 };
+// Desde a 0.9 o app abre no chat: o menu da pílula (na tela inicial) abre
+// shells; com painéis abertos, o "Novo chat" traz a tela inicial de volta.
+const openShell = async () => {
+  if (await js("return document.querySelector('#home').hidden")) await click("#new-chat");
+  await click("#pill-pick");
+  await click('#launch [data-kind="shell"]');
+  await until("grid à mostra", () => js("return document.querySelector('#home').hidden"));
+};
+// Claude na pílula escolhe com quem o chat conversa, não abre painel: com
+// ele escolhido, o "+" das abas abre um terminal do Claude (Esc volta ao grid).
+const openClaude = async () => {
+  await click("#new-chat");
+  await click("#pill-pick");
+  await click('#launch [data-kind="claude"]:not([data-agent])');
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return 1");
+  await until("grid à mostra", () => js("return document.querySelector('#home').hidden"));
+  await click(".dv-left-actions-container .tab-new-btn");
+};
 
 // ---------- Processos ----------
 function appPid() {
@@ -155,17 +173,49 @@ let userShell, userClaude, agents;
 
 try {
   await check("abre vazio, com shells e 'não conectado'", async () => {
-    await until("estado vazio", () => js("return !!document.querySelector('.empty-state button')"));
-    await until("shells", () => js("return document.querySelectorAll('#launch [data-kind=shell]').length > 0"));
+    await until("app carregado", () => js("return document.querySelectorAll('#launch [data-kind=shell]').length > 0"), 30000);
+    // Primeiro uso: as boas-vindas abrem por cima de tudo (diálogo modal).
+    await until("boas-vindas", () => js("return document.querySelector('#welcome').open"), 5000).then(
+      () => click("#welcome-skip"),
+      () => undefined, // já vistas numa execução anterior
+    );
+    await until("sem diálogo aberto", () => js("return !document.querySelector('dialog[open]')"));
+    await until("tela inicial", () => js("return !document.querySelector('#home').hidden && document.querySelectorAll('[data-pane-tab]').length === 0"));
     await until("status da conexão", async () => (await js("return document.querySelector('#connect-sub').textContent")) === "não conectado");
     await shot("01-vazio");
   });
 
+  await check("boas-vindas sem conta: 'Entrar na conta' abre o terminal do login na grade e libera a tela", async () => {
+    const semConta = join(TMP, "sem-conta");
+    writeFileSync(semConta, "");
+    try {
+      await click("#settings-btn");
+      await until("Configurações", () => js("return document.querySelector('#settings').open"));
+      await click("#help-welcome");
+      await until("passo 1 pede login", () => js("const b = document.querySelector('#welcome-steps .wstep .btn-accent'); return b?.textContent === 'Entrar na conta'"), 20000);
+      await shot("00-boas-vindas-sem-conta");
+      await click("#welcome-steps .wstep .btn-accent");
+      await until("boas-vindas fechou", () => js("return !document.querySelector('#welcome').open"));
+      await until("terminal do login na grade", async () => (await tabIds()).length === 1);
+      const id = (await tabIds())[0];
+      await until("processo do Claude", () => paneProcs().length === 1);
+      const r = { grade: await js("return document.querySelector('#home').hidden"), badge: await badgeOf(id), aviso: await msg() };
+      if (!r.grade || r.badge === "shell" || !r.aviso.includes("Boas-vindas")) throw new Error(JSON.stringify(r));
+      await shot("00b-login-na-grade");
+      await click(`[data-pane-tab="${id}"] [data-act="close"]`);
+      await until("aba some", async () => (await tabIds()).length === 0);
+      await until("processo some", () => paneProcs().length === 0, 5000);
+      return `badge ${r.badge}; "${r.aviso}"`;
+    } finally {
+      rmSync(semConta, { force: true });
+    }
+  });
+
   await check("Shell e Claude abrem abas com processo real; Claude ganha status", async () => {
-    await click('#launch [data-kind="shell"]');
+    await openShell();
     await until("1 aba", async () => (await tabIds()).length === 1);
     userShell = (await tabIds())[0];
-    await click('#launch [data-kind="claude"]');
+    await openClaude();
     await until("2 abas", async () => (await tabIds()).length === 2);
     userClaude = (await tabIds()).find((i) => i !== userShell);
     await until("2 processos", () => paneProcs().length === 2);
@@ -353,6 +403,8 @@ try {
   });
 
   await check("conectar e desconectar do Claude Code (config temporária)", async () => {
+    await click("#settings-btn"); // a conexão fica em Configurações desde a 0.9
+    await until("Configurações", () => js("return document.querySelector('#settings').open"));
     await click("#connect-actions .btn-accent");
     await until("conectado", async () => (await js("return document.querySelector('#connect-title').textContent")) === "Claude conectado", 40000);
     const cfg = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "utf8"));
@@ -363,6 +415,7 @@ try {
     await until("desconectado", async () => (await js("return document.querySelector('#connect-sub').textContent")) === "não conectado", 40000);
     const after = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR, ".claude.json"), "utf8"));
     if (after.mcpServers?.colmeia) throw new Error("registro ficou");
+    await click("#settings form > .btn");
     return `${entry.command} ${entry.args.join(" ")}`;
   });
 
@@ -379,7 +432,7 @@ try {
   });
 
   await check("preset menor nunca fecha painel", async () => {
-    while ((await tabIds()).length < 5) await click('#launch [data-kind="shell"]').then(() => sleep(300));
+    while ((await tabIds()).length < 5) await openShell().then(() => sleep(300));
     const n = (await tabIds()).length;
     await click('#layouts [data-layout="2x2"]');
     await sleep(300);

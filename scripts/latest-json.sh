@@ -6,7 +6,7 @@
 # depois `{os}-{arch}`):
 #   windows-x86_64     o *-setup.exe (NSIS) e o seu .sig; obrigatório
 #   linux-x86_64-deb   o .deb e o seu .sig; fica de fora, com aviso, se faltar
-# A URL é a da API (repositório privado: o app baixa com o token do `gh`).
+# A URL é a da API: o app baixa com `Accept: application/octet-stream`, sem token.
 set -euo pipefail
 
 TAG=${1:?uso: $0 <tag>}

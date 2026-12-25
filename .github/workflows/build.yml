@@ -2,8 +2,7 @@
 # mão. Na tag `v*`, depois dos testes, gera os instaladores do Windows e o
 # .deb do Linux, publica na release da tag (cria a release com a mensagem da
 # tag, se ainda não existir) e por último o latest.json com as plataformas
-# publicadas. Repositório privado: minutos de Windows contam em dobro na
-# cota do GitHub Actions, por isso docs e diagramas não disparam.
+# publicadas. Docs e diagramas não disparam a CI (não mudam o app).
 name: build
 
 on:

@@ -29,6 +29,8 @@ mkdir -m 700 "$E2E_TMP/run" "$E2E_TMP/claude-config"
 export XDG_RUNTIME_DIR=$E2E_TMP/run
 export CLAUDE_CONFIG_DIR=$E2E_TMP/claude-config
 export COLMEIA_DATA_DIR=$E2E_TMP/data
+# O teste de "Conectar" confere o registro à mão: sem conexão sozinha ao abrir.
+export COLMEIA_NO_AUTOCONNECT=1
 export COLMEIA_CLAUDE_BIN=$ROOT/tests/e2e/fake-claude.py
 export FAKE_CLAUDE_DELAY=${FAKE_CLAUDE_DELAY:-1.0}
 

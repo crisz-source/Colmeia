@@ -3,6 +3,8 @@
 // pelos agentes e troca o tema por um instante. O que é janela (Colmeia ao
 // vivo, Custos) vira uma prévia animada no balão, com dados de exemplo.
 // Nada é enviado nem gravado, e tudo volta como estava ao sair da parada.
+// Sem agentes ainda (quem acabou de baixar), a lista e a pílula mostram
+// agentes de exemplo só durante o tour, e a última parada leva a criar os seus.
 // Curto, pulável, com teclado (→ ← Esc) e sem animação para quem pede menos
 // movimento (aí cada demonstração aparece já no estado final).
 import { type HiveData, type HiveState, hiveSummary, paintHive } from "./colmeia_viva";
@@ -18,6 +20,8 @@ interface Demo {
   undo(fn: () => void): void;
   /** Reposiciona o destaque (um menu abriu, por exemplo). */
   replace(): void;
+  /** Troca o texto do balão nesta parada. */
+  text(t: string): void;
 }
 
 interface Stop {
@@ -54,6 +58,29 @@ function cycle(d: Demo, sel: string, ms = 750): void {
   step();
   if (!d.calm) d.every(step, ms);
   d.undo(() => items.forEach((x) => x.classList.remove("tour-hl")));
+}
+
+/** Agentes de exemplo para quem ainda não tem nenhum. Só existem na tela,
+ * durante o tour: nada vai para o disco. */
+const EXAMPLES = [
+  { name: "pesquisador", description: "Pesquisa na web e resume com as fontes" },
+  { name: "revisor", description: "Revisa textos e aponta o que melhorar" },
+  { name: "professor", description: "Explica qualquer assunto passo a passo" },
+  { name: "organizador", description: "Transforma ideias soltas num plano com tarefas" },
+];
+const HEX = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 1.5 13.6 4.75v6.5L8 14.5 2.4 11.25v-6.5z"/></svg>`;
+
+/** Sem agentes de verdade na pasta (decidido no começo do tour). */
+let noAgents = false;
+
+/** Item de exemplo (lista ou menu), com a etiqueta "exemplo". */
+function exampleItem(cls: string, name: string, hint: string): HTMLElement {
+  const b = el("div", `${cls} tour-example`);
+  b.dataset.kind = "claude";
+  b.title = hint;
+  b.innerHTML = `<span class="ico ico-accent">${HEX}</span><span class="${cls === "nav-item" ? "nav-label" : "menu-label"}"></span><span class="ex-tag">exemplo</span>`;
+  b.querySelector(cls === "nav-item" ? ".nav-label" : ".menu-label")!.textContent = name;
+  return b;
 }
 
 // --- Demonstrações ---------------------------------------------------------
@@ -120,8 +147,58 @@ function demoPill(d: Demo): void {
     menu.hidden = was;
     $("#pill-pick").setAttribute("aria-expanded", String(!was));
   });
+  if (noAgents) {
+    const first = menu.querySelector(".menu-item");
+    const added = [el("div", "menu-head tour-example", "Agentes de exemplo"), ...EXAMPLES.map((a) => exampleItem("menu-item", a.name, a.description))];
+    first ? first.after(...added) : menu.prepend(...added);
+    d.undo(() => added.forEach((x) => x.remove()));
+    d.text("O Claude puro ou um agente seu. Estes são de exemplo: cada agente é uma abelha especialista.");
+  }
   d.replace();
   cycle(d, "#launch .menu-item[data-kind='claude']");
+}
+
+/** A lista "Sua colmeia"; sem agentes, com os de exemplo. */
+function demoMine(d: Demo): void {
+  if (noAgents) {
+    const mine = $("#mine");
+    const note = $("#mine-note");
+    const was = { hidden: mine.hidden, note: note.style.visibility };
+    const added = EXAMPLES.map((a) => exampleItem("nav-item", a.name, a.description));
+    mine.append(...added);
+    mine.hidden = false;
+    note.style.visibility = "hidden";
+    d.undo(() => {
+      added.forEach((x) => x.remove());
+      mine.hidden = was.hidden;
+      note.style.visibility = was.note;
+    });
+    d.text("Seus agentes moram aqui. Estes são só de exemplo: no fim do tour eu te ajudo a criar os seus.");
+    d.replace();
+  }
+  cycle(d, "#mine [data-agent], #mine .tour-example");
+}
+
+/** O Claude Code do terminal pedindo dois agentes, e o Colmeia abrindo. */
+function demoLink(d: Demo): void {
+  const linked = $("#pill-dot").dataset.state === "connected";
+  d.text(
+    linked
+      ? "Este ponto aceso quer dizer: o Claude Code está ligado ao Colmeia. No terminal, ele pode abrir os seus agentes aqui, e você acompanha cada um ao vivo."
+      : "Este ponto mostra a ligação com o Claude Code. Ligado, ele abre os seus agentes aqui pelo terminal. O Colmeia liga sozinho quando acha o Claude Code; dá para ligar também em Configurações.",
+  );
+  const lines = [
+    ["td-in", "› pesquisador e revisor, vejam isto"],
+    ["td-out", "Colmeia abriu: pesquisador"],
+    ["td-out", "Colmeia abriu: revisor"],
+    ["td-ok", "os dois terminaram"],
+  ];
+  const term = el("div", "td-term");
+  const rows = lines.map(([cls, t]) => el("div", cls, t));
+  term.append(...rows);
+  d.box.append(term);
+  if (d.calm) return rows.forEach((r) => r.classList.add("on"));
+  rows.forEach((r, i) => d.later(() => r.classList.add("on"), 300 + i * 700));
 }
 
 /** Menu de modelo aberto, passando pelos modelos. */
@@ -141,9 +218,9 @@ function demoChips(d: Demo): void {
 function demoHive(d: Demo): void {
   const a = (name: string, state: HiveState, delegated = false) => ({ name, description: "", state, delegated, open: 1 });
   const frames: HiveData[] = [
-    { coordinator: "working", agents: [a("vagas", "working", true), a("info-ia", "working", true), a("professor", "off"), a("olx", "off"), a("jogos", "ready")] },
-    { coordinator: "working", agents: [a("vagas", "needs_you", true), a("info-ia", "working", true), a("professor", "off"), a("olx", "off"), a("jogos", "ready")] },
-    { coordinator: "ready", agents: [a("vagas", "ready"), a("info-ia", "ready"), a("professor", "working"), a("olx", "off"), a("jogos", "ready")] },
+    { coordinator: "working", agents: [a("pesquisador", "working", true), a("revisor", "working", true), a("professor", "off"), a("organizador", "off"), a("tradutor", "ready")] },
+    { coordinator: "working", agents: [a("pesquisador", "needs_you", true), a("revisor", "working", true), a("professor", "off"), a("organizador", "off"), a("tradutor", "ready")] },
+    { coordinator: "ready", agents: [a("pesquisador", "ready"), a("revisor", "ready"), a("professor", "working"), a("organizador", "off"), a("tradutor", "ready")] },
   ];
   const map = el("div", "td-hive");
   const cap = el("div", "td-cap");
@@ -226,12 +303,21 @@ const STOPS: Stop[] = [
   { target: ["#prompt"], title: "Aqui você conversa", text: "Escreva o que precisa e dê Enter. Olha uma conversa acontecendo:", preview: 150, demo: demoChat },
   { target: ["#pill-pick"], also: ["#launch"], title: "Com quem falar", text: "O Claude puro ou um dos seus agentes. Cada agente é uma abelha especialista.", demo: demoPill },
   { target: [".composer-row"], also: ["#chip-menu"], title: "Pasta, modelo e permissões", text: "Onde a conversa trabalha e quanto ela pode fazer sozinha. Haiku é o mais barato; Opus, o mais caprichado.", demo: demoChips },
-  { target: ["#mine-group"], title: "Sua colmeia", text: "Seus agentes moram aqui. Um clique e você já está conversando com ele.", demo: (d) => cycle(d, "#mine [data-agent]") },
+  { target: ["#mine-group"], title: "Sua colmeia", text: "Seus agentes moram aqui. Um clique e você já está conversando com ele.", demo: demoMine },
   { target: ["#history-group"], title: "Nada se perde", text: "Toda conversa fica guardada. A estrela favorita, o lápis renomeia.", demo: (d) => cycle(d, "#history .hist") },
+  { target: ["#pill-dot"], title: "Ligado ao Claude Code", text: "", preview: 118, demo: demoLink },
   { target: ["#map-btn"], title: "A colmeia ao vivo", text: "Quem trabalha, quem terminou e quem precisa de você. As linhas mostram o que um Claude pediu a cada agente.", preview: 250, demo: demoHive },
   { target: ["#costs-btn"], title: "Quanto custou o mel", text: "Gasto por dia, por agente e por modelo.", preview: 120, demo: demoCosts },
   { target: ["#settings-btn"], title: "Do seu jeito", text: "Temas, notificações, pausa e este tour de novo, se quiser.", preview: 40, demo: demoThemes },
 ];
+
+/** Última parada de quem ainda não tem agentes. */
+const CREATE: Stop = {
+  target: ["#mine-group"],
+  title: "Agora, a sua colmeia",
+  text: "As abelhas que você viu eram de exemplo. Em “Começar a usar”, eu te ajudo a criar a sua pasta, com um agente modelo explicado linha a linha.",
+  demo: (d) => d.replace(),
+};
 
 /** Abelha desenhada (asas batem pelo CSS). */
 const BEE = `<svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
@@ -246,6 +332,8 @@ const BEE = `<svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
 let index = 0;
 let stops: Stop[] = [];
 let onEnd: () => void = () => undefined;
+let onCreate: (() => void) | null = null;
+let textOverride: string | null = null;
 let timers: number[] = [];
 let undos: (() => void)[] = [];
 
@@ -284,6 +372,7 @@ function leave(): void {
     }
   }
   undos = [];
+  textOverride = null;
   const box = $("#tour-demo");
   box.replaceChildren();
   box.hidden = true;
@@ -304,6 +393,10 @@ function enter(): void {
       every: (fn, ms) => void timers.push(window.setInterval(fn, ms)),
       undo: (fn) => void undos.push(fn),
       replace: () => requestAnimationFrame(place),
+      text: (t) => {
+        textOverride = t;
+        $("#tour-text").textContent = t;
+      },
     };
     try {
       stop.demo(d);
@@ -326,7 +419,7 @@ function place(): void {
   const pad = 6;
   Object.assign(spot.style, { left: `${r.left - pad}px`, top: `${r.top - pad}px`, width: `${r.width + pad * 2}px`, height: `${r.height + pad * 2}px` });
   $("#tour-title").textContent = stop.title;
-  $("#tour-text").textContent = stop.text;
+  $("#tour-text").textContent = textOverride ?? stop.text;
   $("#tour-count").textContent = `${index + 1} de ${stops.length}`;
   $<HTMLButtonElement>("#tour-back").disabled = index === 0;
   $("#tour-next").textContent = index === stops.length - 1 ? "Começar a usar" : "Próximo";
@@ -375,6 +468,7 @@ function end(finished: boolean): void {
   prefs.set("tourDone", "1");
   if (finished && !calm()) burst();
   onEnd();
+  if (finished && onCreate && stops.includes(CREATE)) onCreate();
 }
 
 /** Comemoração: alguns hexágonos sobem e somem. */
@@ -403,9 +497,12 @@ function keys(e: KeyboardEvent): void {
   e.stopPropagation();
 }
 
-/** Começa o tour. `done` roda ao terminar ou pular. */
-export function startTour(done: () => void = () => undefined): void {
-  stops = STOPS.filter((s) => visible(s.target));
+/** Começa o tour. `done` roda ao terminar ou pular; `create`, ao terminar o
+ * tour de quem ainda não tem agentes (leva a criar a pasta deles). */
+export function startTour(done: () => void = () => undefined, create?: () => void): void {
+  noAgents = !document.querySelector("#mine [data-agent]");
+  onCreate = create ?? null;
+  stops = [...STOPS, ...(noAgents ? [CREATE] : [])].filter((s) => visible(s.target));
   if (!stops.length) return done();
   onEnd = done;
   index = 0;

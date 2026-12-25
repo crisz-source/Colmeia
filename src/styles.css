@@ -4042,3 +4042,68 @@ body.popout {
     transition: none;
   }
 }
+
+/* Tour: agentes de exemplo (só na tela, durante o tour) */
+.tour-example {
+  pointer-events: none;
+}
+
+.tour-example .ex-tag {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--accent-soft);
+}
+
+/* Tour: o Claude Code do terminal abrindo agentes */
+.td-term {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font: 11.5px/1.35 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.td-term > div {
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.25s, transform 0.25s;
+}
+
+.td-term > div.on {
+  opacity: 1;
+  transform: none;
+}
+
+.td-in {
+  color: var(--text);
+}
+
+.td-out {
+  color: var(--muted);
+}
+
+.td-out::before {
+  content: "⬢ ";
+  color: var(--accent);
+}
+
+.td-ok {
+  color: var(--ok);
+}
+
+.td-ok::before {
+  content: "✓ ";
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .td-term > div {
+    transition: none;
+  }
+}

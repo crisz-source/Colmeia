@@ -10,6 +10,7 @@ Gatilhos no texto da tarefa ou da pasta:
   DEMORADA    fica 60 s "trabalhando" (para testar o fechamento com agente ativo)
   --resume ID retoma a sessão ID (como o Claude real: mesmo session_id)
   untrusted   (no caminho da pasta) mostra o diálogo de confiança antes de tudo
+  auth status responde loggedIn=false enquanto existir $E2E_TMP/sem-conta
 """
 import json
 import os
@@ -18,6 +19,15 @@ import sys
 import time
 
 args = sys.argv[1:]
+# Subcomandos curtos das boas-vindas. Com o arquivo $E2E_TMP/sem-conta, diz
+# que não há conta conectada (o teste do "Entrar na conta" cria e apaga).
+if "--version" in args:
+    print("9.9.9 (Claude Code)")
+    sys.exit(0)
+if args[:1] == ["auth"]:
+    sem_conta = os.path.join(os.environ.get("E2E_TMP", "/nao-existe"), "sem-conta")
+    print(json.dumps({"loggedIn": not os.path.exists(sem_conta), "authMethod": "claude.ai"}))
+    sys.exit(0)
 settings_path = args[args.index("--settings") + 1] if "--settings" in args else None
 task = args[args.index("--") + 1] if "--" in args and args.index("--") + 1 < len(args) else None
 hooks = {}

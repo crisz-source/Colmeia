@@ -1,5 +1,5 @@
 import { type HiveData, type HiveState, favos, hiveSummary, paintGrowth, paintHive } from "./colmeia_viva";
-import { maybeWelcome, openWelcome, wireWelcome } from "./boas_vindas";
+import { maybeWelcome, openWelcome, recheckWelcome, wireWelcome } from "./boas_vindas";
 import { startTour, wireTour } from "./tour";
 import { prefs } from "./prefs";
 import { openTeach, wireTeach } from "./ensinar";
@@ -702,9 +702,9 @@ function wireHelp(): void {
   $("#help-tour").addEventListener("click", () => {
     settings.close();
     showHome(true);
-    startTour();
+    startTour(undefined, () => void openWelcome());
   });
-  for (const [id, key] of [["#pref-notify-needs", "notifyNeeds"], ["#pref-notify-done", "notifyDone"]] as const) {
+  for (const [id, key] of [["#pref-notify-needs", "notifyNeeds"], ["#pref-notify-done", "notifyDone"], ["#pref-auto-connect", "autoConnect"]] as const) {
     const box = $<HTMLInputElement>(id);
     box.checked = prefs.on(key);
     box.addEventListener("change", () => prefs.set(key, box.checked ? "1" : "0"));
@@ -1288,9 +1288,37 @@ async function mcpAction(cmd: "mcp_connect" | "mcp_disconnect"): Promise<void> {
   renderConnect();
   try {
     state.mcp = await invoke<McpStatus>(cmd);
+    // Desconectar à mão desliga o "conectar sozinho": senão ele voltaria na próxima abertura.
+    setAutoConnect(cmd === "mcp_connect");
     say(cmd === "mcp_connect" ? "Conectado. Abra uma sessão nova do Claude Code para usar o Colmeia." : "Desconectado do Claude Code.");
   } catch (e) {
     say(String(e));
+  } finally {
+    state.mcpBusy = false;
+    renderConnect();
+  }
+}
+
+function setAutoConnect(on: boolean): void {
+  prefs.set("autoConnect", on ? "1" : "0");
+  $<HTMLInputElement>("#pref-auto-connect").checked = on;
+}
+
+/** Na abertura: sem nenhum registro do Colmeia no Claude Code, registra
+ * sozinho e avisa. Registro apontando para outro caminho (outra instalação)
+ * fica como está: quem decide é o usuário, em Configurações. */
+async function autoConnect(): Promise<void> {
+  const m = state.mcp;
+  if (!m || m.connected || state.mcpBusy || !prefs.on("autoConnect")) return;
+  if (!(await invoke<boolean>("mcp_auto_allowed").catch(() => false))) return;
+  state.mcpBusy = true;
+  renderConnect();
+  try {
+    state.mcp = await invoke<McpStatus>("mcp_connect");
+    say("Conectei o Colmeia ao seu Claude Code: numa sessão nova, ele já consegue abrir os seus agentes. Para desligar: Configurações.");
+    recheckWelcome();
+  } catch {
+    // Sem Claude Code (ou sem login): as boas-vindas mostram o que falta.
   } finally {
     state.mcpBusy = false;
     renderConnect();
@@ -1508,9 +1536,13 @@ export async function runMain(): Promise<void> {
   wireTour();
   wireWelcome({
     say,
+    connect: () => mcpAction("mcp_connect"),
     conversations: () => history.length,
     openLogin: async () => {
-      await invoke("spawn_pane", { kind: "claude", shell: "", cwd: state.home, agent: null });
+      // spawn_pane não avisa a interface (só os painéis do MCP chegam por
+      // evento): sem o add, o Claude do login rodava fora da grade.
+      const view = await invoke<PaneView>("spawn_pane", { kind: "claude", shell: "", cwd: state.home, agent: null });
+      await workspace.add(view);
       showHome(false);
     },
     pickAgentsDir,
@@ -1526,7 +1558,7 @@ export async function runMain(): Promise<void> {
     },
     startTour: () => {
       showHome(true);
-      startTour();
+      startTour(undefined, () => void openWelcome());
     },
   });
   wireHelp();
@@ -1596,7 +1628,7 @@ export async function runMain(): Promise<void> {
   refreshHistory();
   onChange();
   showHome(workspace.count === 0);
-  void refreshMcp();
+  void refreshMcp().then(autoConnect);
   if (workspace.count === 0) void offerRestore().finally(welcomeWhenFree);
   else welcomeWhenFree();
 }

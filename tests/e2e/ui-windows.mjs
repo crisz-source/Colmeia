@@ -34,6 +34,8 @@ const env = {
   COLMEIA_CHAT_BIN: need("FAKE_CHAT"),
   // Onde o Claude falso grava os transcripts (e o Colmeia os procura).
   CLAUDE_CONFIG_DIR: join(TMP, "claude-config"),
+  // A conexão sozinha mexeria no registro do MCP que os testes conferem à mão.
+  COLMEIA_NO_AUTOCONNECT: "1",
 };
 // Pasta de projeto para o chip de pasta.
 const PROJ = join(TMP, "projeto-x");
@@ -145,12 +147,21 @@ try {
           ? { estados: st.map(x => x.dataset.state), textos: st.map(x => x.querySelector('.wstep-text').textContent) } : null`), 20000);
     await shot("00-boas-vindas");
     const t = r.textos.join(" | ");
-    if (r.estados[0] !== "done" || r.estados[1] !== "done" || !t.includes("9.9.9") || !/1 agente/.test(t)) throw new Error(JSON.stringify(r));
+    // Passo 1 só fica pronto com o Claude Code ligado ao Colmeia (o MCP); o teste
+    // desliga a conexão sozinha, então o botão aparece. Conectar usa o Claude Code
+    // real, mas com o CLAUDE_CONFIG_DIR temporário do teste.
+    if (r.estados[0] === "done" || r.estados[1] !== "done" || !t.includes("9.9.9") || !t.includes("Falta ligar ao Colmeia") || !/1 agente/.test(t)) throw new Error(JSON.stringify(r));
+    const ok = await js("const b = [...document.querySelectorAll('#welcome-steps .wstep:first-child button')].find(x => x.textContent === 'Conectar ao Colmeia'); if (b) b.click(); return !!b");
+    if (!ok) throw new Error("sem o botão Conectar ao Colmeia");
+    const ligado = await until("passo 1 pronto", () => js(`const s = document.querySelector('#welcome-steps .wstep'); return s.dataset.state === 'done' && s.querySelector('.wstep-text').textContent.includes('Ligado ao Colmeia') && document.querySelector('#pill-dot').dataset.state === 'connected' ? s.querySelector('.wstep-text').textContent : null`), 60000);
+    const reg = JSON.parse(readFileSync(join(TMP, "claude-config", ".claude.json"), "utf8")).mcpServers?.colmeia;
+    if (!reg || !String(reg.command).toLowerCase().endsWith("colmeia.exe")) throw new Error(`registro: ${JSON.stringify(reg)}`);
+    await shot("00b-boas-vindas-conectado");
     await click("#welcome-skip");
     await until("fechou", () => js("return document.querySelector('#welcome').open ? null : 1"));
     const pref = await js("return localStorage.getItem('colmeia.welcomeDone')");
     if (pref !== "1") throw new Error(`welcomeDone=${pref}`);
-    return `${r.estados.join(", ")} · ${t.slice(0, 110)}`;
+    return `${r.estados.join(", ")} → conectado ("${ligado.slice(-56)}") · ${t.slice(0, 80)}`;
   });
 
   await check("barra lateral com Novo chat, Agentes e Histórico; tela inicial no centro", async () => {
@@ -903,6 +914,7 @@ try {
       if (vis === "Aqui você conversa") viu.conversa = await until("conversa na prévia", () => js("return document.querySelector('#tour-demo .td-ans.on') ? document.querySelector('#tour-demo .td-user').textContent : null"), 12000);
       if (vis === "Com quem falar") viu.menu = await js("return document.querySelector('#launch').hidden ? null : document.querySelectorAll('#launch .tour-hl').length");
       if (vis === "Pasta, modelo e permissões") viu.modelos = await js("return document.querySelector('#chip-menu').hidden ? null : document.querySelectorAll('#chip-menu .menu-item').length");
+      if (vis === "Ligado ao Claude Code") viu.ligacao = await until("terminal na prévia", () => js("return document.querySelectorAll('#tour-demo .td-term > .on').length === 4 && document.querySelector('#tour-text').textContent.includes('ponto aceso') ? 4 : null"), 6000);
       if (vis === "A colmeia ao vivo") viu.mapa = await js("return document.querySelectorAll('#tour-demo .hive-cell').length");
       if (vis === "Quanto custou o mel") viu.custos = await until("colunas", () => js("return document.querySelectorAll('#tour-demo .td-bar.on').length === 7 ? 7 : null"));
       if (vis === "Do seu jeito") {
@@ -925,14 +937,44 @@ try {
       await click("#tour-next");
     }
     const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone'), prompt: document.querySelector('#prompt').value, theme: document.documentElement.dataset.theme, skin: document.documentElement.dataset.skin || '', launch: document.querySelector('#launch').hidden, chip: document.querySelector('#chip-menu').hidden, hl: document.querySelectorAll('.tour-hl').length }");
-    const ok = fim.oculto && fim.pref === "1" && titulos.length === 8 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
+    const ok = fim.oculto && fim.pref === "1" && titulos.length === 9 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
     // Com "reduzir movimento" (o runner do CI tem) os temas não se alternam:
     // a parada mostra todos de uma vez, já no estado final.
     const calmo = await js("return matchMedia('(prefers-reduced-motion: reduce)').matches");
     const temasOk = calmo ? viu.temas?.length === 1 && /mel/.test(viu.temas[0]) && /noite/.test(viu.temas[0]) : viu.temas?.length >= 3;
-    const demos = viu.digitou && viu.conversa && viu.menu === 1 && viu.modelos >= 4 && viu.mapa === 6 && viu.custos === 7 && temasOk;
+    const demos = viu.digitou && viu.conversa && viu.menu === 1 && viu.ligacao === 4 && viu.modelos >= 4 && viu.mapa === 6 && viu.custos === 7 && temasOk;
     if (!ok || !demos) throw new Error(JSON.stringify({ fim, antes, viu, titulos }));
     return `${primeira} → ${titulos.length} paradas; caixa "${viu.digitou}"; conversa na prévia; menu e ${viu.modelos} modelos abertos; mapa ${viu.mapa} favos; ${viu.custos} colunas; temas ${viu.temas.join(", ")}${calmo ? " (reduzir movimento)" : ""}; tela restaurada`;
+  });
+
+  await check("tour sem agentes: agentes de exemplo, parada final e boas-vindas para criar os seus", async () => {
+    // Como quem acabou de baixar: a lista de agentes vazia.
+    await js("document.querySelectorAll('#mine [data-agent]').forEach(b => b.remove()); document.querySelector('#mine').hidden = true; return 1");
+    await click("#settings-btn");
+    await click("#help-tour");
+    const viu = {};
+    const titulos = [];
+    for (let i = 0; i < 14; i++) {
+      await sleep(450);
+      const vis = await js("return document.querySelector('#tour').hidden ? null : document.querySelector('#tour-title').textContent");
+      if (!vis) break;
+      titulos.push(vis);
+      if (vis === "Com quem falar") viu.menu = await js("return document.querySelectorAll('#launch .menu-item.tour-example').length");
+      if (vis === "Sua colmeia") {
+        viu.lista = await js("return document.querySelectorAll('#mine .tour-example').length");
+        viu.texto = await js("return document.querySelector('#tour-text').textContent");
+        await shot("26b-tour-exemplos");
+      }
+      if (vis === "Agora, a sua colmeia") await shot("26c-tour-crie-a-sua");
+      await click("#tour-next");
+    }
+    const fim = await until("boas-vindas abertas", () => js("return document.querySelector('#welcome').open ? { sobras: document.querySelectorAll('.tour-example').length, mine: document.querySelector('#mine').hidden } : null"), 10000);
+    await click("#welcome-skip");
+    if (viu.menu !== 4 || viu.lista !== 4 || !viu.texto.includes("exemplo") || titulos.at(-1) !== "Agora, a sua colmeia" || fim.sobras !== 0 || !fim.mine) throw new Error(JSON.stringify({ viu, titulos, fim }));
+    // Volta a lista de verdade.
+    await js("location.reload(); return 1");
+    await until("recarregou", () => js("return document.querySelectorAll('#mine [data-agent]').length > 0 ? 1 : null"), 20000);
+    return `${titulos.length} paradas; ${viu.menu} no menu e ${viu.lista} na lista, com "exemplo"; terminou nas boas-vindas; nada sobrou na tela`;
   });
 
   await check("configurações em linguagem de uso", async () => {

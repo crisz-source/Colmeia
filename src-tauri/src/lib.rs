@@ -408,6 +408,13 @@ async fn mcp_status() -> connect::McpStatus {
     connect::status(&exe_path())
 }
 
+/// Conectar sozinho ao abrir: os testes desligam com COLMEIA_NO_AUTOCONNECT
+/// (o registro do MCP mexe na configuração do Claude Code).
+#[tauri::command]
+fn mcp_auto_allowed() -> bool {
+    std::env::var_os("COLMEIA_NO_AUTOCONNECT").is_none()
+}
+
 #[tauri::command]
 async fn mcp_connect() -> Result<connect::McpStatus, String> {
     connect::connect(&exe_path())
@@ -971,6 +978,7 @@ pub fn run() {
             list_panes,
             mcp_status,
             mcp_connect,
+            mcp_auto_allowed,
             mcp_disconnect,
             app_info,
             popout_pane,

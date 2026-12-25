@@ -26,6 +26,8 @@ export interface WelcomeCtx {
   firstMessage: () => void;
   /** Começa o tour pela tela. */
   startTour: () => void;
+  /** Registra o Colmeia no Claude Code (o MCP). */
+  connect: () => Promise<void>;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -86,9 +88,22 @@ function paint(s: Setup | null): void {
     : c.logged_in === false
       ? [button("Entrar na conta", true, async () => {
           await ctx.openLogin();
-          ctx.say("No terminal que abriu, siga as instruções para entrar. Depois volte e clique em Verificar de novo.");
+          // A janela é modal: aberta, ela não deixa digitar no terminal do login.
+          close();
+          ctx.say("No terminal que abriu, siga as instruções para entrar. Para conferir depois: Configurações, Ajuda, Boas-vindas.");
         }), button("Verificar de novo", false, check)]
       : [];
+  // Ligado ao Colmeia: o Claude Code do terminal consegue abrir os agentes daqui.
+  const linked = s.mcp.points_here;
+  if (claudeOk && !linked) {
+    claudeActions.push(button("Conectar ao Colmeia", true, async () => {
+      await ctx.connect();
+      await check();
+    }));
+  }
+  const claudeText = claudeOk
+    ? `${claudeDetail} ${linked ? "Ligado ao Colmeia: ele pode abrir os seus agentes aqui." : "Falta ligar ao Colmeia, para ele poder abrir os seus agentes aqui."}`
+    : claudeDetail;
   // 2. Pasta dos agentes.
   const a = s.agents;
   const agentsDetail = a.ok
@@ -108,7 +123,7 @@ function paint(s: Setup | null): void {
   // 3. Primeira mensagem.
   const talked = ctx.conversations() > 0;
   list.replaceChildren(
-    step(1, claudeOk, "Claude Code", claudeDetail, claudeActions),
+    step(1, claudeOk && linked, "Claude Code", claudeText, claudeActions),
     step(2, a.ok, "Seus agentes", agentsDetail, agentsActions),
     step(3, talked, "Primeira mensagem", talked ? "Você já conversou com a colmeia." : "Mande um oi para um agente e veja ele trabalhar.", talked ? [] : [button("Mandar agora", true, () => {
       close();
@@ -177,4 +192,9 @@ export function wireWelcome(c: WelcomeCtx): void {
   });
   $("#welcome-skip").addEventListener("click", close);
   $<HTMLDialogElement>("#welcome").addEventListener("cancel", () => prefs.set("welcomeDone", "1"));
+}
+
+/** Confere de novo se as boas-vindas estão abertas (ex.: a conexão sozinha terminou). */
+export function recheckWelcome(): void {
+  if ($<HTMLDialogElement>("#welcome").open) void check();
 }
