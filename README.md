@@ -9,7 +9,7 @@ sem perder nenhum de vista.
 
 ![Tela inicial do Colmeia](docs/img/inicio.png)
 
-**Windows 10/11** · gratuito · tudo roda na sua máquina, com a sua conta do Claude
+**Windows 10/11** · gratuito e de código aberto (MIT) · tudo roda na sua máquina, com a sua conta do Claude
 
 </div>
 
@@ -318,6 +318,13 @@ Windows.
 - [Manual de uso](docs/MANUAL.md): tela, atalhos e problemas comuns
 - [Arquitetura](docs/ARQUITETURA.md): como funciona por dentro
 - [Compilar no Windows](docs/WINDOWS.md)
+
+## Licença
+
+Código aberto sob a [licença MIT](LICENSE): use, modifique e distribua à
+vontade, mantendo o aviso de copyright. Os componentes de terceiros e as
+licenças deles estão em [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Contribuições são bem-vindas: abra uma issue ou um pull request.
 
 <div align="center">
 
