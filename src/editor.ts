@@ -45,7 +45,13 @@ function status(lines: string[], kind: "info" | "error" | "ok" = "info"): void {
   box.hidden = lines.length === 0;
 }
 
+/** Nome do agente aberto (agents/<nome>.md), ou null. */
+const openAgent = () => current?.match(/^agents\/([^/]+)\.md$/)?.[1] ?? null;
+/** Lixeira da última exclusão, para o "Desfazer". */
+let lastTrash: string | null = null;
+
 function paintDirty(): void {
+  $("#ed-delete").hidden = openAgent() === null;
   const d = dirty();
   $<HTMLButtonElement>("#ed-save").disabled = !d;
   $("#ed-path").dataset.dirty = String(d);
@@ -120,6 +126,8 @@ async function load(file: string): Promise<void> {
     $("#ed-path").textContent = file;
     $("#ed-form").hidden = true;
     $("#ed-main").hidden = false;
+    $("#ed-del-confirm").hidden = true;
+    $("#ed-undo").hidden = true;
     status(files?.erro_pasta ? [`A pasta tem um erro: ${files.erro_pasta}`] : [], files?.erro_pasta ? "error" : "info");
     paintDirty();
     paintList();
@@ -166,6 +174,56 @@ function resolvePending(action: "save" | "discard" | "cancel"): void {
     return next();
   }
   void save().then((ok) => ok && next());
+}
+
+function askDelete(): void {
+  const name = openAgent();
+  if (!name) return;
+  const a = files?.agents.find((x) => x.name === name);
+  const extra = [a?.permissions ? "as permissões" : "", "a memória dele"].filter(Boolean).join(" e ");
+  $("#ed-del-text").textContent = `Excluir o agente ${name}? O arquivo e ${extra} vão para a lixeira do Colmeia; dá para desfazer. Skills ficam.`;
+  $("#ed-del-confirm").hidden = false;
+  $("#ed-del-cancel").focus();
+}
+
+async function doDelete(): Promise<void> {
+  const name = openAgent();
+  $("#ed-del-confirm").hidden = true;
+  if (!name) return;
+  try {
+    const r = await invoke<{ lixeira: string; arquivos: string[]; rotinas: string[]; erro_pasta: string | null }>("plugin_delete_agent", { name });
+    lastTrash = r.lixeira;
+    current = null;
+    original = "";
+    area().value = "";
+    area().disabled = true;
+    $("#ed-path").textContent = "";
+    paintDirty();
+    const lines = [`Agente ${name} excluído. Os arquivos (${r.arquivos.join(", ")}) estão em ${r.lixeira}.`];
+    if (r.rotinas.length) lines.push(`Atenção: as rotinas ${r.rotinas.join(", ")} usam este agente e vão falhar até você trocar o agente delas.`);
+    if (r.erro_pasta) lines.push(`A pasta ficou sem agentes válidos: ${r.erro_pasta}`);
+    status(lines, r.rotinas.length || r.erro_pasta ? "info" : "ok");
+    $("#ed-undo").hidden = false;
+    say(`Agente ${name} excluído.`);
+    await refresh();
+  } catch (e) {
+    status([`Não excluiu: ${e}`], "error");
+  }
+}
+
+async function undoDelete(): Promise<void> {
+  if (!lastTrash) return;
+  try {
+    const r = await invoke<{ arquivos: string[] }>("plugin_restore_agent", { lixeira: lastTrash });
+    lastTrash = null;
+    $("#ed-undo").hidden = true;
+    await refresh();
+    const md = r.arquivos.find((f) => f.startsWith("agents/"));
+    if (md) await load(md);
+    status([`Restaurado: ${r.arquivos.join(", ")}.`], "ok");
+  } catch (e) {
+    status([`Não restaurou: ${e}`], "error");
+  }
 }
 
 let creating: "agent" | "skill" = "agent";
@@ -239,6 +297,10 @@ export function wireEditor(onSay: (text: string) => void): void {
   });
   $("#ed-close").addEventListener("click", () => guard(() => dialog.close()));
   $("#ed-save").addEventListener("click", () => void save());
+  $("#ed-delete").addEventListener("click", () => guard(askDelete));
+  $("#ed-del-cancel").addEventListener("click", () => ($("#ed-del-confirm").hidden = true));
+  $("#ed-del-ok").addEventListener("click", () => void doDelete());
+  $("#ed-undo").addEventListener("click", () => void undoDelete());
   $("#ed-new-agent").addEventListener("click", () => guard(() => showCreate("agent")));
   $("#ed-new-skill").addEventListener("click", () => guard(() => showCreate("skill")));
   $("#ed-create").addEventListener("click", () => void create());

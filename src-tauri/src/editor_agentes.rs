@@ -130,7 +130,17 @@ fn backup(path: &Path, rel: &str, root: &Path, stamp: &str) -> Result<Option<Pat
 /// Avisos da pasta inteira depois de mexer (ou o erro que a impede de abrir).
 fn folder_state(dir: &Path) -> Value {
     match meus_agentes::load(dir) {
-        Ok(c) => json!({ "avisos_pasta": c.avisos, "erro_pasta": null }),
+        Ok(c) => {
+            let mut avisos = c.avisos;
+            if !c.novos.is_empty() {
+                let lista: Vec<String> = c.novos.iter().map(|n| format!("{} ({})", n.name, n.rel)).collect();
+                avisos.push(format!(
+                    "Agentes fora de agents/, que ainda não aparecem: {}. Use \"+ agentes novos\" na barra (seção Agentes) para trazer.",
+                    lista.join(", ")
+                ));
+            }
+            json!({ "avisos_pasta": avisos, "erro_pasta": null })
+        }
         Err(e) => json!({ "avisos_pasta": [], "erro_pasta": e }),
     }
 }
@@ -311,9 +321,118 @@ pub fn create_skill(dir: &Path, name: &str, description: &str) -> Result<Value, 
     Ok(json!({ "file": format!("skills/{name}/SKILL.md") }))
 }
 
+/// Move `path` para `dest` (rename; entre discos, copia e apaga).
+fn move_file(path: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    if fs::rename(path, dest).is_ok() {
+        return Ok(());
+    }
+    fs::copy(path, dest).map_err(|e| format!("{}: {e}", path.display()))?;
+    fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Arquivos do agente: o `.md` e, se existirem, permissões e memória próprias.
+fn agent_files(dir: &Path, name: &str) -> Vec<String> {
+    [format!("agents/{name}.md"), format!("permissoes/{name}.json"), format!("memoria/{name}.md")]
+        .into_iter()
+        .filter(|rel| dir.join(rel).is_file())
+        .collect()
+}
+
+/// Exclui o agente: os arquivos dele vão para a lixeira do Colmeia
+/// (`backups/agentes/<data>_excluido_<nome>/`), de onde [`restore_agent`]
+/// devolve. Skills ficam: podem ser de outros agentes.
+pub fn delete_agent(dir: &Path, name: &str) -> Result<Value, String> {
+    delete_agent_with(dir, name, &backup_root()?)
+}
+
+pub(crate) fn delete_agent_with(dir: &Path, name: &str, backups: &Path) -> Result<Value, String> {
+    if !valid_name(name) || !dir.join("agents").join(format!("{name}.md")).is_file() {
+        return Err(format!("não existe o agente {name}"));
+    }
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+    let trash = backups.join(format!("{stamp}_excluido_{name}"));
+    let moved = agent_files(dir, name);
+    for rel in &moved {
+        move_file(&dir.join(rel), &rel.split('/').fold(trash.clone(), |p, part| p.join(part)))?;
+    }
+    let mut out = json!({ "lixeira": trash, "arquivos": moved });
+    if let (Some(o), Value::Object(st)) = (out.as_object_mut(), folder_state(dir)) {
+        o.extend(st);
+    }
+    Ok(out)
+}
+
+/// Devolve da lixeira os arquivos de um agente excluído. Não sobrescreve:
+/// se já existe um agente com o mesmo nome, recusa.
+pub fn restore_agent(dir: &Path, trash: &Path) -> Result<Value, String> {
+    restore_agent_with(dir, trash, &backup_root()?)
+}
+
+pub(crate) fn restore_agent_with(dir: &Path, trash: &Path, backups: &Path) -> Result<Value, String> {
+    let ok = trash.parent().is_some_and(|p| p == backups)
+        && trash.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains("_excluido_"));
+    if !ok || !trash.is_dir() {
+        return Err(format!("lixeira inválida: {}", trash.display()));
+    }
+    let mut rels = Vec::new();
+    for sub in ["agents", "permissoes", "memoria"] {
+        if let Ok(entries) = fs::read_dir(trash.join(sub)) {
+            for e in entries.flatten() {
+                rels.push(format!("{sub}/{}", e.file_name().to_string_lossy()));
+            }
+        }
+    }
+    if let Some(taken) = rels.iter().find(|r| dir.join(r).exists()) {
+        return Err(format!("já existe {taken}: renomeie ou exclua antes de restaurar"));
+    }
+    for rel in &rels {
+        move_file(&rel.split('/').fold(trash.to_path_buf(), |p, part| p.join(part)), &dir.join(rel))?;
+    }
+    let _ = fs::remove_dir_all(trash);
+    let mut out = json!({ "arquivos": rels });
+    if let (Some(o), Value::Object(st)) = (out.as_object_mut(), folder_state(dir)) {
+        o.extend(st);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excluir_vai_para_a_lixeira_e_restaura() {
+        let d = plugin("excluir");
+        let bk = d.with_extension("bk");
+        let _ = fs::remove_dir_all(&bk);
+        fs::create_dir_all(&bk).unwrap();
+        create_agent(&d, "extra", "Agente que vai embora").unwrap();
+        fs::create_dir_all(d.join("memoria")).unwrap();
+        fs::write(d.join("memoria").join("extra.md"), "fato").unwrap();
+        assert!(delete_agent_with(&d, "nao-existe", &bk).is_err());
+        assert!(delete_agent_with(&d, "../x", &bk).is_err());
+        let out = delete_agent_with(&d, "extra", &bk).unwrap();
+        assert!(!d.join("agents").join("extra.md").exists());
+        assert!(!d.join("memoria").join("extra.md").exists());
+        let trash = PathBuf::from(out["lixeira"].as_str().unwrap());
+        assert_eq!(fs::read_to_string(trash.join("memoria").join("extra.md")).unwrap(), "fato");
+        assert!(out["arquivos"].as_array().unwrap().iter().any(|f| f == "agents/extra.md"));
+        // Lixeira fora da pasta de backups: recusa.
+        assert!(restore_agent_with(&d, &d, &bk).is_err());
+        // Nome ocupado de novo: recusa sem sobrescrever.
+        create_agent(&d, "extra", "Outro").unwrap();
+        assert!(restore_agent_with(&d, &trash, &bk).is_err());
+        fs::remove_file(d.join("agents").join("extra.md")).unwrap();
+        restore_agent_with(&d, &trash, &bk).unwrap();
+        assert!(fs::read_to_string(d.join("agents").join("extra.md")).unwrap().contains("Agente que vai embora"));
+        assert_eq!(fs::read_to_string(d.join("memoria").join("extra.md")).unwrap(), "fato");
+        assert!(!trash.exists());
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&bk);
+    }
 
     fn plugin(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("colmeia-editor-{tag}-{}", std::process::id()));

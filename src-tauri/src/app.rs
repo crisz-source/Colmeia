@@ -484,7 +484,12 @@ pub fn claude_program() -> Result<PathBuf, String> {
 /// comando. Usa-se o `claude.exe` que o próprio pacote traz.
 pub fn find_real_claude() -> Result<PathBuf, String> {
     let path = env::var("PATH").ok();
-    let found = resolve_program("claude", path.as_deref(), home().as_deref()).map_err(|e| e.to_string())?;
+    let found = match resolve_program("claude", path.as_deref(), home().as_deref()) {
+        Ok(p) => p,
+        // Só o app Claude (desktop) instalado: ele baixa o Claude Code para
+        // a pasta dele. Serve até o usuário instalar o Claude Code de vez.
+        Err(e) => return desktop_claude().ok_or_else(|| e.to_string()),
+    };
     let is_script = found
         .extension()
         .and_then(|e| e.to_str())
@@ -501,6 +506,52 @@ pub fn find_real_claude() -> Result<PathBuf, String> {
         "achei {} mas não o claude.exe do pacote; instale o Claude Code pelo instalador nativo",
         found.display()
     ))
+}
+
+/// Pastas onde o app Claude (desktop) guarda o Claude Code que ele baixa:
+/// `claude-code/<versão>/claude(.exe)`. No Windows da loja (MSIX), a pasta
+/// fica virtualizada em `Packages\Claude_*\LocalCache\Roaming\Claude`.
+fn desktop_claude_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if cfg!(windows) {
+        if let Some(a) = env::var_os("APPDATA") {
+            roots.push(PathBuf::from(a).join("Claude").join("claude-code"));
+        }
+        if let Some(l) = env::var_os("LOCALAPPDATA") {
+            let pk = PathBuf::from(l).join("Packages");
+            for e in pk.read_dir().into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with("Claude_") {
+                    roots.push(e.path().join("LocalCache").join("Roaming").join("Claude").join("claude-code"));
+                }
+            }
+        }
+    } else if let Some(h) = home() {
+        roots.push(h.join("Library/Application Support/Claude/claude-code"));
+        roots.push(h.join(".config/Claude/claude-code"));
+    }
+    roots
+}
+
+/// Versão "2.1.260" → [2, 1, 260], para ordenar de verdade (não como texto).
+fn version_key(name: &str) -> Vec<u64> {
+    name.split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+/// O Claude Code mais novo baixado pelo app Claude (desktop), se houver.
+pub fn desktop_claude() -> Option<PathBuf> {
+    desktop_claude_in(&desktop_claude_roots())
+}
+
+fn desktop_claude_in(roots: &[PathBuf]) -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let mut found: Vec<(Vec<u64>, PathBuf)> = roots
+        .iter()
+        .flat_map(|r| r.read_dir().into_iter().flatten().flatten())
+        .map(|e| (version_key(&e.file_name().to_string_lossy()), e.path().join(exe)))
+        .filter(|(_, p)| p.is_file())
+        .collect();
+    found.sort();
+    found.pop().map(|(_, p)| p)
 }
 
 /// Comandos auxiliares (git, claude mcp, editor) sem janela de console
@@ -540,5 +591,26 @@ mod tests {
         let p = path_with_dir_of(Path::new("/opt/nvm/v22/bin/claude"));
         assert!(p.starts_with("/opt/nvm/v22/bin:"), "{p}");
         assert_eq!(path_with_dir_of(Path::new("/usr/bin/bash")), env::var("PATH").unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn claude_do_app_desktop_pega_a_versao_mais_nova() {
+        let r = env::temp_dir().join(format!("colmeia-desk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&r);
+        let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+        for v in ["2.1.9", "2.1.260", "2.1.42"] {
+            fs::create_dir_all(r.join(v)).unwrap();
+            fs::write(r.join(v).join(exe), b"x").unwrap();
+        }
+        fs::create_dir_all(r.join("2.9.0")).unwrap(); // sem o executável
+        assert_eq!(desktop_claude_in(&[r.clone()]), Some(r.join("2.1.260").join(exe)));
+        assert_eq!(desktop_claude_in(&[r.join("nada")]), None);
+        let _ = fs::remove_dir_all(&r);
     }
 }

@@ -862,6 +862,8 @@ interface MyAgents {
   error?: string;
   /** Problemas da pasta que não impedem abrir (raiz_plugin, permissões). */
   avisos?: string[];
+  /** Agentes achados fora de agents/ (a barra oferece trazer). */
+  novos?: { name: string; rel: string }[];
 }
 
 let mineKey = "";
@@ -904,8 +906,13 @@ async function renderMine(): Promise<void> {
   paintHiveIfOpen();
   const note = $("#mine-note");
   const avisos = info.avisos ?? [];
+  const novos = info.novos ?? [];
+  const add = $<HTMLButtonElement>("#mine-new");
+  add.hidden = !novos.length || !info.dir;
+  add.textContent = `+ ${novos.length} agente${novos.length === 1 ? "" : "s"} novo${novos.length === 1 ? "" : "s"}: ${novos.map((n) => n.name).join(", ")}`;
+  add.title = novos.map((n) => n.rel).join("\n") + "\n\nClique para trazer para agents/ e usar.";
   note.textContent = !info.dir
-    ? "Nenhuma pasta escolhida: escolha em Configurações."
+    ? "Nenhuma pasta escolhida: clique em Escolher pasta dos agentes."
     : (info.error ?? (avisos.length ? `${avisos.length} aviso(s) na pasta ${basename(info.dir)}: passe o mouse` : ""));
   note.title = [info.dir ?? "", ...avisos].join("\n\n");
   $("#mine-dir-path").textContent = info.dir ?? "nenhuma";
@@ -918,15 +925,49 @@ function paintMineSelection(): void {
   });
 }
 
+interface FolderScan {
+  dir: string;
+  plugin: boolean;
+  agents: string[];
+  novos: { name: string; rel: string }[];
+  permissoes: boolean;
+  pronta: boolean;
+  erro: string | null;
+}
+
 async function pickAgentsDir(): Promise<void> {
-  const dir = await open({ directory: true, multiple: false, title: "Escolha a pasta dos seus agentes (plugin do Claude Code)" });
+  const dir = await open({ directory: true, multiple: false, title: "Escolha a pasta dos seus agentes" });
   if (typeof dir !== "string") return;
-  try {
-    await invoke("set_agents_dir", { dir });
-  } catch (e) {
-    say(`Pasta não aceita: ${e}`);
+  await useAgentsDir(dir);
+}
+
+/** Usa a pasta escolhida: se já está pronta, na hora; senão mostra o que
+ * falta (plugin.json, agentes fora de agents/, permissões) e prepara na hora,
+ * sem apagar nem sobrescrever. Os agentes aparecem na barra assim que termina. */
+async function useAgentsDir(dir: string): Promise<void> {
+  const scan = await invoke<FolderScan>("scan_agents_dir", { dir });
+  if (scan.pronta) {
+    try {
+      await invoke("set_agents_dir", { dir });
+    } catch (e) {
+      say(`Pasta não aceita: ${e}`);
+    }
+    await renderMine();
+    say(`Pronto: ${scan.agents.length} agente${scan.agents.length === 1 ? "" : "s"} de ${basename(dir)}.`);
+    return;
   }
-  await renderMine();
+  const total = scan.agents.length + scan.novos.length;
+  if (!total) {
+    say(`Nenhum agente em ${basename(dir)}. Um agente é um arquivo .md com um cabeçalho name/description; crie o primeiro em Editar agentes.`);
+    return;
+  }
+  try {
+    const r = await invoke<{ feito: string[]; agentes: number }>("prepare_agents_dir", { dir });
+    await renderMine();
+    say(`Pronto: ${r.agentes} agente${r.agentes === 1 ? "" : "s"} de ${basename(dir)}.${r.feito.length ? " Feito: " + r.feito.join("; ") + "." : ""}`);
+  } catch (e) {
+    say(`Não deu para preparar a pasta: ${e}`);
+  }
 }
 
 function launchLabel(): string {
@@ -1631,7 +1672,12 @@ export async function runMain(): Promise<void> {
   state.shell = shells.shells.some((s) => s.path === saved) ? saved! : (shells.default ?? "");
   if (!state.shell) say("Nenhum shell interativo (bash, zsh, fish…) encontrado em /etc/shells.");
   renderLaunch();
+  $("#mine-new").addEventListener("click", () => {
+    const dir = $("#mine-dir-path").title;
+    if (dir) void useAgentsDir(dir);
+  });
   $("#mine-dir").addEventListener("click", () => void pickAgentsDir().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
+  $("#mine-pick").addEventListener("click", () => void pickAgentsDir().catch((e) => say(`Não foi possível abrir o seletor: ${e}`)));
   void renderMine();
   // Agente novo na pasta aparece ao voltar para a janela, sem reiniciar.
   window.addEventListener("focus", () => {

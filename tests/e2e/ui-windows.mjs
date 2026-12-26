@@ -12,7 +12,7 @@
 //   E2E_OUT=pasta dos prints            (padrão: e2e-out)
 //   node tests/e2e/ui-windows.mjs
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -231,14 +231,31 @@ try {
     return `${r.itens.join()}${r.nota ? ` · ${r.nota}` : ""}`;
   });
 
-  await check("agente novo na pasta aparece ao voltar para a janela, sem reiniciar", async () => {
+  await check("agente novo na pasta aparece sozinho, sem clicar nem reiniciar", async () => {
     writeFileSync(join(PLUGIN, "agents", "log-hunter.md"), "---\nname: log-hunter\ndescription: Caçador de teste\n---\nVocê é...");
-    await js("window.dispatchEvent(new Event('focus')); return 1");
+    const t0 = Date.now();
     const itens = await until("lista nova", () =>
       js("const b = [...document.querySelectorAll('#mine button')].map(x => x.textContent); return b.length === 2 ? b : null"),
     );
     if (itens.join() !== "k8s-auditor,log-hunter") throw new Error(JSON.stringify(itens));
-    return itens.join(", ");
+    return `${itens.join(", ")} em ${((Date.now() - t0) / 1000).toFixed(1)} s`;
+  });
+
+  await check("agente fora de agents/ entra sozinho; nome ruim fica de fora com aviso", async () => {
+    // Nome inválido não derruba a pasta; agente numa subpasta é copiado para agents/.
+    writeFileSync(join(PLUGIN, "agents", "Nome Ruim.md"), "---\nname: Nome Ruim\ndescription: x\n---\n");
+    mkdirSync(join(PLUGIN, "extra", "agents"), { recursive: true });
+    writeFileSync(join(PLUGIN, "extra", "agents", "radar-extra.md"), "---\nname: radar-extra\ndescription: Agente de subpasta\n---\nVocê é...");
+    const depois = await until("na barra", () => js("const b = [...document.querySelectorAll('#mine [data-agent]')].map(x => x.dataset.agent); return b.length === 3 ? b : null"));
+    if (depois.join() !== "k8s-auditor,log-hunter,radar-extra") throw new Error(JSON.stringify(depois));
+    if (!existsSync(join(PLUGIN, "agents", "radar-extra.md"))) throw new Error("não copiou para agents/");
+    const nota = await until("aviso", () => js("const t = document.querySelector('#mine-note').title; return t.includes('Nome Ruim') ? t : null"));
+    await shot("06c-agente-novo-sozinho");
+    rmSync(join(PLUGIN, "extra"), { recursive: true });
+    rmSync(join(PLUGIN, "agents", "radar-extra.md"));
+    rmSync(join(PLUGIN, "agents", "Nome Ruim.md"));
+    await until("volta a dois", () => js("return document.querySelectorAll('#mine [data-agent]').length === 2 ? 1 : null"));
+    return `${depois.join(", ")}; aviso: "${nota.slice(0, 80)}…"`;
   });
 
   await check("layouts: 1×1, 1×2, 2×2, 3×3, 4×4", async () => {
@@ -873,8 +890,20 @@ try {
     await until("criado", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
     await until("na barra", () => js("return document.querySelector('#mine [data-agent=\"radar-teste\"]') ? 1 : null"));
     await shot("24-editor");
+    // Excluir: confirma, some da barra, vai para a lixeira; Desfazer devolve.
+    await click("#ed-delete");
+    const aviso = await until("confirmação", () => js("const c = document.querySelector('#ed-del-confirm'); return c.hidden ? null : c.textContent"));
+    await click("#ed-del-ok");
+    await until("fora da barra", () => js("return document.querySelector('#mine [data-agent=\"radar-teste\"]') ? null : 1"));
+    if (existsSync(join(PLUGIN, "agents", "radar-teste.md"))) throw new Error("arquivo continua na pasta");
+    const lixo = readdirSync(join(TMP, "data", "backups", "agentes")).find((d) => d.includes("_excluido_radar-teste"));
+    if (!lixo || !existsSync(join(TMP, "data", "backups", "agentes", lixo, "agents", "radar-teste.md"))) throw new Error("não está na lixeira");
+    if (await js("return document.querySelector('#ed-list [data-file=\"agents/radar-teste.md\"]') ? 1 : 0")) throw new Error("continua no editor");
+    await shot("24b-editor-excluido");
+    await click("#ed-undo");
+    await until("restaurado", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' && document.querySelector('#mine [data-agent=\"radar-teste\"]') ? 1 : null"));
     await click("#ed-close");
-    return `erro: "${erro.slice(0, 70)}…"; ${ok}; pergunta ao trocar: ${pergunta}; radar-teste criado e na barra`;
+    return `erro: "${erro.slice(0, 70)}…"; ${ok}; pergunta ao trocar: ${pergunta}; radar-teste criado e na barra; excluído ("${aviso.slice(0, 60)}…") para ${lixo} e restaurado`;
   });
 
   await check("Histórico: favoritar, renomear, grupos e busca", async () => {

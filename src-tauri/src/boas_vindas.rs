@@ -91,6 +91,31 @@ pub fn status(exe: &str) -> Value {
     json!({ "claude": claude, "agents": agents, "mcp": mcp })
 }
 
+/// Instala o Claude Code pelo instalador oficial (o mesmo da documentação):
+/// no Windows `irm https://claude.ai/install.ps1 | iex`, no Linux/macOS
+/// `curl -fsSL https://claude.ai/install.sh | bash`. Ele vai para
+/// `~/.local/bin`, onde o Colmeia procura. Leva de 30 s a 2 min.
+pub fn install_claude() -> Result<String, String> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"]);
+        c
+    } else {
+        let mut c = Command::new("bash");
+        c.args(["-c", "curl -fsSL https://claude.ai/install.sh | bash"]);
+        c
+    };
+    crate::app::no_console(&mut cmd);
+    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("não deu para rodar o instalador: {e}"))?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let tail: String = text.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    if !out.status.success() {
+        return Err(format!("o instalador terminou com erro: {tail}"));
+    }
+    crate::app::find_real_claude().map(|p| p.display().to_string()).map_err(|_| format!("o instalador terminou, mas o Claude Code não apareceu: {tail}"))
+}
+
 /// Nome de pasta livre dentro de `parent`: `meus-agentes`, `meus-agentes-2`...
 fn free_dir(parent: &Path) -> PathBuf {
     let base = parent.join("meus-agentes");

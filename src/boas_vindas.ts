@@ -79,12 +79,21 @@ function paint(s: Setup | null): void {
   const c = s.claude;
   const claudeOk = c.found && c.logged_in !== false;
   const claudeDetail = !c.found
-    ? "Não encontrei o Claude Code neste computador. Ele é o motor dos seus agentes."
+    ? "Não encontrei o Claude Code neste computador. Ele é o motor dos seus agentes. O app Claude (o de conversar) não basta, mas a conta é a mesma: instale o Claude Code e entre com ela."
     : c.logged_in === false
       ? `Instalado (${c.version ?? "versão desconhecida"}), mas sem conta conectada.`
       : `Instalado${c.version ? ` (${c.version.replace(/\s*\(Claude Code\)/, "")})` : ""}${c.logged_in ? " e conectado à sua conta" : ""}.`;
   const claudeActions = !c.found
-    ? [button("Como instalar", true, () => invoke("open_url", { url: INSTALL_URL }).then(() => undefined)), button("Verificar de novo", false, check)]
+    ? [button("Instalar o Claude Code", true, async () => {
+          ctx.say("Instalando o Claude Code pelo instalador oficial (leva até 2 minutos)…");
+          try {
+            await invoke<string>("install_claude");
+            ctx.say("Claude Code instalado. Falta entrar na sua conta.");
+          } catch (e) {
+            ctx.say(`Não deu para instalar sozinho: ${e}. Use "Como instalar".`);
+          }
+          await check();
+        }), button("Como instalar", false, () => invoke("open_url", { url: INSTALL_URL }).then(() => undefined)), button("Verificar de novo", false, check)]
     : c.logged_in === false
       ? [button("Entrar na conta", true, async () => {
           await ctx.openLogin();

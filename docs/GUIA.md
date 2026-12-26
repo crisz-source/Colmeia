@@ -377,8 +377,22 @@ modelo (e, sem `permissoes.json` na raiz, um `permissoes/<agente>.json` vazio,
 em que tudo pede permissão). Ao salvar (botão ou Ctrl+S), o Colmeia confere o
 arquivo (o `name` do cabeçalho igual ao nome do arquivo, JSON de permissões
 só com `permissions`) e avisa de skill que não existe; a versão anterior fica
-em `%APPDATA%\Colmeia\backups\agentes\<data-hora>\`. Na mão, a
-estrutura é esta:
+em `%APPDATA%\Colmeia\backups\agentes\<data-hora>\`.
+
+**Excluir agente** (com o agente aberto no editor) pede confirmação e move o
+arquivo dele, as permissões próprias e a memória para
+`%APPDATA%\Colmeia\backups\agentes\<data-hora>_excluido_<nome>\`.
+**Desfazer a exclusão** devolve tudo; as skills ficam onde estão.
+
+**Já tem agentes numa pasta qualquer?** Clique em **Escolher pasta dos
+agentes** (seção Agentes da barra). O Colmeia procura agentes também fora de
+`agents/` (em subpastas `*/agents/`, em `.claude/agents/` e em `.md` soltos
+com cabeçalho `name`/`description`) e prepara a pasta sozinho: cria o
+`plugin.json`, copia os agentes para `agents/` e cria um `permissoes.json`
+só de leitura, sem apagar nem sobrescrever nada. Depois disso, a pasta fica
+vigiada: um agente criado, apagado ou editado aparece na barra em até 2 s.
+
+Na mão, a estrutura é esta:
 
 1. Crie uma pasta (por exemplo `C:\meus-agentes`) com esta estrutura:
 

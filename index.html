@@ -30,7 +30,9 @@
         <div class="group-body">
           <div class="mine" id="mine" aria-label="Agentes" hidden></div>
           <div class="mine-note" id="mine-note"></div>
+          <button type="button" class="link mine-new" id="mine-new" hidden></button>
           <button type="button" class="link mine-edit" id="mine-edit"><span class="ico" data-icon="pencil"></span>Editar agentes</button>
+          <button type="button" class="link mine-edit" id="mine-pick"><span class="ico" data-icon="folder"></span>Escolher pasta dos agentes</button>
         </div>
       </section>
 
@@ -333,7 +335,13 @@
             <div class="ed-bar">
               <span class="ed-path" id="ed-path"></span>
               <span class="h-note">Ctrl+S salva</span>
+              <button type="button" class="btn" id="ed-delete" hidden>Excluir agente</button>
               <button type="button" class="btn btn-accent" id="ed-save" disabled>Salvar</button>
+            </div>
+            <div class="ed-unsaved ed-confirm-del" id="ed-del-confirm" hidden>
+              <span id="ed-del-text"></span>
+              <button type="button" class="btn" id="ed-del-cancel">Cancelar</button>
+              <button type="button" class="btn btn-danger" id="ed-del-ok">Excluir</button>
             </div>
             <div class="ed-unsaved" id="ed-unsaved" hidden>
               <span>Há alterações não salvas.</span>
@@ -343,6 +351,7 @@
             </div>
             <textarea class="ed-text" id="ed-text" spellcheck="false" aria-label="Conteúdo do arquivo" disabled></textarea>
             <div class="ed-status" id="ed-status" role="status" hidden></div>
+            <button type="button" class="link ed-undo" id="ed-undo" hidden>Desfazer a exclusão</button>
           </div>
           <div class="ed-form" id="ed-form" hidden>
             <h2 id="ed-form-title">Novo agente</h2>

@@ -64,6 +64,11 @@ pub struct Catalog {
     /// Meus agentes e para `available_agents`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub avisos: Vec<String>,
+    /// Agentes achados fora de `agents/` (subpastas, `.claude/agents/`, `.md`
+    /// soltos na raiz) que o Claude Code ainda não enxerga: a barra oferece
+    /// trazê-los (`prepare`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub novos: Vec<Candidate>,
     /// `raiz_plugin` de `permissoes/fonte.json`, quando difere da pasta real:
     /// as regras de caminho são traduzidas dele para `dir`.
     #[serde(skip)]
@@ -167,24 +172,37 @@ pub fn load(dir: &Path) -> Result<Catalog, String> {
     let agents_dir = dir.join("agents");
     let entries = fs::read_dir(&agents_dir).map_err(|e| format!("{}: {e}", agents_dir.display()))?;
     let mut agents = Vec::new();
+    let mut avisos = Vec::new();
     for e in entries.flatten() {
         let path = e.path();
         if path.extension().and_then(|x| x.to_str()) != Some("md") {
             continue;
         }
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let Ok(text) = fs::read_to_string(&path) else {
+            avisos.push(format!("{}: não deu para ler; este agente ficou de fora.", path.display()));
+            continue;
+        };
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
         let def = parse_agent(&text, stem);
+        // Um arquivo com problema não derruba a pasta: os outros agentes abrem.
         if !valid_name(&def.name) {
-            return Err(format!("{}: nome de agente inválido {:?}", path.display(), def.name));
+            avisos.push(format!(
+                "agents/{}: nome {:?} inválido (use só letras, números, - e _); este agente ficou de fora.",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                def.name
+            ));
+            continue;
+        }
+        if agents.iter().any(|a: &AgentDef| a.name == def.name) {
+            avisos.push(format!("agents/{}: outro agente já se chama {}; este ficou de fora.", path.file_name().unwrap_or_default().to_string_lossy(), def.name));
+            continue;
         }
         agents.push(def);
     }
     if agents.is_empty() {
-        return Err(format!("{} não tem nenhum agente (.md)", agents_dir.display()));
+        return Err(format!("{} não tem nenhum agente (.md) válido", agents_dir.display()));
     }
     agents.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut avisos = Vec::new();
     let raiz_declarada = raiz_plugin(dir).filter(|r| normaliza(r) != normaliza(&dir.display().to_string()));
     if let Some(r) = &raiz_declarada {
         avisos.push(format!(
@@ -205,7 +223,248 @@ para os arquivos valerem também fora do Colmeia, troque raiz_plugin e rode pyth
             avisos.push(format!("{}: sem permissoes/{}.json; usa o permissoes.json da raiz (a união de todos).", a.name, a.name));
         }
     }
-    Ok(Catalog { dir: dir.to_path_buf(), plugin, agents, avisos, raiz_declarada })
+    let names: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
+    let novos = candidates(dir, &names);
+    Ok(Catalog { dir: dir.to_path_buf(), plugin, agents, avisos, novos, raiz_declarada })
+}
+
+/// Um agente achado fora de `agents/`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Candidate {
+    pub name: String,
+    /// Caminho relativo à pasta, com `/`.
+    pub rel: String,
+}
+
+/// Pastas que nunca têm agentes para trazer.
+const SKIP_DIRS: [&str; 7] = ["agents", "skills", "memoria", "permissoes", "node_modules", ".git", ".claude-plugin"];
+
+fn rel_of(dir: &Path, p: &Path) -> String {
+    p.strip_prefix(dir).unwrap_or(p).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+
+/// `.md` com cabeçalho de agente (`name` válido e `description`).
+fn agent_file(p: &Path) -> Option<AgentDef> {
+    if p.extension().and_then(|x| x.to_str()) != Some("md") || p.file_name().is_some_and(|f| f == "SKILL.md") {
+        return None;
+    }
+    let text = fs::read_to_string(p).ok()?;
+    let stem = p.file_stem()?.to_str()?;
+    let def = parse_agent(&text, stem);
+    let has = |k: &str| text.lines().skip(1).take_while(|l| l.trim() != "---").any(|l| l.trim_start().starts_with(k));
+    (text.starts_with("---") && has("name:") && has("description:") && valid_name(&def.name)).then_some(def)
+}
+
+/// Agentes fora de `agents/` que ainda não existem lá: `<pasta>/agents/*.md`
+/// (um nível), `.claude/agents/*.md` e `.md` de agente soltos na raiz.
+pub fn candidates(dir: &Path, known: &[String]) -> Vec<Candidate> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let list = |d: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        v.sort();
+        v
+    };
+    files.extend(list(dir));
+    files.extend(list(&dir.join(".claude").join("agents")));
+    let mut subs: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    subs.sort();
+    for sub in subs {
+        let name = sub.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if SKIP_DIRS.contains(&name.as_str()) || name.starts_with('.') {
+            continue;
+        }
+        files.extend(list(&sub.join("agents")));
+    }
+    let mut out: Vec<Candidate> = Vec::new();
+    for f in files {
+        let Some(def) = agent_file(&f) else { continue };
+        if known.contains(&def.name) || out.iter().any(|c| c.name == def.name) {
+            continue;
+        }
+        out.push(Candidate { name: def.name, rel: rel_of(dir, &f) });
+    }
+    out
+}
+
+/// O que falta para a pasta funcionar, sem mexer em nada.
+pub fn scan(dir: &Path) -> Value {
+    let manifest = dir.join(".claude-plugin").join("plugin.json").is_file();
+    let known: Vec<String> = fs::read_dir(dir.join("agents"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| agent_file(&e.path()).map(|d| d.name))
+        .collect();
+    let novos = candidates(dir, &known);
+    let permissoes = dir.join("permissoes.json").is_file() || dir.join("permissoes").is_dir();
+    let loaded = load(dir);
+    serde_json::json!({
+        "dir": dir,
+        "plugin": manifest,
+        "agents": known,
+        "novos": novos,
+        "permissoes": permissoes,
+        "pronta": loaded.is_ok() && novos.is_empty() && permissoes,
+        "erro": loaded.err(),
+    })
+}
+
+/// Assinatura dos arquivos que decidem quais agentes existem: muda quando um
+/// agente é criado, apagado, renomeado ou editado, dentro ou fora de `agents/`.
+pub fn signature(dir: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    dir.hash(&mut h);
+    let mut add = |p: &Path| {
+        if let Ok(m) = fs::metadata(p) {
+            p.hash(&mut h);
+            m.len().hash(&mut h);
+            m.modified().ok().hash(&mut h);
+        }
+    };
+    let list = |d: &Path| {
+        let mut v: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        v.sort();
+        v
+    };
+    add(&dir.join(".claude-plugin").join("plugin.json"));
+    add(&dir.join("permissoes.json"));
+    for p in list(&dir.join("permissoes")) {
+        add(&p);
+    }
+    for d in [dir.join("agents"), dir.join(".claude").join("agents"), dir.to_path_buf()] {
+        for p in list(&d).into_iter().filter(|p| p.extension().is_some_and(|x| x == "md")) {
+            add(&p);
+        }
+    }
+    for sub in list(dir) {
+        let skip = sub.file_name().and_then(|n| n.to_str()).is_none_or(|n| n.starts_with('.') || SKIP_DIRS.contains(&n));
+        if sub.is_dir() && !skip {
+            for p in list(&sub.join("agents")) {
+                add(&p);
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Deixa a pasta pronta sozinha: com agentes fora de `agents/`, ou sem
+/// `plugin.json`/permissões, roda [`prepare`]. Devolve o que foi feito.
+pub fn auto_prepare(dir: &Path) -> Option<Value> {
+    let st = scan(dir);
+    let has_agents = st["agents"].as_array().is_some_and(|a| !a.is_empty()) || st["novos"].as_array().is_some_and(|a| !a.is_empty());
+    if st["pronta"].as_bool() == Some(true) || !has_agents {
+        return None;
+    }
+    prepare(dir).ok()
+}
+
+/// Vigia a pasta configurada (a cada 2 s): quando um agente aparece, some ou
+/// muda, prepara a pasta se precisar e chama `changed`. Assim o agente novo
+/// aparece na barra sem clicar em nada.
+pub fn watch(changed: impl Fn() + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut last: Option<u64> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let Some(dir) = configured_dir() else {
+                last = None;
+                continue;
+            };
+            let sig = signature(&dir);
+            if last == Some(sig) {
+                continue;
+            }
+            let first = last.is_none();
+            if auto_prepare(&dir).is_some() {
+                last = Some(signature(&dir));
+                changed();
+                continue;
+            }
+            last = Some(sig);
+            if !first {
+                changed();
+            }
+        }
+    });
+}
+
+/// Nome de plugin a partir do nome da pasta (`Meus Agentes` → `meus-agentes`).
+fn plugin_name_for(dir: &Path) -> String {
+    let raw = dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let mut s = String::new();
+    for c in raw.chars() {
+        let c = if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' };
+        if !(c == '-' && (s.is_empty() || s.ends_with('-'))) {
+            s.push(c);
+        }
+    }
+    let s = s.trim_end_matches('-').to_string();
+    if s.is_empty() { "meus-agentes".into() } else { s }
+}
+
+const PERMISSOES_PADRAO: &str = r#"{
+  "permissions": {
+    "allow": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"],
+    "deny": ["Read(**/.env)", "Read(**/.env.*)", "Read(~/.ssh/**)", "Bash(rm -rf *)"]
+  }
+}
+"#;
+
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(from)?.flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if src.is_dir() { copy_dir(&src, &dst)? } else { fs::copy(&src, &dst).map(|_| ())? }
+    }
+    Ok(())
+}
+
+/// Deixa a pasta pronta para o Colmeia e o Claude Code: cria
+/// `.claude-plugin/plugin.json` se faltar, **copia** para `agents/` os agentes
+/// achados fora dela (e para `skills/` as skills das mesmas subpastas que
+/// ainda não existem lá) e cria um `permissoes.json` só de leitura se não houver
+/// nenhuma permissão. Nada é apagado nem sobrescrito.
+pub fn prepare(dir: &Path) -> Result<Value, String> {
+    let err = |p: &Path, e: io::Error| format!("{}: {e}", p.display());
+    let mut feito: Vec<String> = Vec::new();
+    let manifest = dir.join(".claude-plugin").join("plugin.json");
+    if !manifest.is_file() {
+        let name = plugin_name_for(dir);
+        fs::create_dir_all(manifest.parent().unwrap()).map_err(|e| err(&manifest, e))?;
+        let json = serde_json::json!({ "name": name, "version": "1.0.0", "description": "Agentes do Colmeia" });
+        session::write_atomic(&manifest, serde_json::to_string_pretty(&json).unwrap().as_bytes()).map_err(|e| err(&manifest, e))?;
+        feito.push(format!("criado .claude-plugin/plugin.json (plugin {name})"));
+    }
+    let known: Vec<String> = fs::read_dir(dir.join("agents")).into_iter().flatten().flatten().filter_map(|e| agent_file(&e.path()).map(|d| d.name)).collect();
+    for c in candidates(dir, &known) {
+        let src = c.rel.split('/').fold(dir.to_path_buf(), |p, s| p.join(s));
+        let dst = dir.join("agents").join(format!("{}.md", c.name));
+        if dst.exists() {
+            continue;
+        }
+        fs::create_dir_all(dir.join("agents")).map_err(|e| err(&dst, e))?;
+        fs::copy(&src, &dst).map_err(|e| err(&dst, e))?;
+        feito.push(format!("copiado {} → agents/{}.md", c.rel, c.name));
+        // Skills que vêm junto, na mesma subpasta (`<pasta>/skills/<nome>/SKILL.md`).
+        let base = src.parent().filter(|p| p.file_name().is_some_and(|n| n == "agents")).and_then(Path::parent);
+        if let Some(base) = base.filter(|b| *b != dir) {
+            for e in fs::read_dir(base.join("skills")).into_iter().flatten().flatten() {
+                let to = dir.join("skills").join(e.file_name());
+                if e.path().join("SKILL.md").is_file() && !to.exists() {
+                    copy_dir(&e.path(), &to).map_err(|x| err(&to, x))?;
+                    feito.push(format!("copiada a skill {}", e.file_name().to_string_lossy()));
+                }
+            }
+        }
+    }
+    if !dir.join("permissoes.json").is_file() && !dir.join("permissoes").is_dir() {
+        let p = dir.join("permissoes.json");
+        session::write_atomic(&p, PERMISSOES_PADRAO.as_bytes()).map_err(|e| err(&p, e))?;
+        feito.push("criado permissoes.json (só leitura e pesquisa na web)".into());
+    }
+    let c = load(dir)?;
+    Ok(serde_json::json!({ "feito": feito, "agentes": c.agents.len() }))
 }
 
 /// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
@@ -420,6 +679,65 @@ mod tests {
         fs::write(d.join(".claude-plugin/plugin.json"), r#"{"name":"../fora"}"#).unwrap();
         assert!(load(&d).unwrap_err().contains("\"name\""));
         let _ = fs::remove_dir_all(&vazia);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn agente_com_nome_ruim_nao_derruba_a_pasta() {
+        let d = plugin("nome-ruim");
+        fs::write(d.join("agents/Meu Agente.md"), "---\nname: Meu Agente\ndescription: x\n---\n").unwrap();
+        let c = load(&d).unwrap();
+        assert_eq!(c.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["k8s-auditor", "log-hunter"]);
+        assert!(c.avisos.iter().any(|a| a.contains("Meu Agente") && a.contains("ficou de fora")), "{:?}", c.avisos);
+    }
+
+    #[test]
+    fn assinatura_muda_com_agente_novo_e_auto_prepara() {
+        let d = std::env::temp_dir().join(format!("colmeia-sig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("vagas").join("agents")).unwrap();
+        let s0 = signature(&d);
+        assert_eq!(signature(&d), s0);
+        fs::write(d.join("vagas").join("agents").join("vagas.md"), "---\nname: vagas\ndescription: Busca vagas\n---\nOi\n").unwrap();
+        let s1 = signature(&d);
+        assert_ne!(s1, s0);
+        assert!(auto_prepare(&d).is_some());
+        assert!(d.join("agents").join("vagas.md").is_file());
+        assert!(load(&d).is_ok());
+        assert_ne!(signature(&d), s1);
+        assert!(auto_prepare(&d).is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pasta_crua_e_preparada_com_um_clique() {
+        let d = std::env::temp_dir().join(format!("colmeia-prep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        // Um agente solto na raiz, outro numa subpasta (com skill), um README sem cabeçalho.
+        fs::create_dir_all(d.join("vagas/agents")).unwrap();
+        fs::create_dir_all(d.join("vagas/skills/busca")).unwrap();
+        fs::write(d.join("Meu Bot.md"), "---\nname: meu-bot\ndescription: ajuda\n---\noi").unwrap();
+        fs::write(d.join("README.md"), "# leia").unwrap();
+        fs::write(d.join("vagas/agents/vagas.md"), "---\nname: vagas\ndescription: busca vagas\nskills: busca\n---\n").unwrap();
+        fs::write(d.join("vagas/skills/busca/SKILL.md"), "---\nname: busca\ndescription: b\n---\n").unwrap();
+        let s = scan(&d);
+        assert_eq!(s["pronta"], false);
+        assert_eq!(s["plugin"], false);
+        let nomes: Vec<&str> = s["novos"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+        assert_eq!(nomes, ["meu-bot", "vagas"]);
+        let r = prepare(&d).unwrap();
+        assert_eq!(r["agentes"], 2, "{r}");
+        assert!(d.join(".claude-plugin/plugin.json").is_file() && d.join("permissoes.json").is_file());
+        assert!(d.join("skills/busca/SKILL.md").is_file());
+        assert!(d.join("Meu Bot.md").is_file(), "o original fica onde estava");
+        let c = load(&d).unwrap();
+        assert_eq!(c.plugin, d.file_name().unwrap().to_string_lossy().to_lowercase());
+        assert!(c.novos.is_empty());
+        assert_eq!(scan(&d)["pronta"], true);
+        // Agente novo numa subpasta depois: a pasta continua abrindo e ele aparece em `novos`.
+        fs::create_dir_all(d.join("extra/agents")).unwrap();
+        fs::write(d.join("extra/agents/novo.md"), "---\nname: novo\ndescription: n\n---\n").unwrap();
+        assert_eq!(load(&d).unwrap().novos, [Candidate { name: "novo".into(), rel: "extra/agents/novo.md".into() }]);
         let _ = fs::remove_dir_all(&d);
     }
 

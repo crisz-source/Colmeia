@@ -508,6 +508,16 @@ button {
   display: none;
 }
 
+.mine-new {
+  margin: 2px 10px 4px;
+  color: var(--accent);
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+
+
 .btn {
   display: inline-flex;
   flex: 1;
@@ -3013,6 +3023,15 @@ body.popout {
   font: 12.5px "Cascadia Code", Consolas, ui-monospace, monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ed-undo {
+  align-self: flex-start;
+}
+
+.ed-undo[hidden],
+.ed-confirm-del[hidden] {
+  display: none;
 }
 
 .ed-path[data-dirty="true"]::after {

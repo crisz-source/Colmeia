@@ -328,6 +328,21 @@ fn my_agents() -> Value {
     }
 }
 
+/// O que falta para a pasta escolhida funcionar (não mexe em nada).
+#[tauri::command]
+fn scan_agents_dir(dir: String) -> Value {
+    meus_agentes::scan(&PathBuf::from(dir))
+}
+
+/// Prepara a pasta (plugin.json, agentes para `agents/`, permissões) e a usa.
+#[tauri::command]
+fn prepare_agents_dir(dir: String) -> Result<Value, String> {
+    let d = PathBuf::from(dir);
+    let r = meus_agentes::prepare(&d)?;
+    meus_agentes::set_dir(Some(d))?;
+    Ok(r)
+}
+
 #[tauri::command]
 fn set_agents_dir(dir: Option<String>) -> Result<Value, String> {
     meus_agentes::set_dir(dir.map(PathBuf::from)).map(|c| json!(c))
@@ -631,6 +646,33 @@ async fn teach_preview(agent: String, correction: String, rule: Option<String>) 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Instala o Claude Code (botão das boas-vindas).
+#[tauri::command]
+async fn install_claude() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(boas_vindas::install_claude).await.map_err(|e| e.to_string())?
+}
+
+/// Exclui o agente (vai para a lixeira do Colmeia) e diz quais rotinas o usam.
+#[tauri::command]
+async fn plugin_delete_agent(app: tauri::AppHandle, name: String) -> Result<Value, String> {
+    let mut out = editor_agentes::delete_agent(&plugin_dir()?, name.trim())?;
+    let rotinas: Vec<String> = rotinas::list()
+        .into_iter()
+        .filter(|r| r.agente.rsplit(':').next() == Some(name.trim()))
+        .map(|r| r.nome)
+        .collect();
+    out["rotinas"] = json!(rotinas);
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
+}
+
+#[tauri::command]
+async fn plugin_restore_agent(app: tauri::AppHandle, lixeira: String) -> Result<Value, String> {
+    let out = editor_agentes::restore_agent(&plugin_dir()?, std::path::Path::new(&lixeira))?;
+    let _ = app.emit("agents-changed", ());
+    Ok(out)
 }
 
 /// `kind` é "agent" ou "skill".
@@ -974,6 +1016,11 @@ pub fn run() {
                     });
                 }
             })));
+            // Agente novo na pasta aparece na barra sozinho.
+            let watcher = handle.clone();
+            meus_agentes::watch(move || {
+                let _ = watcher.emit("agents-changed", ());
+            });
             tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), window_no));
             control::serve(listener, control_handler(handle));
             // As tarefas do Agendador apontam para o executável que as criou.
@@ -1051,7 +1098,12 @@ pub fn run() {
             plugin_read,
             plugin_write,
             plugin_create,
+            plugin_delete_agent,
+            install_claude,
+            plugin_restore_agent,
             my_agents,
+            scan_agents_dir,
+            prepare_agents_dir,
             set_agents_dir,
             update_check,
             update_later,
