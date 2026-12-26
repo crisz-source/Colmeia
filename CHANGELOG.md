@@ -23,6 +23,11 @@ causa raiz e testes) fica em `docs/worklog/`.
   (`backups/agentes/<data>_excluido_<nome>/`); **Desfazer a exclusão** traz
   tudo de volta. As skills ficam. Se alguma rotina usa o agente, o aviso diz
   qual.
+- **Versão do Colmeia na barra**, acima de Custos ("Colmeia v0.12.1").
+  Com versão nova disponível, aparece o botão **Atualizar**: um clique abre o
+  aviso de atualização, que baixa, instala e abre o Colmeia de novo. Sem
+  versão nova, o clique procura atualização na hora. O botão continua
+  aparecendo mesmo depois de "Atualizar depois".
 - **Só o app Claude (desktop) instalado:** o Colmeia usa o Claude Code que o
   app baixa (`%APPDATA%\Claude\claude-code\<versão>`, também na versão da
   Microsoft Store). Sem nenhum dos dois, as boas-vindas têm o botão
@@ -31,6 +36,7 @@ causa raiz e testes) fica em `docs/worklog/`.
 ### Corrigido
 - **Um agente com nome inválido** (ex.: `Meu Agente.md`) recusava a pasta
   inteira. Agora só ele fica de fora, com um aviso.
+- **Teste de custo instável no CI:** lia a tela antes da 3ª resposta chegar.
 
 ## [0.12.0] — 2026-12-26
 

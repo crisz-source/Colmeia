@@ -258,6 +258,16 @@ try {
     return `${depois.join(", ")}; aviso: "${nota.slice(0, 80)}…"`;
   });
 
+  await check("barra: versão do Colmeia acima de Custos; clicar procura atualização", async () => {
+    const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
+    const v = await until("versão", () => js("const b = document.querySelector('#version-btn'); return b && b.nextElementSibling.id === 'costs-btn' && document.querySelector('#version-label').textContent.includes('v') ? document.querySelector('#version-label').textContent : null"));
+    if (v !== `Colmeia v${pkg}`) throw new Error(v);
+    await click("#version-btn");
+    const msg = await until("resposta", () => js("const m = document.querySelector('#msg').textContent; const pop = document.querySelector('#update').open; return pop ? 'aviso de versão nova aberto' : (/mais nova|Não deu para procurar/.test(m) ? m : null)"), 30000);
+    if (await js("return document.querySelector('#update').open")) await click("#update-later");
+    return `${v}; ${msg}`;
+  });
+
   await check("layouts: 1×1, 1×2, 2×2, 3×3, 4×4", async () => {
     const l = await js("return [...document.querySelectorAll('#layouts [data-layout]')].map(b => b.dataset.layout + '/' + b.querySelectorAll('rect').length)");
     if (l.join() !== "1x1/1,1x2/2,2x2/4,3x3/9,4x4/16") throw new Error(l.join());
@@ -692,7 +702,8 @@ try {
   });
 
   await check("custo: cada resposta mostra duração, tokens e custo; a pílula soma a conversa", async () => {
-    const r = await js("return { linhas: [...document.querySelectorAll('#chat-log .turn-meta')].map(x => x.textContent), total: document.querySelector('#chat-cost').textContent, dica: document.querySelector('#chat-log .turn-meta').title }");
+    // A 3ª resposta pode ainda estar chegando (no CI, mais lento): espera as três.
+    const r = await until("três respostas", () => js("const l = [...document.querySelectorAll('#chat-log .turn-meta')].map(x => x.textContent); return l.length === 3 ? { linhas: l, total: document.querySelector('#chat-cost').textContent, dica: document.querySelector('#chat-log .turn-meta').title } : null"));
     // Claude falso: 1,53 s, 1250 tokens e US$ 0,0125 por resposta (acumulado no processo).
     // 0,0125 não é exato em ponto flutuante: a 3ª casa pode arredondar para os dois lados.
     if (r.linhas.length !== 3 || !r.linhas.every((l) => /^1,5 s · 1,3 mil tokens · US\$ 0,01[23]$/.test(l))) throw new Error(JSON.stringify(r));

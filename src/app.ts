@@ -1439,7 +1439,7 @@ let updateError = "";
 
 type UpdateCheck =
   | { state: "available"; version: string; current: string }
-  | { state: "snoozed"; until: number }
+  | { state: "snoozed"; until: number; version?: string; current?: string }
   | { state: "none" };
 
 function scheduleUpdate(ms: number): void {
@@ -1449,18 +1449,51 @@ function scheduleUpdate(ms: number): void {
 
 // Consulta a release mais nova; com versão nova, mostra o aviso. Adiado,
 // volta a consultar quando o adiamento acaba.
-async function checkUpdate(): Promise<void> {
+async function checkUpdate(): Promise<UpdateCheck | null> {
   let next = UPDATE_EVERY_MS;
+  let r: UpdateCheck | null = null;
   try {
-    const r = await invoke<UpdateCheck>("update_check");
+    r = await invoke<UpdateCheck>("update_check");
     updateError = "";
     if (r.state === "available") showUpdate(r.version, r.current);
     else closeUpdate();
     if (r.state === "snoozed") next = r.until * 1000 - Date.now();
+    paintVersion(r.state === "none" ? null : (r.version ?? null), r.state === "none" ? null : (r.current ?? null));
   } catch (e) {
     updateError = String(e);
   }
   scheduleUpdate(next);
+  return r;
+}
+
+/** Versão nova à espera (para o item da barra). */
+let updateAvailable: { version: string; current: string } | null = null;
+
+/** Item acima de Custos: a versão atual e, com versão nova, "Atualizar". */
+function paintVersion(version: string | null, current: string | null): void {
+  updateAvailable = version && current ? { version, current } : null;
+  const btn = $("#version-btn");
+  $("#version-badge").hidden = !updateAvailable;
+  btn.dataset.update = String(!!updateAvailable);
+  btn.title = updateAvailable ? `Nova versão ${updateAvailable.version}: clique para atualizar` : "Procurar atualização";
+}
+
+async function versionClick(): Promise<void> {
+  if (updateAvailable) {
+    const d = $<HTMLDialogElement>("#update");
+    if (d.open) d.close();
+    showUpdate(updateAvailable.version, updateAvailable.current);
+    return;
+  }
+  say("Procurando atualização…");
+  const r = await checkUpdate();
+  if (!r) say(`Não deu para procurar atualização: ${updateError}`);
+  else if (r.state === "none") say(`Você está na versão mais nova (${$("#version-label").textContent}).`);
+  else {
+    // checkUpdate mudou updateAvailable (o TypeScript não vê).
+    const u = updateAvailable as { version: string; current: string } | null;
+    if (u) showUpdate(u.version, u.current);
+  }
 }
 
 function closeUpdate(): void {
@@ -1536,6 +1569,7 @@ export async function runMain(): Promise<void> {
   notifier = new Notifier(say);
   void invoke<{ version: string; window: number }>("app_info").then((i) => {
     $("#app-version").textContent = `v${i.version}`;
+    $("#version-label").textContent = `Colmeia v${i.version}`;
     notifier.setWindow(i.window);
     notifier.count(progress(workspace.views()).needsYou);
   });
@@ -1621,6 +1655,7 @@ export async function runMain(): Promise<void> {
     },
   });
   wireEditor(say);
+  $("#version-btn").addEventListener("click", () => void versionClick());
   $("#costs-btn").addEventListener("click", () => {
     closeMenu();
     openCosts();

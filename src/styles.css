@@ -545,6 +545,25 @@ button:focus-visible {
   padding: 6px 8px 10px;
 }
 
+.ver-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ver-badge[hidden] {
+  display: none;
+}
+
+.ver-item[data-update="true"] {
+  color: var(--text);
+}
+
 .foot-count {
   color: var(--faint);
   font-size: 11.5px;

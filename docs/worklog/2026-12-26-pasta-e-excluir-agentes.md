@@ -65,3 +65,17 @@ Testes: `cargo test` 79/79 (inclui `assinatura_muda_com_agente_novo_e_auto_prepa
 e `claude_do_app_desktop_pega_a_versao_mais_nova`); E2E Windows 63/63, com
 "agente novo aparece sozinho" em 2,0 s e o agente de subpasta copiado sem
 clique.
+
+## Terceira rodada: versão na barra e CI
+- Pedido: "uma configuração nova em cima de Custos, com a versão atual e,
+  quando tiver atualização, algo para clicar e atualizar".
+- Item `#version-btn` acima de Custos: "Colmeia v<versão>" e o selo
+  **Atualizar** quando `update_check` acha versão nova. `update_check` agora
+  procura mesmo com o aviso adiado e devolve a versão, para o selo continuar
+  visível.
+- O CI da primeira tag v0.12.1 falhou no teste "custo: cada resposta…": ele
+  lia as respostas sem esperar, e no CI só 2 de 3 tinham chegado. Agora usa
+  `until`. A release não chegou a ser criada; a tag foi refeita no commit novo.
+- E2E Windows 64/64, com "versão do Colmeia acima de Custos" →
+  "Colmeia v0.12.1; Você está na versão mais nova". O selo com versão nova
+  não foi visto de verdade: só aparece quando sair uma versão depois desta.

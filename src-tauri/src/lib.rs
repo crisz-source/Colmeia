@@ -803,13 +803,13 @@ struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
 /// Consulta a release mais nova. Com o aviso adiado, nem consulta.
 #[tauri::command]
 async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Value, String> {
-    if let Some(until) = atualizacao::adiada_agora() {
-        return Ok(json!({ "state": "snoozed", "until": until }));
-    }
     let found = atualizacao::procurar(&handle).await?;
-    let out = match &found {
-        Some(u) => json!({ "state": "available", "version": u.version, "current": u.current_version }),
-        None => json!({ "state": "none" }),
+    // Adiada: o aviso não abre, mas a barra mostra a versão nova.
+    let out = match (&found, atualizacao::adiada_agora()) {
+        (Some(u), Some(until)) => json!({ "state": "snoozed", "until": until, "version": u.version, "current": u.current_version }),
+        (None, Some(until)) => json!({ "state": "snoozed", "until": until }),
+        (Some(u), None) => json!({ "state": "available", "version": u.version, "current": u.current_version }),
+        (None, None) => json!({ "state": "none" }),
     };
     *pending.0.lock().unwrap() = found;
     Ok(out)
