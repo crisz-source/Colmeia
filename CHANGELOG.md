@@ -5,6 +5,33 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.1] — 2026-12-26
+
+### Adicionado
+- **Agente novo aparece sozinho.** O Colmeia vigia a pasta dos agentes (a
+  cada 2 s): criou, apagou ou editou um agente, a barra atualiza sem clicar
+  em nada nem reiniciar. Um agente posto fora de `agents/` (em `*/agents/`,
+  em `.claude/agents/` ou um `.md` solto com cabeçalho `name`/`description`)
+  é copiado para `agents/` na hora.
+- **Escolher a pasta dos agentes e já usar.** Link "Escolher pasta dos
+  agentes" na seção Agentes. Se a pasta não está no formato de plugin, o
+  Colmeia prepara sozinho: cria o `.claude-plugin/plugin.json`, copia os
+  agentes (e as skills da mesma subpasta) para `agents/` e cria um
+  `permissoes.json` só de leitura. Nada é apagado nem sobrescrito.
+- **Excluir agente** em Editar agentes. O arquivo do agente, as permissões
+  próprias e a memória vão para a lixeira do Colmeia
+  (`backups/agentes/<data>_excluido_<nome>/`); **Desfazer a exclusão** traz
+  tudo de volta. As skills ficam. Se alguma rotina usa o agente, o aviso diz
+  qual.
+- **Só o app Claude (desktop) instalado:** o Colmeia usa o Claude Code que o
+  app baixa (`%APPDATA%\Claude\claude-code\<versão>`, também na versão da
+  Microsoft Store). Sem nenhum dos dois, as boas-vindas têm o botão
+  **Instalar o Claude Code**, que roda o instalador oficial.
+
+### Corrigido
+- **Um agente com nome inválido** (ex.: `Meu Agente.md`) recusava a pasta
+  inteira. Agora só ele fica de fora, com um aviso.
+
 ## [0.12.0] — 2026-12-26
 
 ### Adicionado
