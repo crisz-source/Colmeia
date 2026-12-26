@@ -34,6 +34,14 @@
         </div>
       </section>
 
+      <section class="group group-routines" id="routines-group" data-fold="routines">
+        <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Rotinas</button></h2>
+        <div class="group-body">
+          <div class="routines" id="routines" aria-label="Rotinas"></div>
+          <button type="button" class="link mine-edit" id="routine-new"><span class="ico" data-icon="plus"></span>Nova rotina</button>
+        </div>
+      </section>
+
       <section class="group group-history" id="history-group" data-fold="history">
         <h2><button type="button" class="h-title" aria-expanded="true"><span class="h-chev" data-icon="chevronDown"></span>Histórico</button></h2>
         <div class="agents-summary" id="agents-summary"></div>
@@ -86,6 +94,7 @@
         <div class="home-center">
           <div class="growth" id="growth" role="img" aria-label="Sua colmeia"></div>
           <h1 class="home-title">Como posso ajudar hoje?</h1>
+          <button type="button" class="to-bottom" id="chat-to-bottom" aria-label="Ir para o fim da conversa" title="Ir para o fim da conversa" hidden><span class="ico" data-icon="arrowDown"></span></button>
           <div class="chat-dock" id="chat-dock" aria-label="Pedidos de permissão" hidden></div>
           <form class="composer" id="composer">
             <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
@@ -251,6 +260,41 @@
       <div class="confirm-actions">
         <button type="button" class="btn" id="welcome-skip">Agora não</button>
         <button type="button" class="btn btn-accent" id="welcome-tour">Fazer o tour (1 min)</button>
+      </div>
+    </dialog>
+
+    <dialog class="about routine" id="routine" aria-labelledby="routine-title">
+      <div class="dlg-head">
+        <h1 id="routine-title">Nova rotina</h1>
+        <div class="dlg-fill"></div>
+        <button type="button" class="btn" id="routine-close">Fechar</button>
+      </div>
+      <p class="h-note">Um agente que roda sozinho nos horários escolhidos, mesmo com o Colmeia fechado (Agendador do Windows). Sem ninguém olhando, ele só usa o que as permissões dele liberam; o que precisar de mais fica marcado para você ver.</p>
+      <div class="rt-grid">
+        <label class="rt-field"><span>Nome</span><input id="rt-name" type="text" maxlength="60" placeholder="Ex.: Vagas da manhã" /></label>
+        <label class="rt-field"><span>Agente</span><select id="rt-agent"></select></label>
+        <label class="rt-field rt-wide"><span>O que fazer em cada rodada</span><textarea id="rt-prompt" rows="2" placeholder="Ex.: busque vagas novas de DevOps remotas e me dê as 5 melhores com link"></textarea></label>
+        <div class="rt-field rt-wide"><span>Pasta</span><div class="rt-row"><code id="rt-dir" class="rt-dir"></code><button type="button" class="btn" id="rt-dir-pick">Escolher…</button></div></div>
+        <div class="rt-field rt-wide"><span>Horários</span><div class="rt-row"><div class="rt-times" id="rt-times"></div><input id="rt-time" type="time" value="08:00" aria-label="Novo horário" /><button type="button" class="btn" id="rt-time-add">Adicionar</button></div></div>
+        <div class="rt-field rt-wide"><span>Dias <em class="h-note">(nenhum marcado = todo dia)</em></span><div class="seg" id="rt-days" role="group" aria-label="Dias da semana"></div></div>
+        <label class="rt-field"><span>Modelo</span><select id="rt-model"><option value="">Padrão</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku (mais barato)</option></select></label>
+        <label class="set-check rt-active"><input type="checkbox" id="rt-active" checked /> Rodar nos horários</label>
+      </div>
+      <div class="teach-row">
+        <span class="h-note" id="rt-status" role="status"></span>
+        <div class="dlg-fill"></div>
+        <button type="button" class="link rt-danger" id="rt-delete" hidden>Apagar</button>
+        <button type="button" class="btn" id="rt-run" hidden>Rodar agora</button>
+        <button type="button" class="btn primary" id="rt-save">Salvar</button>
+      </div>
+      <div id="rt-history" hidden>
+        <h2>Execuções</h2>
+        <ul class="rt-runs" id="rt-runs"></ul>
+        <details class="rt-state">
+          <summary>O que ela já fez <span class="h-note">(entregue ao agente na próxima rodada, para não repetir)</span></summary>
+          <pre id="rt-state-text"></pre>
+          <button type="button" class="link" id="rt-state-reset">Esquecer e começar do zero</button>
+        </details>
       </div>
     </dialog>
 

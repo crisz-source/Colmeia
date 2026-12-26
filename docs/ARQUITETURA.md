@@ -48,7 +48,7 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/meus_agentes.rs` | os agentes do usuário: plugin do Claude Code numa pasta dele (lista, resolve o nome, junta hooks e `permissoes.json` no `--settings`; põe as skills do agente no `--append-system-prompt-file`) |
 | `src-tauri/src/hook_cli.rs` | `colmeia hook` e o arquivo de hooks passado com `--settings` |
 | `src-tauri/src/control.rs` | canal local (socket Unix / named pipe) |
-| `src-tauri/src/atualizacao.rs` | atualização: acha o `latest.json` da última release pelo `gh`, confere a assinatura e roda o instalador; adiamento de 3 h |
+| `src-tauri/src/atualizacao.rs` | atualização: baixa o `latest.json` da última release do repositório público (sem `gh` nem token), confere a assinatura e roda o instalador; adiamento de 3 h |
 | `src-tauri/src/relatorio.rs` | relatório completo: acha o HTML de cada agente (linha `RELATORIO:` na resposta, ou `.html` novo na pasta dele) e monta `relatorio-completo_DD-MM-AAAA.html` com um menu por agente |
 | `src-tauri/src/connect.rs` | "Conectar ao Claude Code" (`claude mcp add/remove`) |
 | `src-tauri/src/custos.rs` | custo de cada resposta do chat (do `result`: diferença do acumulado do processo) em `custos.jsonl`; soma por dia, agente e modelo para o painel Custos |
@@ -60,6 +60,7 @@ Linux. Formato: uma mensagem JSON por linha.
 | `src-tauri/src/aprender.rs`, `src/ensinar.ts` | memória (`memoria/<agente>.md`, linha `MEMORIA:` proposta pelo agente, gravada só com aprovação; entra no prompt pelo `Catalog::prompt`) e "Ensinar ao agente" (correção → regra por `claude -p --model haiku --tools ""`, diff, `plugin_write`) |
 | `src/colmeia_viva.ts` | mapa da colmeia (SVG de favos: estado de cada agente pelos painéis e conversas, linhas para os abertos pelo MCP) e a colmeia da tela inicial que cresce com o uso |
 | `src/sensiveis.ts` | detector de dados sensíveis antes do envio (CPF com dígitos conferidos, chaves e tokens conhecidos, `senha:`); ocultar troca por `[tipo oculto]` |
+| `src-tauri/src/rotinas.rs`, `src/rotinas.ts` | rotinas: `rotinas/rotinas.json`, `execucoes.jsonl` e `estado/<id>.md` nos dados do app; tarefa `Colmeia\<id>` no Agendador do Windows (XML por `schtasks /Create /XML`) que roda `colmeia rotina <id>`: trava `<id>.lock` (rodada simultânea = pulada), `claude -p` em stream-json com o agente, o registro anterior e as regras (não perguntar, conferir no destino antes de refazer, devolver `<estado>`), custos como o chat, conversa em `rotinas/historico.json` (fora da barra; `historico::find` também procura lá), `permission_denials` → status "permissao", aviso pelo canal local ou toast |
 | `src/theme.ts` | tema: base clara/escura (`data-theme`) e as peles mel e noite (`data-skin`), com a paleta do terminal de cada uma |
 
 Conversa privada: `chat_start` com `private: true` passa
@@ -87,7 +88,7 @@ e inicia `colmeia.exe mcp` como processo filho, conversando por stdin/stdout.
 Apresentação (`initialize`):
 ```
 Claude Code → {"method":"initialize","params":{"protocolVersion":"2025-06-18", ...}}
-colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.11.2"}}
+colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.12.0"}}
 ```
 
 "Quais ferramentas você tem?" (`tools/list`). **Isto é "oferecer as

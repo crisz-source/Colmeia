@@ -16,6 +16,7 @@ mod meus_agentes;
 mod notificacao;
 mod paths;
 mod relatorio;
+mod rotinas;
 mod session;
 
 use std::fs;
@@ -38,6 +39,7 @@ use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
 
 pub use hook_cli::run as hook_main;
 pub use mcp::run as mcp_main;
+pub use rotinas::run_main as rotina_main;
 
 #[derive(Debug, Clone, Serialize)]
 struct ExitInfo {
@@ -527,6 +529,37 @@ fn notify(app: tauri::AppHandle, window: tauri::WebviewWindow, title: String, bo
 
 /// Painel de custos: respostas do chat somadas por dia, agente e modelo.
 #[tauri::command]
+async fn routines_list() -> Value {
+    json!({ "rotinas": rotinas::list(), "execucoes": rotinas::runs(None, 200), "rodando": rotinas::running() })
+}
+
+#[tauri::command]
+async fn routine_save(rotina: rotinas::Rotina, previous: Option<String>) -> Result<Value, String> {
+    let (r, aviso) = rotinas::save(rotina, previous.as_deref())?;
+    Ok(json!({ "rotina": r, "aviso": aviso }))
+}
+
+#[tauri::command]
+async fn routine_delete(id: String) -> Result<(), String> {
+    rotinas::delete(&id)
+}
+
+#[tauri::command]
+async fn routine_run(id: String) -> Result<(), String> {
+    rotinas::run_now(&id)
+}
+
+#[tauri::command]
+async fn routine_state(id: String) -> String {
+    rotinas::state(&id)
+}
+
+#[tauri::command]
+async fn routine_state_reset(id: String) -> Result<(), String> {
+    rotinas::reset_state(&id)
+}
+
+#[tauri::command]
 async fn cost_summary(days: Option<u32>) -> Value {
     custos::summary(days)
 }
@@ -868,6 +901,12 @@ fn control_handler(handle: AppHandle) -> control::Handler {
                 Ok(json!({}))
             }
             Some("ping") => Ok(json!({ "app": "colmeia", "version": env!("CARGO_PKG_VERSION") })),
+            // Uma rotina terminou (o executor roda fora do app): a tela
+            // atualiza e avisa.
+            Some("routine") => {
+                let _ = handle.emit("routine-finished", req["run"].clone());
+                Ok(json!({}))
+            }
             other => Err(format!("operação desconhecida: {other:?}")),
         }
     })
@@ -937,6 +976,8 @@ pub fn run() {
             })));
             tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), window_no));
             control::serve(listener, control_handler(handle));
+            // As tarefas do Agendador apontam para o executável que as criou.
+            std::thread::spawn(rotinas::sync_schedule);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -994,6 +1035,12 @@ pub fn run() {
             rename_history,
             pin_history,
             cost_summary,
+            routines_list,
+            routine_save,
+            routine_delete,
+            routine_run,
+            routine_state,
+            routine_state_reset,
             memory_add,
             voice_typing,
             teach_preview,

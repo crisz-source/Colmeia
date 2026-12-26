@@ -218,10 +218,24 @@ fn main() {
             transcript(&session, &cwd, "user", &text);
             transcript(&session, &cwd, "assistant", &full);
         }
+        // Rotinas: o texto final vai no result; "rotina-estado" devolve o
+        // bloco <estado> (e diz se recebeu o da rodada anterior);
+        // "rotina-negada" simula uma ferramenta bloqueada pelas permissões.
+        let mut result = "ok".to_string();
+        let mut denials = "[]".to_string();
+        if text.contains("rotina-estado") {
+            let lembrou = if text.contains("item-A feito") { "sim" } else { "nao" };
+            result = format!("**Resumo:** Rodada feita. ja-sabia={lembrou}\n\n## Detalhes\n- **item-A** em [link](https://x.y)\n\n<estado>\n- item-A feito\n</estado>");
+        }
+        if text.contains("rotina-negada") {
+            result = "Não consegui rodar o comando.".to_string();
+            denials = r#"[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"echo oi > saida.txt"}}]"#.to_string();
+        }
         // Uso fixo por resposta; custo acumulado no processo (0,0125 cada).
         total_cost += 0.0125;
         emit(format!(
-            r#"{{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"{session}","duration_ms":1530,"total_cost_usd":{total_cost},"usage":{{"input_tokens":10,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":40}}}}"#
+            r#"{{"type":"result","subtype":"success","is_error":false,"result":"{}","permission_denials":{denials},"session_id":"{session}","duration_ms":1530,"total_cost_usd":{total_cost},"usage":{{"input_tokens":10,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200,"output_tokens":40}}}}"#,
+            esc(&result)
         ));
     }
 }

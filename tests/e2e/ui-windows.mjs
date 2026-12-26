@@ -36,6 +36,8 @@ const env = {
   CLAUDE_CONFIG_DIR: join(TMP, "claude-config"),
   // A conexão sozinha mexeria no registro do MCP que os testes conferem à mão.
   COLMEIA_NO_AUTOCONNECT: "1",
+  // Rotinas: nada de tarefa de verdade no Agendador do Windows de quem roda.
+  COLMEIA_SEM_AGENDADOR: "1",
 };
 // Pasta de projeto para o chip de pasta.
 const PROJ = join(TMP, "projeto-x");
@@ -56,9 +58,16 @@ writeFileSync(TRANSCRIPT, [
   JSON.stringify({ type: "user", isMeta: true, message: { content: "Caveat" } }),
   JSON.stringify({ type: "user", message: { content: "Audite os namespaces de HML" } }),
 ].join("\n"));
+// Conversa longa (40 trocas), antiga: para conferir que abre no fim.
+const LONGA = join(TMP, "sessao-longa.jsonl");
+writeFileSync(LONGA, Array.from({ length: 40 }, (_, i) => [
+  JSON.stringify({ type: "user", message: { role: "user", content: i === 0 ? "Conversa longa para rolar" : `pergunta ${i + 1}` } }),
+  JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: `Resposta ${i + 1}.\n\nUm parágrafo para a conversa ficar comprida e precisar de rolagem.` }] } }),
+]).flat().join("\n"));
 const agora = Math.floor(Date.now() / 1000);
 writeFileSync(join(TMP, "data", "historico.json"), JSON.stringify([
   { session: "11111111-2222-3333-4444-555555555555", agent: "meus-agentes:k8s-auditor", cwd: TMP, transcript: TRANSCRIPT, started_at: agora - 7200, updated_at: agora - 3 * 3600 },
+  { session: "66666666-7777-8888-9999-000000000000", agent: "", cwd: TMP, transcript: LONGA, started_at: agora - 5 * 86400, updated_at: agora - 5 * 86400 },
 ]));
 
 // Saída do driver (e do app que ele abre) num arquivo: é o que explica um
@@ -612,6 +621,23 @@ try {
     return `${r.baloes.join(", ")} · ${r.pill}`;
   });
 
+  await check("conversa do Histórico abre no fim; rolar para cima mostra o botão e ele volta ao fim", async () => {
+    const dist = "const l = document.querySelector('#chat-log'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight)";
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Conversa longa para rolar').querySelector('.hist-pick').click(); return 1");
+    await until("conversa longa aberta", () => js("return document.querySelector('#home').classList.contains('chatting') && document.querySelectorAll('#chat-log .msg-user').length === 40 || null"));
+    // Tem de ter rolagem de verdade, senão o teste não prova nada.
+    const alto = await js("const l = document.querySelector('#chat-log'); return { conteudo: l.scrollHeight, janela: l.clientHeight }");
+    if (alto.conteudo < alto.janela * 2) throw new Error(`conversa curta demais para rolar: ${JSON.stringify(alto)}`);
+    const aberta = await until("no fim ao abrir", async () => ((await js(dist)) <= 2 ? { dist: await js(dist), botao: await js("return document.querySelector('#chat-to-bottom').hidden") } : null), 5000);
+    if (!aberta.botao) throw new Error(`botão visível já no fim: ${JSON.stringify(aberta)}`);
+    await js("const l = document.querySelector('#chat-log'); l.scrollTop = 0; l.dispatchEvent(new Event('scroll')); return 1");
+    await until("botão aparece", () => js("return document.querySelector('#chat-to-bottom').hidden ? null : 1"), 5000);
+    await shot("08b-ir-para-o-fim");
+    await click("#chat-to-bottom");
+    const volta = await until("de volta ao fim", async () => ((await js(dist)) <= 2 && (await js("return document.querySelector('#chat-to-bottom').hidden")) ? { dist: await js(dist) } : null), 5000);
+    return `abriu a ${aberta.dist}px do fim (conteúdo ${alto.conteudo}px, janela ${alto.janela}px) → topo mostra o botão → clique → ${volta.dist}px`;
+  });
+
   // Escolhe um item do menu de um chip pelo texto do rótulo.
   const pick = async (chip, label) => {
     await click(chip);
@@ -1143,6 +1169,77 @@ try {
     const agentes = await js("return document.querySelectorAll('#mine [data-agent]').length");
     if (r.total !== 19 || r.acesos < Math.min(19, agentes * 2) || !r.dica.includes("favo")) throw new Error(JSON.stringify({ r, agentes }));
     return `${r.acesos} favos acesos; ${r.dica.slice(0, 90)}`;
+  });
+
+  const runsText = () => js("return [...document.querySelectorAll('#rt-runs .rt-run')].map(li => li.className.replace('rt-run ', '') + ': ' + li.textContent)");
+
+  await check("rotinas: criar, rodar agora, o registro passa de uma rodada à outra e abre a conversa", async () => {
+    await novaConversa();
+    await click("#routine-new");
+    await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    await keysTo("#rt-name", "Teste e2e");
+    await keysTo("#rt-prompt", "rotina-estado confira os itens");
+    await js("document.querySelector('#rt-time').value = '17:30'; return 1");
+    await click("#rt-time-add");
+    await js("[...document.querySelectorAll('#rt-days .seg-btn')].slice(0, 5).forEach(b => b.click()); return 1");
+    const dir = await js("return document.querySelector('#rt-dir').textContent");
+    await click("#rt-save");
+    const salvo = await until("salva", () => js("const t = document.querySelector('#rt-status').textContent; return /^(Salva[ .,]|Não)/.test(t) ? t : null"));
+    if (!salvo.startsWith("Salva")) throw new Error(salvo);
+    const chips = await js("return [...document.querySelectorAll('#rt-times .rt-chip')].map(c => c.textContent.replace(' ×', '')).join(',')");
+    const item = await js("const b = document.querySelector('#routines .routine-item'); return b ? b.querySelector('.nav-label').textContent + ' | ' + b.querySelector('.routine-meta').textContent : null");
+    await shot("36-rotina-nova");
+    if (dir !== PROJ || chips !== "08:00,17:30" || !item?.startsWith("Teste e2e |")) throw new Error(JSON.stringify({ dir, chips, item }));
+    await click("#rt-run");
+    const r1 = await until("rodada 1", () => js("const li = document.querySelector('#rt-runs .rt-run.ok'); return li ? li.textContent : null"), 30000);
+    const estado = await until("registro", () => js("const t = document.querySelector('#rt-state-text').textContent; return t.includes('item-A') ? t : null"));
+    await click("#rt-run");
+    const r2 = await until("rodada 2", () => js("const li = document.querySelectorAll('#rt-runs .rt-run.ok'); return li.length === 2 ? li[0].textContent : null"), 30000);
+    await js("document.querySelector('#routine details.rt-state').open = true; return 1");
+    await shot("37-rotina-execucoes");
+    if (!r1.includes("ja-sabia=nao") || !r2.includes("ja-sabia=sim") || r2.includes("<estado>") || r2.includes("Detalhes") || r2.includes("**") || !r2.includes("US$")) throw new Error(JSON.stringify({ r1, r2 }));
+    await js("document.querySelector('#rt-runs .rt-run.ok .rt-open').click(); return 1");
+    const aberta = await until("conversa aberta", () => js("return !document.querySelector('#routine').open ? document.querySelector('#pill-name').textContent : null"));
+    // A conversa abriu com as mensagens da rodada, mas fica fora da barra do
+    // Histórico (não tira as conversas do usuário pelo limite).
+    const msgs = await until("mensagens", () => js("return document.querySelectorAll('#chat-log .thread .msg-assistant').length || null"));
+    const naBarra = await js("return [...document.querySelectorAll('#history li.hist')].some(e => e.textContent.includes('Rotina:'))");
+    if (aberta !== "k8s-auditor" || naBarra) throw new Error(JSON.stringify({ aberta, naBarra }));
+    return `${item}; r2: ${r2.slice(0, 80)}; registro: ${estado.trim()}; conversa aberta com ${msgs} resposta(s), fora da barra`;
+  });
+
+  await check("rotinas: sem permissão vira aviso e duas rodadas juntas → a segunda é pulada", async () => {
+    await novaConversa();
+    await js("document.querySelector('#routines .routine-item').click(); return 1");
+    await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    await js("const t = document.querySelector('#rt-prompt'); t.value = 'rotina-negada demora'; return 1");
+    await click("#rt-save");
+    await until("salva", () => js("return document.querySelector('#rt-status').textContent.startsWith('Salva.') ? 1 : null"));
+    await js("document.querySelector('#rt-run').click(); document.querySelector('#rt-run').click(); return 1");
+    const rodando = await until("rodando", () => js("return document.querySelector('#routines .routine-item')?.dataset.state === 'run' ? document.querySelector('#routines .routine-meta').textContent : null"), 5000).catch(() => "(não pegou o momento)");
+    const runs = await until("as duas", async () => { const r = await runsText(); return r.some((x) => x.startsWith("warn")) && r.some((x) => x.startsWith("muted") && x.includes("pulada")) ? r : null; }, 30000);
+    const estado = await js("return document.querySelector('#routines .routine-item').dataset.state");
+    await shot("38-rotina-permissao");
+    const warn = runs.find((x) => x.startsWith("warn"));
+    if (!warn.includes("Precisou de permissão") || !warn.includes("echo oi") || estado !== "warn") throw new Error(JSON.stringify({ runs, estado }));
+    return `meta: ${rodando}; ${warn.slice(0, 110)}`;
+  });
+
+  await check("rotinas: sem nome não salva; apagar pede o segundo clique", async () => {
+    await click("#routine-close");
+    await click("#routine-new");
+    await click("#rt-save");
+    const erro = await until("erro", () => js("const t = document.querySelector('#rt-status').textContent; return t.startsWith('Não salvou') ? t : null"));
+    await click("#routine-close");
+    await js("document.querySelector('#routines .routine-item').click(); return 1");
+    await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    await click("#rt-delete");
+    const armado = await js("return [document.querySelector('#rt-delete').textContent, document.querySelector('#routine').open, document.querySelectorAll('#routines .routine-item').length]");
+    await click("#rt-delete");
+    await until("apagada", () => js("return !document.querySelector('#routine').open && document.querySelectorAll('#routines .routine-item').length === 0 ? 1 : null"));
+    const lista = await invokeAsync("routines_list", {});
+    if (!/nome/i.test(erro) || armado[0] !== "Confirmar: apagar" || !armado[1] || armado[2] !== 1 || lista.ok.rotinas.length !== 0) throw new Error(JSON.stringify({ erro, armado, lista }));
+    return `${erro}; 1º clique: "${armado[0]}"`;
   });
 
   // Por último: recarrega a página para o painel novo aparecer.

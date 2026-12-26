@@ -63,6 +63,23 @@ vendo o diff.
 
 ![Editor de agentes](docs/img/editor.png)
 
+### ⏰ Rotinas: agentes que trabalham sozinhos
+
+Escolha um agente, o pedido e os horários (ex.: "vagas novas de DevOps", toda
+manhã às 8h). O Colmeia agenda no **Agendador do Windows**, então a rotina
+roda **mesmo com o app fechado**. Cada rodada aparece num painel: quando
+rodou, quanto tempo levou, quanto custou e o que trouxe, com a conversa
+completa a um clique.
+
+- **Não repete trabalho:** no fim de cada rodada o agente devolve um registro
+  do que já fez, e a próxima começa por ele.
+- **Confere antes de refazer:** se uma rodada cair no meio, a seguinte checa
+  no destino se o item já saiu antes de fazer de novo.
+- **Sem surpresa:** sem ninguém olhando, a rotina só usa o que as permissões
+  do agente liberam. O que precisar de mais fica marcado para você ver.
+- **Uma por vez:** se o horário chegar com a rodada anterior ainda rodando, a
+  nova é pulada e registrada.
+
 ### 💰 Saber quanto custou
 
 Custo, tokens e tempo de cada resposta, e um painel com o gasto por dia, por

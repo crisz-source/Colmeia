@@ -5,6 +5,7 @@ import { prefs } from "./prefs";
 import { openTeach, wireTeach } from "./ensinar";
 import { askSensitive, findSensitive, redact } from "./sensiveis";
 import { openCosts, wireCosts } from "./custos";
+import { wireRoutines } from "./rotinas";
 import { openEditor, wireEditor } from "./editor";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1508,7 +1509,7 @@ export async function runMain(): Promise<void> {
     },
     onFinished: onChatFinished,
     say,
-  });
+  }, $("#chat-to-bottom"));
   await chat.listen();
   workspace = new Workspace($("#workspace"), {
     onChange,
@@ -1564,6 +1565,20 @@ export async function runMain(): Promise<void> {
   wireHelp();
   wireHive();
   wireCosts();
+  wireRoutines({
+    agents: () => state.agents,
+    cwd: () => state.cwd,
+    say,
+    notify: (title, body, go) => notifier.done(title, body, go),
+    openSession: (session) => {
+      const h = history.find((x) => x.session === session);
+      if (h) return void openHistory(h);
+      void chat
+        .open(session, { ...state.choices })
+        .then(() => showHome(true))
+        .catch((e) => say(`Não foi possível abrir a conversa: ${e}`));
+    },
+  });
   wireEditor(say);
   $("#costs-btn").addEventListener("click", () => {
     closeMenu();

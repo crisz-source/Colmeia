@@ -23,6 +23,11 @@ export type ChatState = "starting" | "working" | "needs_you" | "idle" | "exited"
 
 type Json = Record<string, any>;
 
+/** Até esta distância do fim a conversa continua grudada no fim. */
+const STICK_PX = 80;
+/** A partir desta distância do fim aparece o botão "ir para o fim". */
+const JUMP_PX = 240;
+
 interface Events {
   /** Estado de alguma conversa mudou (badges, alerta, título da janela). */
   onChange: () => void;
@@ -71,7 +76,11 @@ function usageTokens(u: Json | undefined): { input: number; output: number; cach
   return { input: n(u?.input_tokens), output: n(u?.output_tokens), cacheRead: n(u?.cache_read_input_tokens), cacheWrite: n(u?.cache_creation_input_tokens) };
 }
 
-const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }) as string);
+// O registro interno das Rotinas (`<estado>…</estado>`, ainda aberto enquanto chega)
+// e a marca de rodada quieta são para o Colmeia, não para quem lê a conversa.
+const ROUTINE_MARKS = /<estado>[\s\S]*?(<\/estado>|$)|<nada-novo\/>/g;
+const md = (text: string): string =>
+  DOMPurify.sanitize(marked.parse(text.replace(ROUTINE_MARKS, "").trimEnd(), { async: false, gfm: true }) as string);
 
 /** Markdown já desenhado num elemento, com os blocos de código decorados
  * (`final` = resposta terminada: também colore a sintaxe). */
@@ -721,12 +730,33 @@ export class ChatManager {
    * pode responder antes de `chat_start`/`chat_resume` voltarem. */
   private readonly early = new Map<number, ({ kind: "ev"; ev: Json } | { kind: "exit"; code: number | null; stderr: string })[]>();
   active: Thread | null = null;
+  /** Grudado no fim: o que crescer (resposta chegando, imagem carregando, a
+   * área do chat aparecendo) rola junto. Solta quando o usuário rola para cima. */
+  private stick = true;
+  /** Altura da conversa na última medida (para saber se chegou coisa nova). */
+  private lastHeight = 0;
+  private readonly sizes = new ResizeObserver(() => this.resized());
 
   constructor(
     private readonly log: HTMLElement,
     private readonly dock: HTMLElement,
     private readonly events: Events,
+    /** Botão "ir para o fim" (aparece com a conversa rolada para cima). */
+    private readonly jump: HTMLElement | null = null,
   ) {
+    log.addEventListener(
+      "scroll",
+      () => {
+        this.stick = this.distance() < STICK_PX;
+        if (this.stick) this.jump?.classList.remove("has-new");
+        this.paintJump();
+      },
+      { passive: true },
+    );
+    // A área do chat nasce escondida (display: none) e só aparece depois de a
+    // conversa ser desenhada: medir aqui é o que leva ao fim ao abrir.
+    this.sizes.observe(log);
+    jump?.addEventListener("click", () => this.toBottom(true));
     // Link da resposta abre no navegador do sistema, nunca dentro do app.
     log.addEventListener("click", (e) => {
       if (copyCodeClick(e)) return;
@@ -799,14 +829,48 @@ export class ChatManager {
   }
 
   activate(t: Thread | null): void {
+    const before = this.active;
     this.active = t;
     for (const child of [...this.log.children]) if (child !== t?.el) child.remove();
-    if (t && !t.el.isConnected) {
-      this.log.append(t.el);
-      this.log.scrollTop = this.log.scrollHeight;
-    }
+    if (t && !t.el.isConnected) this.log.append(t.el);
+    if (before && before !== t) this.sizes.unobserve(before.el);
+    if (t) {
+      this.sizes.observe(t.el);
+      // Conversa aberta (nova, do Histórico ou de outra aba) começa no fim.
+      this.lastHeight = 0;
+      this.toBottom();
+    } else this.paintJump();
     this.paintDock();
     this.events.onChange();
+  }
+
+  /** Distância do fim da conversa, em px. */
+  private distance(): number {
+    return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight;
+  }
+
+  /** Vai ao fim e volta a grudar. `smooth` só no clique do botão. */
+  toBottom(smooth = false): void {
+    this.stick = true;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    this.log.scrollTo({ top: this.log.scrollHeight, behavior: smooth && !reduce ? "smooth" : "auto" });
+    this.jump?.classList.remove("has-new");
+    this.paintJump();
+  }
+
+  private resized(): void {
+    const h = this.active?.el.scrollHeight ?? 0;
+    const grew = h > this.lastHeight;
+    this.lastHeight = h;
+    if (this.stick) return this.toBottom();
+    if (grew) this.jump?.classList.add("has-new");
+    this.paintJump();
+  }
+
+  private paintJump(): void {
+    if (!this.jump) return;
+    // Área escondida (clientHeight 0) ou perto do fim: sem botão.
+    this.jump.hidden = !this.active || this.log.clientHeight === 0 || this.distance() < JUMP_PX;
   }
 
   /** Pedidos de permissão da conversa da tela, presos acima da caixa de

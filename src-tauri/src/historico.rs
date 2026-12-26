@@ -50,6 +50,15 @@ fn file() -> io::Result<PathBuf> {
     Ok(session::dir()?.join("historico.json"))
 }
 
+/// Conversas das rotinas: guardadas à parte, para abrir pelo painel da
+/// rotina, sem aparecer na barra nem tirar as conversas do usuário pelo
+/// limite. Se o usuário continuar uma delas no chat, ela entra no Histórico.
+fn routine_file() -> io::Result<PathBuf> {
+    let dir = session::dir()?.join("rotinas");
+    fs::create_dir_all(&dir)?;
+    Ok(dir.join("historico.json"))
+}
+
 fn load_from(path: &Path) -> Vec<Entry> {
     fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
@@ -66,7 +75,11 @@ pub fn load() -> Vec<Entry> {
 /// Lê, muda e grava. Erros só vão para o log: o histórico nunca atrapalha
 /// o painel.
 fn update(f: impl FnOnce(&mut Vec<Entry>) -> bool) {
-    let res = file().and_then(|path| {
+    update_in(file(), f)
+}
+
+fn update_in(path: io::Result<PathBuf>, f: impl FnOnce(&mut Vec<Entry>) -> bool) {
+    let res = path.and_then(|path| {
         let mut list = load_from(&path);
         if f(&mut list) {
             save_to(&path, &list)?;
@@ -83,6 +96,15 @@ pub fn record(session: &str, agent: &str, cwd: &Path, task: Option<&str>) {
     let now = session::now();
     update(|list| {
         upsert(list, session, agent, cwd, task, now);
+        true
+    });
+}
+
+/// Rodada de uma rotina (fora do Histórico da barra; ver `routine_file`).
+pub fn record_routine(session: &str, agent: &str, cwd: &Path, task: &str) {
+    let now = session::now();
+    update_in(routine_file(), |list| {
+        upsert(list, session, agent, cwd, Some(task), now);
         true
     });
 }
@@ -165,8 +187,12 @@ pub fn forget(session: &str) {
     });
 }
 
+/// No Histórico ou, se não estiver lá, entre as conversas das rotinas.
 pub fn find(session: &str) -> Option<Entry> {
-    load().into_iter().find(|e| e.session == session)
+    load()
+        .into_iter()
+        .find(|e| e.session == session)
+        .or_else(|| routine_file().ok().map(|f| load_from(&f)).unwrap_or_default().into_iter().find(|e| e.session == session))
 }
 
 /// Lista para a interface, mais recente primeiro. Acha os títulos que

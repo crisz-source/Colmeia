@@ -261,9 +261,39 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
     *Notificações* (ligar ou não cada aviso), *Bem-estar* (lembrete de pausa
     depois de 30, 50 ou 90 minutos de uso ativo; cinco minutos parado contam
     como pausa) e *Ajuda* (boas-vindas e tour).
-13. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
+13. **Rotinas** (barra esquerda, Windows): **Nova rotina** → nome, agente,
+    o pedido de cada rodada, a pasta, os horários, os dias (nenhum marcado =
+    todo dia) e o modelo (Haiku sai mais barato). Ao salvar, o Colmeia cria
+    a tarefa `Colmeia\<rotina>` no Agendador do Windows, que roda
+    `colmeia.exe rotina <id>` sem janela: funciona com o app fechado (o PC
+    precisa estar ligado; se estava desligado no horário, roda assim que
+    puder). Desmarcar **Rodar nos horários** pausa; **Apagar** (dois
+    cliques) tira do Agendador.
+    - **Execuções:** cada rodada mostra quando rodou, a duração, o custo, o
+      resumo e **Abrir a conversa**. As conversas das rotinas ficam fora do
+      Histórico da barra (para não empurrar as suas para fora do limite de
+      200); continuar uma delas no chat a leva para o Histórico. O custo
+      entra no painel Custos, no agente da rotina. Ao terminar, chega uma
+      notificação. **Rodar agora** testa na hora.
+    - **Estados:** concluída; *parou: faltou permissão* (a rotina não pode
+      perguntar nada; ela usa só o que o `permissoes.json` do agente libera e
+      lista o que foi bloqueado, para você liberar em Editar agentes, se
+      quiser); *falhou*; *pulada* (a rodada anterior ainda estava rodando).
+    - **O que ela já fez:** no fim de cada rodada o agente devolve um
+      registro (bloco `<estado>`), guardado pelo Colmeia e entregue na
+      rodada seguinte, para não repetir itens. A rotina também é instruída a
+      conferir no destino, antes de refazer um item pendente, se ele já
+      saiu (uma rodada pode cair depois de agir e antes de registrar).
+      **Esquecer e começar do zero** apaga o registro.
+    - **Sem novidade, sem aviso:** se a rodada não trouxe nada novo, o agente
+      escreve `<nada-novo/>`; a rodada fica no painel, mas sem notificação.
+    - **Comandos longos:** dentro de uma rodada, um comando pode levar até
+      1 hora (ex.: uma coleta de dados demorada).
+    - Limite de 2 horas por rodada. No Linux, só **Rodar agora** (sem
+      agendamento) por enquanto.
+14. Quer outra janela? Abra o Colmeia de novo pelo menu Iniciar: ela abre
    como "Colmeia 2". Um Claude dentro de uma janela abre agentes nela mesma.
-14. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
+15. **MCP com o app fechado:** se um Claude chamar uma ferramenta do Colmeia
     com ele fechado, o Colmeia abre sozinho e a ferramenta segue.
 
 ---
