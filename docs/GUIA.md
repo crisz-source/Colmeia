@@ -227,10 +227,14 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
    para ler de novo; o Claude só é aberto (`claude --resume`) quando você
    manda a próxima mensagem. Conversa parada há 10 minutos fora da tela tem
    o Claude fechado e volta sozinha no próximo envio. Passando o mouse:
-   **★ favoritar** (fica no grupo Favoritas, no topo, e nunca sai pelo
-   limite de conversas), **✎ renomear** (vazio volta ao título automático)
-   e **×** tirar. Grupos por data (Hoje, Ontem, Últimos 7 dias) e, com 6
-   conversas ou mais, uma busca por título, agente ou pasta.
+   **★ favoritar** (sobe para o topo, acima da lista), **✎ renomear** (vazio
+   volta ao título automático) e **×** tirar. É uma lista corrida, como no
+   Claude Code: as favoritas no topo e, abaixo, a seção **Recentes** que
+   recolhe com um clique. Sem limite de quantidade: a lista guarda todas as
+   conversas e, ao reabrir uma, ela vem desde a primeira mensagem (saídas de
+   ferramenta muito longas e imagens acima do teto de memória continuam
+   resumidas). Com 6 conversas ou mais, há uma busca por título, agente ou
+   pasta.
 8. **O agente aprende com você** (as duas coisas só gravam com a sua
     aprovação):
     - **Memória:** quando você revela uma preferência duradoura ("prefiro
@@ -260,7 +264,9 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
    alerta da barra esquerda.
 12. **Configurações** por assunto: *Conectar ao Claude Code*, *Onde ficam
     meus agentes*, *Aparência* (seguir o sistema, claro, escuro, **mel** e
-    **noite na colmeia**; o botão do sol/lua no alto alterna entre os pares),
+    **noite na colmeia**; o botão do sol/lua no alto alterna entre os pares; e
+    o **modo de janela**: janela, maximizada, tela cheia ou sem borda, que
+    fica salvo e volta ao abrir, inclusive depois de atualizar),
     *Notificações* (ligar ou não cada aviso), *Bem-estar* (lembrete de pausa
     depois de 30, 50 ou 90 minutos de uso ativo; cinco minutos parado contam
     como pausa) e *Ajuda* (boas-vindas e tour).

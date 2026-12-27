@@ -988,10 +988,11 @@ try {
     return `erro: "${erro.slice(0, 70)}…"; ${ok}; pergunta ao trocar: ${pergunta}; radar-teste criado e na barra; excluído ("${aviso.slice(0, 60)}…") para ${lixo} e restaurado`;
   });
 
-  await check("Histórico: favoritar, renomear, grupos e busca", async () => {
+  await check("Histórico: favoritar (sobe ao topo), renomear e busca", async () => {
     const primeira = await until("linhas", () => js("const l = document.querySelector('#history .hist'); return l ? l.dataset.session : null"));
     await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-star').click(); return 1`);
-    const fav = await until("favorita", () => js(`const g = document.querySelector('#history .hist-group'); const l = document.querySelector('#history .hist[data-session="${primeira}"]'); return g?.dataset.group === 'Favoritas' && l?.classList.contains('pinned') && !l.hidden ? [...document.querySelectorAll('#history .hist-group')].map(x => x.dataset.group) : null`));
+    // Favorita vira a primeira linha, acima do cabeçalho "Recentes".
+    const fav = await until("favorita", () => js(`const first = document.querySelector('#history > li'); const l = document.querySelector('#history .hist[data-session="${primeira}"]'); const grp = document.querySelector('#history .hist-group'); return l?.classList.contains('pinned') && !l.hidden && first === l && grp?.dataset.group === 'Recentes' ? grp.dataset.group : null`));
     await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-rename').click(); return 1`);
     await keysTo("#history .hist-input", "Conversa importante");
     const titulo = await until("renomeada", () => js(`const l = document.querySelector('#history .hist[data-session="${primeira}"] .hist-title'); return l?.textContent === 'Conversa importante' ? l.textContent : null`));
@@ -1004,7 +1005,7 @@ try {
     await js("const i = document.querySelector('#hist-search'); i.value = ''; i.dispatchEvent(new Event('input')); return 1");
     if (achou.join() !== "Conversa importante" || !nada?.includes("zzz-nada")) throw new Error(JSON.stringify({ achou, nada }));
     await shot("25-historico");
-    return `grupos ${fav.join(" / ")}; "${titulo}"; busca → ${achou.length}; vazia → "${nada}"`;
+    return `favorita no topo + ${fav}; "${titulo}"; busca → ${achou.length}; vazia → "${nada}"`;
   });
 
   await check("notificação clicada vai direto ao agente que espera", async () => {
@@ -1447,32 +1448,46 @@ try {
     return `${Math.round(antes)} px → ${Math.round(depois.w)} px (guardado ${Math.round(Number(depois.salvo))}) → duplo clique ${Math.round(volta)} px; histórico mostra "${item.comum[0].split("=")[1]}" e a renomeada "${item.ren[0]}"`;
   });
 
-  await check("histórico em pastas: Favoritas e Hoje abertas, as outras fechadas; abrir/fechar fica guardado; a busca abre tudo", async () => {
-    // A pasta pode estar sob o rodapé fixo da barra: rola até ela antes.
-    const clickFolder = async (css) => { await js("arguments[0] && document.querySelector(arguments[0]).scrollIntoView({ block: 'center' }); return 1", css); await click(css); };
-    const estado = () => js(`return [...document.querySelectorAll('#history .hist-group')].map(g => {
+  await check("histórico: seção Recentes recolhe e expande (lista corrida como no Claude), e fica guardado", async () => {
+    // O cabeçalho pode estar sob o rodapé fixo da barra: rola até ele antes.
+    const clickFolder = async (css) => { await js("document.querySelector(arguments[0])?.scrollIntoView({ block: 'center' }); return 1", css); await click(css); };
+    const estado = () => js(`const g = document.querySelector('#history .hist-group[data-group="Recentes"]');
+      if (!g) return null;
       const rows = []; let n = g.nextElementSibling; while (n && n.classList.contains('hist')) { rows.push(n); n = n.nextElementSibling; }
-      return { g: g.dataset.group, aberta: g.dataset.open, conta: g.querySelector('.hist-count').textContent, visiveis: rows.filter(r => !r.hidden && getComputedStyle(r).display !== 'none').length, total: rows.length };
-    })`);
+      return { aberta: g.dataset.open, conta: g.querySelector('.hist-count').textContent, visiveis: rows.filter(r => !r.hidden && getComputedStyle(r).display !== 'none').length, total: rows.length };`);
     const antes = await estado();
-    const ver = (lista, nome) => lista.find((x) => x.g === nome);
-    const fechada = antes.find((x) => x.aberta === "false");
-    const hoje = ver(antes, "Hoje");
-    if (!hoje || hoje.aberta !== "true" || hoje.visiveis !== hoje.total || !fechada || fechada.visiveis !== 0 || String(fechada.total) !== fechada.conta) throw new Error(JSON.stringify(antes));
-    await shot("48-historico-pastas");
-    await clickFolder(`#history .hist-group[data-group="${fechada.g}"] .hist-folder`);
-    const aberta = ver(await estado(), fechada.g);
-    await clickFolder('#history .hist-group[data-group="Hoje"] .hist-folder');
-    const hojeFechada = ver(await estado(), "Hoje");
-    const salvo = await js(`return [localStorage.getItem('colmeia.history.folder.${fechada.g}'), localStorage.getItem('colmeia.history.folder.Hoje')]`);
-    await js("const i = document.querySelector('#hist-search'); i.value = 'a'; i.dispatchEvent(new Event('input')); return 1");
-    await sleep(300);
-    const busca = await estado();
-    await js("const i = document.querySelector('#hist-search'); i.value = ''; i.dispatchEvent(new Event('input')); return 1");
-    await clickFolder('#history .hist-group[data-group="Hoje"] .hist-folder');
-    await clickFolder(`#history .hist-group[data-group="${fechada.g}"] .hist-folder`);
-    if (aberta.visiveis !== aberta.total || hojeFechada.visiveis !== 0 || salvo.join() !== "1,0" || busca.some((x) => x.visiveis !== x.total)) throw new Error(JSON.stringify({ aberta, hojeFechada, salvo, busca }));
-    return antes.map((x) => `${x.g} (${x.conta}) ${x.aberta === "true" ? "aberta" : "fechada"}`).join(" · ");
+    // Não deve sobrar nenhuma pasta de data (Hoje, Ontem, Últimos 7 dias...).
+    const datas = await js(`return [...document.querySelectorAll('#history .hist-group')].map(g => g.dataset.group).filter(n => n !== 'Recentes')`);
+    if (!antes || antes.aberta !== "true" || antes.visiveis !== antes.total || datas.length) throw new Error(JSON.stringify({ antes, datas }));
+    await shot("48-historico-recentes");
+    await clickFolder('#history .hist-group[data-group="Recentes"] .hist-folder');
+    const fechada = await estado();
+    const salvo = await js("return localStorage.getItem('colmeia.history.folder.Recentes')");
+    await clickFolder('#history .hist-group[data-group="Recentes"] .hist-folder');
+    const reaberta = await estado();
+    if (fechada.visiveis !== 0 || salvo !== "0" || reaberta.visiveis !== reaberta.total) throw new Error(JSON.stringify({ fechada, salvo, reaberta }));
+    return `Recentes (${antes.conta}) abre/fecha; guardado=${salvo}; sem pastas de data`;
+  });
+
+  await check("modo de janela: a escolha é salva e volta; modo inválido é recusado", async () => {
+    const inicial = await invokeAsync("window_mode", {});
+    await invokeAsync("set_window_mode", { mode: "maximizada" });
+    const salvo = await invokeAsync("window_mode", {});
+    // Modo inválido não grava: continua "maximizada".
+    const recusa = await invokeAsync("set_window_mode", { mode: "abc" });
+    const depoisDoLixo = await invokeAsync("window_mode", {});
+    // Sem borda → Tela cheia tem de preencher a tela (não herdar os ~60 px a
+    // menos do modo sem borda). Mede a altura útil contra a da tela.
+    await invokeAsync("set_window_mode", { mode: "sem-borda" });
+    await invokeAsync("set_window_mode", { mode: "cheia" });
+    await sleep(400);
+    const cheia = await js("return { ih: window.innerHeight, sh: screen.height }");
+    const preenche = cheia.sh > 0 && cheia.ih >= cheia.sh - 4;
+    // Volta para janela normal para não atrapalhar os testes seguintes.
+    await invokeAsync("set_window_mode", { mode: "janela" });
+    const voltou = await invokeAsync("window_mode", {});
+    if (salvo?.ok !== "maximizada" || !recusa?.erro || depoisDoLixo?.ok !== "maximizada" || !preenche || voltou?.ok !== "janela") throw new Error(JSON.stringify({ inicial, salvo, recusa, depoisDoLixo, cheia, voltou }));
+    return `maximizada → lixo recusado (${recusa.erro.slice(0, 32)}) → sem-borda → cheia preenche (${cheia.ih}/${cheia.sh}) → janela`;
   });
 
   await check("versão nova: só pinta a barra de amarelo; o aviso abre no clique e nada atualiza sozinho", async () => {

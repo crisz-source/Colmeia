@@ -12,9 +12,13 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.7": {
+    items: ["Modo de janela nas Configurações: Janela, Maximizada, Tela cheia ou Sem borda. A escolha fica salva e volta ao abrir, até depois de atualizar.", "Histórico como no Claude Code: as favoritas no topo e uma lista Recentes que recolhe, no lugar das pastas por data.", "Sem os limites de quantidade: some o corte de 400 mensagens por conversa e o de 200 conversas na lista (saídas de ferramenta muito longas e imagens acima do teto de memória seguem resumidas)."],
+    stops: [{ target: ["#window-mode-select", "#settings"], title: "Modo de janela", text: "Escolha aqui como o Colmeia abre: janela, maximizada, tela cheia ou sem borda. Ele lembra a sua escolha, inclusive depois de atualizar." }],
+  },
   "0.12.6": {
-    items: ["Rotinas com trava de recursos: diga o que cada rotina usa (conta de e-mail, planilha, pasta) e duas rotinas nunca mexem na mesma coisa ao mesmo tempo; a segunda espera ou fica adiada dizendo quem estava usando.", "Histórico em pastas: Favoritas, Hoje, Ontem, Últimos 7 dias e Mais antigas abrem e fecham com um clique, e o Colmeia lembra quais você deixou abertas.", "Colmeia ao vivo: quando um Claude chama um agente (como o QA), a linha entre os dois passa por cima dos favos, com uma abelhinha indo e voltando enquanto ele trabalha."],
-    stops: [{ target: ["#history .hist-group", "#history"], title: "Histórico em pastas", text: "Cada período é uma pasta: clique no nome para abrir ou fechar. Favoritas e Hoje começam abertas, e o Colmeia lembra o que você escolher." }],
+    items: ["Rotinas com trava de recursos: diga o que cada rotina usa (conta de e-mail, planilha, pasta) e duas rotinas nunca mexem na mesma coisa ao mesmo tempo; a segunda espera ou fica adiada dizendo quem estava usando.", "Colmeia ao vivo: quando um Claude chama um agente (como o QA), a linha entre os dois passa por cima dos favos, com uma abelhinha indo e voltando enquanto ele trabalha."],
+    stops: [],
   },
   "0.12.5": {
     items: ["Histórico com o nome do agente de cada conversa (ou o nome que você deu ao renomear); o começo da conversa aparece ao passar o mouse.", "Você decide quando atualizar: versão nova só deixa o item da versão amarelo com \"Nova versão disponível\". Clique nele para escolher Atualizar agora ou Atualizar depois; nada atualiza sozinho."],

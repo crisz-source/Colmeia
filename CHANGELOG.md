@@ -5,6 +5,23 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.7] — 2026-12-27
+
+### Adicionado e mudado
+- **Modo de janela.** Em Configurações → Aparência, escolha como o Colmeia
+  abre: Janela, Maximizada, Tela cheia ou Sem borda. A escolha fica salva e
+  é reaplicada sempre que o Colmeia abre, **inclusive depois de uma
+  atualização** (antes ele voltava para o modo janela).
+- **Histórico como no Claude Code.** Saíram as pastas por data (Hoje, Ontem,
+  Últimos 7 dias...). Agora é uma lista corrida: as favoritas no topo e, logo
+  abaixo, a seção **Recentes**, que recolhe com um clique e lembra se você a
+  deixou aberta ou fechada.
+- **Histórico sem os limites de quantidade.** Ao reabrir uma conversa do
+  Histórico ela vem inteira (antes só as últimas 400 mensagens), e a lista
+  guarda todas as conversas (antes no máximo 200). Seguem valendo um teto de
+  memória para imagens e o corte de saídas de ferramenta muito longas; e
+  conversas já descartadas pelo limite antigo não voltam.
+
 ## [0.12.6] — 2026-12-27
 
 ### Adicionado e mudado

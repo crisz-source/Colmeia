@@ -15,8 +15,6 @@ use serde_json::Value;
 
 use crate::session;
 
-/// Sessões guardadas; as mais antigas saem primeiro.
-const MAX_ENTRIES: usize = 200;
 const TITLE_CHARS: usize = 90;
 /// Quanto do transcript ler atrás da primeira mensagem.
 const MAX_TRANSCRIPT_BYTES: u64 = 2 * 1024 * 1024;
@@ -39,7 +37,7 @@ pub struct Entry {
     /// Nome dado pelo usuário no Histórico; vence a tarefa e o título.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_title: Option<String>,
-    /// Fixada no topo do Histórico; não sai pelo limite de MAX_ENTRIES.
+    /// Fixada no topo do Histórico, acima da seção Recentes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
     pub started_at: u64,
@@ -125,11 +123,8 @@ fn upsert(list: &mut Vec<Entry>, session: &str, agent: &str, cwd: &Path, task: O
             updated_at: now,
         }),
     }
-    if list.len() > MAX_ENTRIES {
-        // Fixadas primeiro: o corte tira as mais antigas das outras.
-        list.sort_by_key(|e| (std::cmp::Reverse(e.pinned), std::cmp::Reverse(e.updated_at)));
-        list.truncate(MAX_ENTRIES.max(list.iter().filter(|e| e.pinned).count()));
-    }
+    // Sem corte: o Histórico guarda todas as conversas (o usuário quer ver
+    // tudo). A lista é texto curto por entrada, então cresce devagar.
 }
 
 /// Título que a interface mostra: o nome dado pelo usuário, a tarefa do MCP
@@ -221,8 +216,6 @@ pub fn list() -> Vec<Entry> {
     list
 }
 
-/// Mensagens que o chat mostra ao reabrir uma conversa.
-const MAX_MESSAGES: usize = 400;
 /// Saída de ferramenta muito longa é cortada: o chat só mostra o começo.
 const MAX_TOOL_OUTPUT: usize = 8000;
 
@@ -252,9 +245,8 @@ pub fn messages(path: &Path) -> Vec<Value> {
         }
         out.push(serde_json::json!({ "type": kind, "message": message }));
     }
-    if out.len() > MAX_MESSAGES {
-        out.drain(..out.len() - MAX_MESSAGES);
-    }
+    // Sem corte no número de mensagens: a conversa abre inteira, inclusive o
+    // começo das mais longas. As imagens ainda têm um teto de memória.
     limit_images(&mut out, MAX_IMAGE_BYTES);
     out
 }
@@ -423,35 +415,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upsert_atualiza_a_mesma_sessao_e_limita_o_tamanho() {
+    fn upsert_atualiza_a_mesma_sessao_e_guarda_todas() {
         let mut list = vec![];
         upsert(&mut list, "s1", "p:a", Path::new("/tmp"), None, 10);
         upsert(&mut list, "s1", "p:a", Path::new("/tmp"), None, 20);
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].started_at, list[0].updated_at), (10, 20));
-        for i in 0..MAX_ENTRIES + 5 {
+        for i in 0..1000 {
             upsert(&mut list, &format!("x{i}"), "p:a", Path::new("/tmp"), None, 100 + i as u64);
         }
-        assert_eq!(list.len(), MAX_ENTRIES);
-        assert!(!list.iter().any(|e| e.session == "s1"), "a mais antiga sai");
+        // Sem corte: todas ficam, inclusive a primeira.
+        assert_eq!(list.len(), 1001);
+        assert!(list.iter().any(|e| e.session == "s1"), "nenhuma é descartada");
     }
 
     #[test]
-    fn fixada_nao_sai_pelo_limite_e_titulo_proprio_vence() {
+    fn titulo_proprio_vence_a_tarefa() {
         let mut list = vec![];
         upsert(&mut list, "velha", "p:a", Path::new("/tmp"), Some("tarefa"), 1);
         list[0].pinned = true;
-        for i in 0..MAX_ENTRIES + 5 {
-            upsert(&mut list, &format!("x{i}"), "p:a", Path::new("/tmp"), None, 100 + i as u64);
-        }
-        assert_eq!(list.len(), MAX_ENTRIES);
-        assert!(list.iter().any(|e| e.session == "velha"), "fixada fica mesmo sendo a mais antiga");
         let e = list.iter_mut().find(|e| e.session == "velha").unwrap();
         assert_eq!(display_title(e).as_deref(), Some("tarefa"));
         e.custom_title = Some("Meu nome".into());
         assert_eq!(display_title(e).as_deref(), Some("Meu nome"));
         // Campos novos não aparecem no JSON quando vazios (arquivo antigo igual).
-        let j = serde_json::to_value(&list[list.len() - 1]).unwrap();
+        upsert(&mut list, "nova", "p:a", Path::new("/tmp"), None, 2);
+        let nova = list.iter().find(|e| e.session == "nova").unwrap();
+        let j = serde_json::to_value(nova).unwrap();
         assert!(j.get("pinned").is_none() && j.get("custom_title").is_none(), "{j}");
     }
 

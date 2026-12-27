@@ -99,7 +99,7 @@ no fim, ajuda a criar o seu.
 
 ### 🍯 E mais
 
-- **Histórico** com busca, favoritas, renomear e grupos por data
+- **Histórico** como no Claude Code: favoritas no topo e uma lista Recentes, com busca e renomear
 - **Conversa privada**, que não fica no Histórico nem nos custos
 - **Aviso de dados sensíveis** (CPF, senhas, chaves de API) antes de enviar
 - **Ditado por voz**, com a digitação por voz do Windows

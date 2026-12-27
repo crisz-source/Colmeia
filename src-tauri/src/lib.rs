@@ -12,6 +12,7 @@ mod editor_agentes;
 mod historico;
 mod hook_cli;
 mod imagens;
+mod janela;
 mod mcp;
 mod meus_agentes;
 mod notificacao;
@@ -354,6 +355,22 @@ fn prepare_agents_dir(dir: String) -> Result<Value, String> {
 #[tauri::command]
 fn set_agents_dir(dir: Option<String>) -> Result<Value, String> {
     meus_agentes::set_dir(dir.map(PathBuf::from)).map(|c| json!(c))
+}
+
+/// Modo de janela salvo ("janela", "maximizada", "cheia", "sem-borda").
+#[tauri::command]
+fn window_mode() -> String {
+    janela::read_mode()
+}
+
+/// Salva o modo e aplica na janela principal na hora.
+#[tauri::command]
+fn set_window_mode(app: AppHandle, mode: String) -> Result<(), String> {
+    janela::write_mode(&mode)?;
+    if let Some(w) = app.get_webview_window("main") {
+        janela::apply(&w, &mode);
+    }
+    Ok(())
 }
 
 /// Liga a saída do painel a esta janela e devolve o histórico (bytes crus).
@@ -1063,6 +1080,10 @@ pub fn run() {
                 let _ = watcher.emit("agents-changed", ());
             });
             tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), window_no));
+            // Reaplica o modo de janela salvo (sobrevive à atualização).
+            if let Some(w) = handle.get_webview_window("main") {
+                janela::apply(&w, &janela::read_mode());
+            }
             control::serve(listener, control_handler(handle));
             // As tarefas do Agendador apontam para o executável que as criou.
             std::thread::spawn(rotinas::sync_schedule);
@@ -1146,6 +1167,8 @@ pub fn run() {
             scan_agents_dir,
             prepare_agents_dir,
             set_agents_dir,
+            window_mode,
+            set_window_mode,
             update_check,
             update_later,
             update_now,

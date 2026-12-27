@@ -2795,8 +2795,8 @@ body.popout {
   border-color: var(--accent-line);
 }
 
-/* Histórico em pastas (Favoritas, Hoje, Ontem...): o cabeçalho abre e
-   fecha a pasta; fechada, as conversas dela somem. */
+/* Seção "Recentes" do Histórico: o cabeçalho recolhe e expande a lista;
+   recolhida, as conversas somem. */
 .hist-group {
   padding: 2px 0 0;
   list-style: none;
@@ -2824,15 +2824,10 @@ body.popout {
   color: var(--text);
 }
 
-.hist-chev,
-.hist-folder-ico {
+.hist-chev {
   display: inline-flex;
   flex: none;
   color: var(--faint);
-}
-
-.hist-group[data-group="Favoritas"] .hist-folder-ico {
-  color: var(--accent);
 }
 
 .hist-group-name {

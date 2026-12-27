@@ -1110,6 +1110,13 @@ function wireTheme(): void {
   sync();
   onThemeChange(sync);
   select.addEventListener("change", () => setTheme(select.value === "system" ? null : (select.value as Skin)));
+
+  // Modo de janela: salvo no backend e reaplicado ao abrir.
+  const wmode = $<HTMLSelectElement>("#window-mode-select");
+  void invoke<string>("window_mode")
+    .then((m) => (wmode.value = m))
+    .catch(() => undefined);
+  wmode.addEventListener("change", () => void invoke("set_window_mode", { mode: wmode.value }).catch((e) => say(`Não foi possível mudar a janela: ${e}`)));
 }
 
 /** Grid vazio: quem aparece é a tela inicial (#home), por cima. */
@@ -1204,21 +1211,9 @@ function ago(secs: number): string {
 /** Sem acento e minúsculo, para a busca achar "sessao" em "Sessão". */
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-/** Grupo de uma conversa: favoritas primeiro, depois por data (dia local). */
-function historyGroup(h: HistoryEntry, today: number): string {
-  if (h.pinned) return "Favoritas";
-  const d = new Date(h.updated_at * 1000);
-  const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((today - day) / 86_400_000);
-  if (days <= 0) return "Hoje";
-  if (days === 1) return "Ontem";
-  if (days < 7) return "Últimos 7 dias";
-  return "Mais antigas";
-}
-
 /** Uma linha por sessão: agente, título, há quanto tempo e, se aberta, o
- * estado ao vivo; agrupadas (Favoritas, Hoje, Ontem...) e filtradas pela
- * busca. Clicar vai ao painel ou retoma a conversa. */
+ * estado ao vivo. As favoritas ficam no topo; o resto numa seção "Recentes"
+ * que recolhe, como no Claude Code. Filtradas pela busca. */
 function paintHistory(): void {
   if (renaming) return;
   const ul = $("#history");
@@ -1233,47 +1228,42 @@ function paintHistory(): void {
     ul.innerHTML = `<li class="history-empty">Nenhuma conversa com “${esc(historyQuery.trim())}”.</li>`;
     return;
   }
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const order = ["Favoritas", "Hoje", "Ontem", "Últimos 7 dias", "Mais antigas"];
-  const groups = new Map<string, HistoryEntry[]>(order.map((g) => [g, []]));
-  for (const h of shown) groups.get(historyGroup(h, today))!.push(h);
   const items: HTMLElement[] = [];
-  for (const [name, list] of groups) {
-    if (!list.length) continue;
+  // Favoritas no topo, sem cabeçalho, como o Claude Code fixa no alto.
+  for (const h of shown.filter((h) => h.pinned)) items.push(historyRow(h));
+  const rest = shown.filter((h) => !h.pinned);
+  if (rest.length) {
     // Com busca, tudo aberto: o que achou aparece.
-    const open = !!q || folderOpen(name);
+    const open = !!q || folderOpen("Recentes");
     const head = document.createElement("li");
     head.className = "hist-group";
-    head.dataset.group = name;
+    head.dataset.group = "Recentes";
     head.dataset.open = String(open);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "hist-folder";
     btn.setAttribute("aria-expanded", String(open));
-    btn.title = open ? `Fechar a pasta ${name}` : `Abrir a pasta ${name}`;
-    btn.innerHTML = `<span class="hist-chev">${open ? icons.chevronDown : icons.chevronRight}</span><span class="hist-folder-ico">${name === "Favoritas" ? icons.starFill : icons.folder}</span><span class="hist-group-name"></span><span class="hist-count"></span>`;
-    btn.querySelector(".hist-group-name")!.textContent = name;
-    btn.querySelector(".hist-count")!.textContent = String(list.length);
+    btn.title = open ? "Fechar Recentes" : "Abrir Recentes";
+    btn.innerHTML = `<span class="hist-chev">${open ? icons.chevronDown : icons.chevronRight}</span><span class="hist-group-name"></span><span class="hist-count"></span>`;
+    btn.querySelector(".hist-group-name")!.textContent = "Recentes";
+    btn.querySelector(".hist-count")!.textContent = String(rest.length);
     btn.addEventListener("click", () => {
       if (q) return;
-      setFolderOpen(name, !folderOpen(name));
+      setFolderOpen("Recentes", !folderOpen("Recentes"));
       paintHistory();
     });
     head.append(btn);
-    const rows = list.map(historyRow);
+    const rows = rest.map(historyRow);
     for (const r of rows) r.hidden = !open;
     items.push(head, ...rows);
   }
   ul.replaceChildren(...items);
 }
 
-/** Pastas do Histórico: Favoritas e Hoje começam abertas; o resto fechado.
- * O que o usuário abrir ou fechar fica guardado. */
-const FOLDERS_OPEN_BY_DEFAULT = ["Favoritas", "Hoje"];
+/** "Recentes" começa aberto; o que o usuário recolher fica guardado. */
 function folderOpen(name: string): boolean {
   const v = prefs.get(`history.folder.${name}`);
-  return v ? v === "1" : FOLDERS_OPEN_BY_DEFAULT.includes(name);
+  return v ? v === "1" : true;
 }
 function setFolderOpen(name: string, open: boolean): void {
   prefs.set(`history.folder.${name}`, open ? "1" : "0");
@@ -1315,8 +1305,6 @@ function historyRow(h: HistoryEntry): HTMLElement {
   star.addEventListener("click", async () => {
     try {
       await invoke("pin_history", { session: h.session, pinned: !h.pinned });
-      // A favorita nova fica à vista.
-      if (!h.pinned) setFolderOpen("Favoritas", true);
     } catch (e) {
       say(String(e));
     }
