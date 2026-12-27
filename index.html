@@ -55,7 +55,7 @@
 
       <footer class="foot">
         <div class="foot-msg" id="msg" role="status"></div>
-        <button type="button" class="nav-item ver-item" id="version-btn" title="Procurar atualização"><span class="ico" data-icon="info"></span><span class="nav-label" id="version-label">Colmeia</span><span class="ver-badge" id="version-badge" hidden>Atualizar</span></button>
+        <button type="button" class="nav-item ver-item" id="version-btn" title="Procurar atualização"><span class="ico" data-icon="info"></span><span class="nav-label" id="version-label">Colmeia</span><span class="ver-badge" id="version-badge" hidden>Nova versão disponível</span></button>
         <button type="button" class="nav-item" id="costs-btn"><span class="ico" data-icon="coins"></span><span class="nav-label">Custos</span></button>
         <button type="button" class="nav-item" id="settings-btn"><span class="ico" data-icon="gear"></span><span class="nav-label">Configurações</span><span class="foot-count" id="count"></span></button>
       </footer>
@@ -320,13 +320,18 @@
       <form method="dialog">
         <div class="dlg-head">
           <h1 id="costs-title">Custos</h1>
+          <div class="seg cost-tabs" id="cost-tabs" role="tablist" aria-label="O que ver">
+            <button type="button" class="seg-btn" data-tab="custos" aria-pressed="true">Custos</button>
+            <button type="button" class="seg-btn" data-tab="uso" aria-pressed="false">Uso do plano</button>
+          </div>
           <span class="h-note" id="cost-range"></span>
           <div class="dlg-fill"></div>
           <div class="seg" id="cost-periods" role="group" aria-label="Período"></div>
         </div>
         <div class="cost-body" id="cost-body"></div>
+        <div class="use" id="use-body" hidden></div>
         <div class="cost-tip" id="cost-tip" role="tooltip" hidden></div>
-        <p class="h-note cost-note">Só as respostas do chat entram aqui (painéis de terminal não informam custo). É o custo estimado pelo preço da API que o Claude Code calcula; na assinatura Pro/Max ele não é cobrado à parte.</p>
+        <p class="h-note cost-note" id="cost-note">Só as respostas do chat entram aqui (painéis de terminal não informam custo). É o custo estimado pelo preço da API que o Claude Code calcula; na assinatura Pro/Max ele não é cobrado à parte.</p>
         <button type="submit" class="btn">Fechar</button>
       </form>
     </dialog>

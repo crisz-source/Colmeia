@@ -235,13 +235,171 @@ async function paint(): Promise<void> {
   body.replaceChildren(...parts);
 }
 
+// --- Uso do plano (como em claude.ai › Configurações › Uso) ---------------
+
+interface Window_ {
+  utilization: number;
+  resets_at: number;
+}
+interface PlanUsage {
+  five_hour?: Window_ | null;
+  seven_day?: Window_ | null;
+  at?: number;
+  plan?: string | null;
+}
+
+const FIVE_H = 5 * 3600;
+const SEVEN_D = 7 * 86400;
+/** Dados mais velhos que isto: ao abrir a aba, pergunta de novo. */
+const STALE_S = 30 * 60;
+let tab: "custos" | "uso" = "custos";
+let refreshing = false;
+/** Erro do último "Atualizar agora", mostrado embaixo. */
+let usageErr = "";
+
+const hhmm = (t: number) => new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+const weekdayShort = (t: number) => new Date(t * 1000).toLocaleDateString("pt-BR", { weekday: "short" });
+const weekdayLong = (t: number) => new Date(t * 1000).toLocaleDateString("pt-BR", { weekday: "long" });
+
+function el(tag: string, cls: string, text = ""): HTMLElement {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+
+/** Uma linha: nome e reinício, barra com o "Agora" e a porcentagem. */
+function usageRow(name: string, reset: string, used: number, nowFrac: number, nowLabel: string): HTMLElement {
+  const row = el("div", "use-row");
+  const left = el("div", "use-l");
+  left.append(el("div", "use-name", name), el("div", "use-reset", reset));
+  const mid = el("div", "use-mid");
+  const bar = el("div", "use-bar");
+  const fill = el("div", "use-fill");
+  fill.style.width = `${Math.min(100, used * 100)}%`;
+  if (used >= 0.9) fill.dataset.level = "high";
+  const now = el("div", "use-now");
+  const label = el("div", "use-now-label", nowLabel);
+  const pos = `${Math.min(100, Math.max(0, nowFrac * 100))}%`;
+  now.style.left = pos;
+  label.style.left = pos;
+  bar.append(fill, now);
+  mid.append(bar, label);
+  row.append(left, mid, el("div", "use-pct", `${Math.round(used * 100)}%`));
+  return row;
+}
+
+function duration(s: number): string {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+
+/** A frase do topo, pelo ritmo da semana (e da sessão, se estiver no fim). */
+function verdict(five: Window_ | null, week: Window_ | null, now: number): string {
+  if (five && five.utilization >= 1) return `Limite da sessão atingido. Libera às ${hhmm(five.resets_at)}.`;
+  if (week && week.utilization >= 1) return `Limite da semana atingido. Libera ${weekdayLong(week.resets_at)}, ${hhmm(week.resets_at)}.`;
+  if (five && five.utilization >= 0.8) return `Sessão quase no limite (${Math.round(five.utilization * 100)}%). Ela reinicia às ${hhmm(five.resets_at)}.`;
+  if (!week) return "Uso da sessão atual abaixo.";
+  const elapsed = Math.max(0.02, (now - (week.resets_at - SEVEN_D)) / SEVEN_D);
+  const pace = week.utilization / elapsed;
+  return pace <= 1
+    ? `Dentro do previsto. Você deve chegar à redefinição de ${weekdayLong(week.resets_at)} com folga.`
+    : `Acima do ritmo. Se continuar assim, o limite da semana acaba antes da redefinição de ${weekdayLong(week.resets_at)}.`;
+}
+
+/** Janela que já reiniciou desde a leitura: uso zero até a próxima resposta. */
+function current(w: Window_ | null | undefined, now: number): Window_ | null {
+  if (!w) return null;
+  return now >= w.resets_at ? null : w;
+}
+
+async function paintUsage(refresh = false): Promise<void> {
+  const body = $("#use-body");
+  let u: PlanUsage;
+  try {
+    u = await invoke<PlanUsage>("plan_usage", { refresh });
+    if (refresh) usageErr = "";
+  } catch (e) {
+    u = await invoke<PlanUsage>("plan_usage", { refresh: false }).catch(() => ({}));
+    if (refresh) usageErr = `Não deu para atualizar: ${e}`;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const parts: HTMLElement[] = [];
+  const head = el("div", "use-head");
+  head.append(el("span", "use-title", "Seu uso"));
+  if (u.plan) head.append(el("span", "use-plan", u.plan.charAt(0).toUpperCase() + u.plan.slice(1)));
+  parts.push(head);
+  if (!u.at) {
+    parts.push(el("p", "use-status", "Ainda sem dados do plano. Eles chegam com a próxima resposta do chat, ou clique em Atualizar agora."));
+  } else {
+    const five = current(u.five_hour, now);
+    const week = current(u.seven_day, now);
+    parts.push(el("p", "use-status", verdict(five, week, now)));
+    const rows = el("div", "use-rows");
+    if (five) {
+      const start = five.resets_at - FIVE_H;
+      rows.append(usageRow("Sessão atual", `Reinicia ${weekdayShort(five.resets_at)}, ${hhmm(five.resets_at)}`, five.utilization, (now - start) / FIVE_H, `Agora: ${duration(now - start)} de 5 h`));
+    } else {
+      rows.append(usageRow("Sessão atual", "Começa na próxima mensagem", 0, 0, ""));
+    }
+    if (week) {
+      const start = week.resets_at - SEVEN_D;
+      const day = Math.min(7, Math.floor((now - start) / 86400) + 1);
+      const long = weekdayLong(week.resets_at);
+      rows.append(usageRow("Esta semana", `Reinicia ${long}, ${hhmm(week.resets_at)}`, week.utilization, (now - start) / SEVEN_D, `Agora: dia ${day} de 7`));
+    }
+    parts.push(rows);
+  }
+  const foot = el("div", "use-foot");
+  const when = u.at ? `Atualizado às ${hhmm(u.at)}, pelo Claude Code.` : "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "link";
+  btn.textContent = refreshing ? "Atualizando…" : "Atualizar agora";
+  btn.disabled = refreshing;
+  btn.addEventListener("click", () => void doRefresh());
+  foot.append(el("span", "", when), btn);
+  const err = el("div", "use-err", usageErr);
+  parts.push(foot, err);
+  parts.push(el("p", "h-note use-note", "Os mesmos números de claude.ai › Configurações › Uso: o Claude Code informa em cada resposta. Atualizar agora faz uma pergunta mínima ao Haiku, que gasta um pouco do limite."));
+  body.replaceChildren(...parts);
+  if (!refresh && !refreshing && !usageErr && (!u.at || now - u.at > STALE_S)) void doRefresh();
+}
+
+async function doRefresh(): Promise<void> {
+  if (refreshing) return;
+  refreshing = true;
+  await paintUsage(false).catch(() => undefined);
+  try {
+    await paintUsage(true);
+  } finally {
+    refreshing = false;
+    if (tab === "uso") await paintUsage(false).catch(() => undefined);
+  }
+}
+
+function showTab(t: "custos" | "uso"): void {
+  tab = t;
+  document.querySelectorAll<HTMLButtonElement>("#cost-tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tab === t)));
+  const uso = t === "uso";
+  $("#cost-body").hidden = uso;
+  $("#cost-periods").hidden = uso;
+  $("#cost-range").hidden = uso;
+  $("#cost-note").hidden = uso;
+  $("#use-body").hidden = !uso;
+  if (uso) void paintUsage(false);
+  else void paint();
+}
+
 export function openCosts(): void {
   const dialog = $<HTMLDialogElement>("#costs");
   if (!dialog.open) dialog.showModal();
-  void paint();
+  showTab(tab);
 }
 
 export function wireCosts(): void {
+  document.querySelectorAll<HTMLButtonElement>("#cost-tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab === "uso" ? "uso" : "custos")));
   const seg = $("#cost-periods");
   seg.replaceChildren(
     ...PERIODS.map((p) => {

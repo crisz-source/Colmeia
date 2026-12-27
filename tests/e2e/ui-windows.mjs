@@ -38,6 +38,8 @@ const env = {
   COLMEIA_NO_AUTOCONNECT: "1",
   // Rotinas: nada de tarefa de verdade no Agendador do Windows de quem roda.
   COLMEIA_SEM_AGENDADOR: "1",
+  // Versão nova de mentira (só no build de teste), para o destaque da barra.
+  COLMEIA_FAKE_UPDATE_FILE: join(TMP, "fake-update.txt"),
 };
 // Pasta de projeto para o chip de pasta.
 const PROJ = join(TMP, "projeto-x");
@@ -1327,6 +1329,31 @@ try {
     const colou = await js("return window.__colou");
     if (!ok || colou !== 1) throw new Error(JSON.stringify({ ok, colou, n }));
     return readdirSync(pasta).join(", ");
+  });
+
+  await check("versão nova: a barra fica amarela com 'Nova versão disponível' sem clicar em nada", async () => {
+    writeFileSync(join(TMP, "fake-update.txt"), "9.9.9");
+    // A procura automática roda de 5 em 5 min; aqui ela é chamada como faria o relógio.
+    await js("document.querySelector('#version-btn').click(); return 1");
+    const r = await until("selo", () => js("const b = document.querySelector('#version-badge'); const i = document.querySelector('#version-btn'); return !b.hidden ? { cortado: b.scrollWidth > b.clientWidth + 1, selo: b.textContent, cor: getComputedStyle(i).color, acento: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), estado: i.dataset.update } : null"));
+    if (r.selo !== "Nova versão disponível" || r.estado !== "true" || r.cortado) throw new Error(JSON.stringify(r));
+    await shot("42-versao-nova");
+    if (await js("return document.querySelector('#update').open")) await click("#update-later");
+    rmSync(join(TMP, "fake-update.txt"));
+    return `selo "${r.selo}", texto na cor ${r.cor} (acento ${r.acento})`;
+  });
+
+  await check("Custos › Uso do plano: sessão e semana como no claude.ai", async () => {
+    const agora = Math.floor(Date.now() / 1000);
+    writeFileSync(join(TMP, "data", "uso-plano.json"), JSON.stringify({ at: agora, five_hour: { utilization: 0.19, resets_at: agora + 3 * 3600 + 23 * 60 }, seven_day: { utilization: 0.44, resets_at: agora + Math.round(3.5 * 86400) } }));
+    await click("#costs-btn");
+    await click('#cost-tabs [data-tab="uso"]');
+    const u = await until("uso", () => js("const rows = [...document.querySelectorAll('#use-body .use-row')]; return rows.length === 2 ? { status: document.querySelector('.use-status').textContent, linhas: rows.map(r => [r.querySelector('.use-name').textContent, r.querySelector('.use-reset').textContent, r.querySelector('.use-pct').textContent, r.querySelector('.use-now-label').textContent]), periodos: document.querySelector('#cost-periods').hidden } : null"));
+    if (u.linhas[0][2] !== "19%" || u.linhas[1][2] !== "44%" || !u.linhas[0][3].startsWith("Agora: 1 h 37 min de 5 h") || u.linhas[1][3] !== "Agora: dia 4 de 7" || !u.periodos || !u.status.startsWith("Dentro do previsto")) throw new Error(JSON.stringify(u));
+    await shot("43-uso-do-plano");
+    await click('#cost-tabs [data-tab="custos"]');
+    await js("document.querySelector('#costs').close(); return 1");
+    return `${u.status} | ${u.linhas.map((l) => l.join(" · ")).join(" | ")}`;
   });
 
   await check("depois de atualizar: janela de novidades e tour da abelha nas coisas novas", async () => {

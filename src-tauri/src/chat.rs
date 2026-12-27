@@ -351,6 +351,7 @@ impl Chats {
                     let Ok(line) = line else { break };
                     let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
                     let kind = ev["type"].as_str().unwrap_or_default();
+                    crate::uso_plano::record(&ev);
                     if kind == "system" && ev["subtype"] == "init" {
                         if let Some(m) = ev["model"].as_str() {
                             model = m.to_string();

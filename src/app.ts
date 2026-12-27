@@ -1439,8 +1439,8 @@ function wireAbout(): void {
 }
 
 // --- Atualização -----------------------------------------------------
-// Procura de 2 em 2 minutos: versão nova chega logo depois do build.
-const UPDATE_EVERY_MS = 2 * 60 * 1000;
+// Procura de 5 em 5 minutos: versão nova aparece na barra logo depois do build.
+const UPDATE_EVERY_MS = 5 * 60 * 1000;
 /** Aviso antes de a atualização começar sozinha. */
 const UPDATE_COUNTDOWN_S = 10;
 let countdownTimer = 0;
@@ -1478,11 +1478,15 @@ async function checkUpdate(): Promise<UpdateCheck | null> {
 
 /** Versão nova à espera (para o item da barra). */
 let updateAvailable: { version: string; current: string } | null = null;
+/** Versão em uso (de app_info). */
+let appVersion = "";
 
 /** Item acima de Custos: a versão atual e, com versão nova, "Atualizar". */
 function paintVersion(version: string | null, current: string | null): void {
   updateAvailable = version && current ? { version, current } : null;
   const btn = $("#version-btn");
+  // Com o selo, o nome encurta para caber inteiro na barra.
+  if (appVersion) $("#version-label").textContent = updateAvailable ? `v${appVersion}` : `Colmeia v${appVersion}`;
   $("#version-badge").hidden = !updateAvailable;
   btn.dataset.update = String(!!updateAvailable);
   btn.title = updateAvailable ? `Nova versão ${updateAvailable.version}: clique para atualizar` : "Procurar atualização";
@@ -1498,7 +1502,7 @@ async function versionClick(): Promise<void> {
   say("Procurando atualização…");
   const r = await checkUpdate();
   if (!r) say(`Não deu para procurar atualização: ${updateError}`);
-  else if (r.state === "none") say(`Você está na versão mais nova (${$("#version-label").textContent}).`);
+  else if (r.state === "none") say(`Você está na versão mais nova (Colmeia v${appVersion}).`);
   else {
     // checkUpdate mudou updateAvailable (o TypeScript não vê).
     const u = updateAvailable as { version: string; current: string } | null;
@@ -1619,7 +1623,8 @@ export async function runMain(): Promise<void> {
   notifier = new Notifier(say);
   void invoke<{ version: string; window: number }>("app_info").then((i) => {
     $("#app-version").textContent = `v${i.version}`;
-    $("#version-label").textContent = `Colmeia v${i.version}`;
+    appVersion = i.version;
+    paintVersion(updateAvailable?.version ?? null, updateAvailable?.current ?? null);
     notifier.setWindow(i.window);
     notifier.count(progress(workspace.views()).needsYou);
   });

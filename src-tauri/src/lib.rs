@@ -17,6 +17,7 @@ mod notificacao;
 mod paths;
 mod relatorio;
 mod rotinas;
+mod uso_plano;
 mod session;
 
 use std::fs;
@@ -808,6 +809,12 @@ struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
 /// Consulta a release mais nova. Com o aviso adiado, nem consulta.
 #[tauri::command]
 async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Value, String> {
+    // Só no build de teste: finge uma versão nova lida de um arquivo (o E2E
+    // confere o destaque da barra sem depender de uma release de verdade).
+    #[cfg(debug_assertions)]
+    if let Some(v) = std::env::var_os("COLMEIA_FAKE_UPDATE_FILE").and_then(|f| std::fs::read_to_string(f).ok()) {
+        return Ok(json!({ "state": "available", "version": v.trim(), "current": env!("CARGO_PKG_VERSION"), "auto": false }));
+    }
     let found = atualizacao::procurar(&handle).await?;
     // Adiada: o aviso não abre, mas a barra mostra a versão nova.
     let out = match (&found, atualizacao::adiada_agora()) {
@@ -862,6 +869,14 @@ async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force:
     #[cfg(not(windows))]
     handle.request_restart();
     Ok(json!({ "installed": update.version }))
+}
+
+/// Uso do plano (sessão de 5 h e semana). `refresh` pergunta ao Claude Code agora.
+#[tauri::command]
+async fn plan_usage(refresh: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || if refresh { uso_plano::refresh() } else { Ok(uso_plano::load()) })
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Depois de atualizar: de qual versão veio e quanto tempo levou.
@@ -1128,6 +1143,7 @@ pub fn run() {
             update_later,
             update_now,
             update_finished,
+            plan_usage,
             chat_start,
             chat_transcript,
             chat_resume,

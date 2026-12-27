@@ -430,6 +430,7 @@ impl Outcome {
     /// Lê um evento da saída stream-json. Volta o `Turn` de custo, quando o
     /// evento é um `result`.
     pub fn feed(&mut self, ev: &Value, agent: &str, now: u64) -> Option<crate::custos::Turn> {
+        crate::uso_plano::record(ev);
         match ev["type"].as_str() {
             Some("system") if ev["subtype"] == "init" => {
                 if let Some(s) = ev["session_id"].as_str() {

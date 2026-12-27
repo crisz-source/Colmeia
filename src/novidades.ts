@@ -12,6 +12,16 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.3": {
+    items: [
+      "Custos › Uso do plano: quanto da sessão de 5 horas e da semana você já usou, como em claude.ai › Configurações › Uso.",
+      "Versão nova em destaque: assim que sai, \"Colmeia\" fica amarelo na barra, com o selo \"Nova versão disponível\". O Colmeia confere de 5 em 5 minutos, sem precisar clicar.",
+    ],
+    stops: [
+      { target: ["#costs-btn"], title: "Uso do plano", text: "Em Custos, a aba Uso do plano mostra quanto da sessão de 5 horas e da semana você já usou, com a hora em que cada uma reinicia." },
+      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, ela fica amarela aqui com \"Nova versão disponível\" (o Colmeia confere de 5 em 5 minutos) e a atualização começa sozinha depois de 10 segundos de aviso." },
+    ],
+  },
   "0.12.2": {
     items: [
       "Atualização sozinha: quando sai versão nova, o Colmeia avisa e atualiza em 10 segundos (dá para adiar). Ele espera os agentes terminarem.",
@@ -44,10 +54,19 @@ function cmp(a: string, b: string): number {
 }
 
 /** Novidades entre a última versão vista (exclusive) e a atual. */
+/** Sem versão vista (quem veio de uma versão anterior às novidades): mostra
+ * todas as entradas até a atual. */
 function since(last: string | null, current: string): [string, Novidade][] {
   return Object.entries(NEWS)
-    .filter(([v]) => cmp(v, current) <= 0 && (last === null ? v === current : cmp(v, last) > 0))
+    .filter(([v]) => cmp(v, current) <= 0 && (last === null || cmp(v, last) > 0))
     .sort(([a], [b]) => cmp(a, b));
+}
+
+/** Paradas do tour sem repetir o mesmo alvo (a versão mais nova vence). */
+function stopsOf(versions: string[]): Stop[] {
+  const byTarget = new Map<string, Stop>();
+  for (const v of versions) for (const st of NEWS[v]?.stops ?? []) byTarget.set(st.target.join(","), st);
+  return [...byTarget.values()];
 }
 
 /** Ao abrir: se a versão mudou, mostra as novidades. Devolve true se abriu.
@@ -76,7 +95,7 @@ function showNews(current: string, list: [string, Novidade][], finished: { de: s
       return li;
     }),
   );
-  const stops = list.flatMap(([, n]) => n.stops);
+  const stops = stopsOf(list.map(([v]) => v));
   $<HTMLButtonElement>("#news-tour").hidden = !stops.length;
   const d = $<HTMLDialogElement>("#news");
   d.dataset.stops = JSON.stringify(list.map(([v]) => v));
@@ -89,6 +108,6 @@ export function wireNews(): void {
   $("#news-tour").addEventListener("click", () => {
     const versions: string[] = JSON.parse(d.dataset.stops ?? "[]");
     d.close();
-    startTourWith(versions.flatMap((v) => NEWS[v]?.stops ?? []));
+    startTourWith(stopsOf(versions));
   });
 }
