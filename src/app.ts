@@ -1241,12 +1241,42 @@ function paintHistory(): void {
   const items: HTMLElement[] = [];
   for (const [name, list] of groups) {
     if (!list.length) continue;
+    // Com busca, tudo aberto: o que achou aparece.
+    const open = !!q || folderOpen(name);
     const head = document.createElement("li");
     head.className = "hist-group";
-    head.textContent = name;
-    items.push(head, ...list.map(historyRow));
+    head.dataset.group = name;
+    head.dataset.open = String(open);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hist-folder";
+    btn.setAttribute("aria-expanded", String(open));
+    btn.title = open ? `Fechar a pasta ${name}` : `Abrir a pasta ${name}`;
+    btn.innerHTML = `<span class="hist-chev">${open ? icons.chevronDown : icons.chevronRight}</span><span class="hist-folder-ico">${name === "Favoritas" ? icons.starFill : icons.folder}</span><span class="hist-group-name"></span><span class="hist-count"></span>`;
+    btn.querySelector(".hist-group-name")!.textContent = name;
+    btn.querySelector(".hist-count")!.textContent = String(list.length);
+    btn.addEventListener("click", () => {
+      if (q) return;
+      setFolderOpen(name, !folderOpen(name));
+      paintHistory();
+    });
+    head.append(btn);
+    const rows = list.map(historyRow);
+    for (const r of rows) r.hidden = !open;
+    items.push(head, ...rows);
   }
   ul.replaceChildren(...items);
+}
+
+/** Pastas do Histórico: Favoritas e Hoje começam abertas; o resto fechado.
+ * O que o usuário abrir ou fechar fica guardado. */
+const FOLDERS_OPEN_BY_DEFAULT = ["Favoritas", "Hoje"];
+function folderOpen(name: string): boolean {
+  const v = prefs.get(`history.folder.${name}`);
+  return v ? v === "1" : FOLDERS_OPEN_BY_DEFAULT.includes(name);
+}
+function setFolderOpen(name: string, open: boolean): void {
+  prefs.set(`history.folder.${name}`, open ? "1" : "0");
 }
 
 function esc(s: string): string {
@@ -1285,6 +1315,8 @@ function historyRow(h: HistoryEntry): HTMLElement {
   star.addEventListener("click", async () => {
     try {
       await invoke("pin_history", { session: h.session, pinned: !h.pinned });
+      // A favorita nova fica à vista.
+      if (!h.pinned) setFolderOpen("Favoritas", true);
     } catch (e) {
       say(String(e));
     }
@@ -1659,6 +1691,7 @@ export async function runMain(): Promise<void> {
       notifier.status({ id, kind: "claude", origin: "user", title: t.name, cwd: t.info.cwd, name: t.name, task: null, branch: null, status: { state: "needs_you", reason: "permission", message: what } }, () => goToThread(t));
     },
     onFinished: onChatFinished,
+    modelFor: (agent) => loadModel(agent),
     say,
   }, $("#chat-to-bottom"));
   await chat.listen();

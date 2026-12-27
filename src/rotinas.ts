@@ -16,6 +16,8 @@ export interface Rotina {
   horarios: string[];
   dias: number[];
   modelo: string | null;
+  /** O que a rotina usa e outra não pode usar ao mesmo tempo. */
+  recursos?: string[];
   ativa: boolean;
   criada_em: number;
 }
@@ -24,7 +26,7 @@ export interface Execucao {
   rotina: string;
   inicio: number;
   fim: number;
-  status: "ok" | "permissao" | "falhou" | "pulada";
+  status: "ok" | "permissao" | "falhou" | "pulada" | "adiada";
   sessao: string | null;
   custo: number;
   tokens: number;
@@ -57,6 +59,7 @@ const STATUS: Record<Execucao["status"] | "rodando", { label: string; cls: strin
   permissao: { label: "parou: faltou permissão", cls: "warn" },
   falhou: { label: "falhou", cls: "bad" },
   pulada: { label: "pulada", cls: "muted" },
+  adiada: { label: "adiada: recurso em uso", cls: "warn" },
   rodando: { label: "rodando agora", cls: "run" },
 };
 
@@ -193,6 +196,7 @@ function fill(r: Rotina | null): void {
   $<HTMLInputElement>("#rt-name").value = r?.nome ?? "";
   $<HTMLTextAreaElement>("#rt-prompt").value = r?.pedido ?? "";
   $<HTMLSelectElement>("#rt-model").value = r?.modelo ?? "";
+  $<HTMLInputElement>("#rt-resources").value = (r?.recursos ?? []).join(", ");
   $<HTMLInputElement>("#rt-active").checked = r?.ativa ?? true;
   form = { pasta: r?.pasta ?? ctx.cwd(), horarios: r ? [...r.horarios] : ["08:00"], dias: r ? [...r.dias] : [] };
   $("#rt-dir").textContent = form.pasta || "(escolha a pasta)";
@@ -286,6 +290,7 @@ async function save(): Promise<void> {
     horarios: form.horarios,
     dias: form.dias,
     modelo: $<HTMLSelectElement>("#rt-model").value || null,
+    recursos: $<HTMLInputElement>("#rt-resources").value.split(",").map((x) => x.trim()).filter(Boolean),
     ativa: $<HTMLInputElement>("#rt-active").checked,
     criada_em: 0,
   };

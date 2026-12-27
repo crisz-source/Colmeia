@@ -35,6 +35,9 @@ interface Events {
   onNeedsYou: (thread: Thread, what: string) => void;
   /** Uma resposta terminou (para avisar se a conversa não está à vista). */
   onFinished: (thread: Thread, summary: string) => void;
+  /** Modelo guardado para o agente (null = Padrão), usado ao reabrir uma
+   * conversa do Histórico: vale o agente da conversa, não o da pílula. */
+  modelFor?: (agent: string | null) => string | null;
   say: (text: string) => void;
 }
 
@@ -933,6 +936,10 @@ export class ChatManager {
   async open(session: string, choices?: Choices): Promise<Thread> {
     const open = this.bySession(session);
     if (open) {
+      // Já aberta antes: o modelo guardado no agente pode ter mudado desde
+      // então. Vale o atual (com processo aberto, troca na hora).
+      const model = this.events.modelFor?.(open.info.agent);
+      if (model !== undefined && model !== open.choices.model) await this.setChoices(open, { model }).catch(() => undefined);
       this.activate(open);
       return open;
     }
@@ -941,6 +948,7 @@ export class ChatManager {
     const t = new Thread({ id: 0, agent: r.agent, name: r.name, cwd: r.cwd }, this);
     t.session = session;
     if (choices) t.choices = { ...choices };
+    if (this.events.modelFor) t.choices = { ...t.choices, model: this.events.modelFor(r.agent) };
     for (const m of r.messages) {
       if (m.type === "assistant") t.assistant(m.message);
       else t.user(m.message, true);

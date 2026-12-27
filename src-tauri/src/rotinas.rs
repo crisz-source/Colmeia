@@ -16,6 +16,12 @@
 //!   conferir no destino antes de qualquer ação com efeito fora dali.
 //! - **Trava**: a mesma rotina nunca roda duas vezes ao mesmo tempo; a
 //!   segunda vira uma execução `pulada`.
+//! - **Trava de recursos**: cada rotina pode declarar o que usa (`recursos`:
+//!   "gmail-pbh", "planilha-vagas", "~/radar-ia"...). Antes de rodar, ela pega
+//!   a trava de cada um, em ordem; se outra rotina estiver usando, espera até
+//!   [`RESOURCE_WAIT`] e, passado isso, vira uma execução `adiada` dizendo
+//!   quem estava usando. Trava de processo que morreu (PC desligou, travou)
+//!   não bloqueia.
 //! - **Execuções** em `rotinas/execucoes.jsonl`: uma linha por rodada, com
 //!   status, horário, custo, resumo e a sessão (que abre no Histórico).
 
@@ -38,6 +44,13 @@ const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
 const BASH_MAX_MS: &str = "3600000";
 /// Trava mais velha que isto é de uma rodada que caiu sem apagá-la.
 const STALE_LOCK_SECS: u64 = MAX_RUN.as_secs() + 10 * 60;
+/// Quanto uma rodada espera por um recurso em uso por outra rotina.
+const RESOURCE_WAIT: Duration = Duration::from_secs(15 * 60);
+/// De quanto em quanto tempo ela confere se o recurso foi liberado.
+const RESOURCE_POLL: Duration = Duration::from_secs(5);
+/// Limites dos recursos de uma rotina.
+const MAX_RESOURCES: usize = 20;
+const MAX_RESOURCE_LEN: usize = 80;
 /// Maior estado guardado e entregue ao agente.
 const MAX_STATE: usize = 16 * 1024;
 /// Quantas execuções o arquivo guarda (as mais antigas saem).
@@ -68,6 +81,10 @@ pub struct Rotina {
     pub dias: Vec<u8>,
     #[serde(default)]
     pub modelo: Option<String>,
+    /// O que a rotina usa e outra não pode usar ao mesmo tempo (conta de
+    /// e-mail, planilha, pasta...). Nomes livres; iguais = mesmo recurso.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recursos: Vec<String>,
     pub ativa: bool,
     #[serde(default)]
     pub criada_em: u64,
@@ -78,7 +95,7 @@ pub struct Execucao {
     pub rotina: String,
     pub inicio: u64,
     pub fim: u64,
-    /// `ok`, `permissao`, `falhou` ou `pulada`.
+    /// `ok`, `permissao`, `falhou`, `pulada` ou `adiada` (recurso em uso).
     pub status: String,
     #[serde(default)]
     pub sessao: Option<String>,
@@ -262,6 +279,24 @@ pub fn validate(mut r: Rotina) -> Result<Rotina, String> {
     if r.dias.len() == 7 {
         r.dias.clear();
     }
+    let mut rs: Vec<String> = Vec::new();
+    for x in &r.recursos {
+        let n = normalize_resource(x);
+        if n.is_empty() {
+            continue;
+        }
+        if n.chars().count() > MAX_RESOURCE_LEN {
+            return Err(format!("recurso com nome longo demais: {x:?} (até {MAX_RESOURCE_LEN} caracteres)"));
+        }
+        if !rs.contains(&n) {
+            rs.push(n);
+        }
+    }
+    if rs.len() > MAX_RESOURCES {
+        return Err(format!("no máximo {MAX_RESOURCES} recursos por rotina"));
+    }
+    rs.sort();
+    r.recursos = rs;
     if let Some(m) = r.modelo.as_deref().filter(|m| !m.is_empty()) {
         if !crate::chat::valid_model(m) {
             return Err(format!("modelo não aceito: {m}"));
@@ -479,10 +514,49 @@ impl Outcome {
 
 // --- trava ----------------------------------------------------------------------
 
+/// Conteúdo de uma trava: `<pid> <início> [<rotina>]`. Viva se não passou do
+/// prazo e o processo que a pegou ainda existe.
 fn lock_alive(path: &Path, now: u64) -> bool {
     let Ok(text) = fs::read_to_string(path) else { return false };
-    let started = text.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    now.saturating_sub(started) < STALE_LOCK_SECS
+    let mut w = text.split_whitespace();
+    let pid = w.next().and_then(|s| s.parse::<u32>().ok());
+    let started = w.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    now.saturating_sub(started) < STALE_LOCK_SECS && pid.is_none_or(pid_alive)
+}
+
+/// Rotina dona de uma trava de recurso (terceiro campo), se houver.
+fn lock_owner(path: &Path) -> Option<String> {
+    fs::read_to_string(path).ok()?.split_whitespace().nth(2).map(str::to_string)
+}
+
+/// O processo `pid` ainda existe? Na dúvida (sem permissão para olhar),
+/// considera vivo: a trava ainda vence pelo prazo.
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == std::process::id() {
+        return true;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        !ok || code == STILL_ACTIVE as u32
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_alive(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Trava da rotina; solta ao sair do escopo.
@@ -490,13 +564,68 @@ struct Lock(PathBuf);
 
 impl Lock {
     fn take(path: PathBuf, now: u64) -> Option<Lock> {
+        Self::take_as(path, now, None)
+    }
+
+    fn take_as(path: PathBuf, now: u64, owner: Option<&str>) -> Option<Lock> {
         if path.exists() && !lock_alive(&path, now) {
             let _ = fs::remove_file(&path);
         }
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
         let _ = write!(f, "{} {now}", std::process::id());
+        if let Some(o) = owner {
+            let _ = write!(f, " {o}");
+        }
         Some(Lock(path))
     }
+}
+
+/// Nome de recurso comparável: sem espaços nas pontas, minúsculo, `\` vira
+/// `/` e sem `/` no fim ("~/Radar-IA/" e "~\radar-ia" são o mesmo).
+pub fn normalize_resource(name: &str) -> String {
+    let n = name.trim().to_lowercase().replace('\\', "/");
+    n.trim_end_matches('/').to_string()
+}
+
+/// Arquivo da trava de um recurso: nome pelo hash, que qualquer texto vira
+/// um nome de arquivo válido.
+fn resource_lock_file(d: &Path, recurso: &str) -> PathBuf {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in normalize_resource(recurso).bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    d.join("travas").join(format!("{h:016x}.lock"))
+}
+
+/// Pega a trava de todos os recursos, em ordem (duas rotinas com os mesmos
+/// recursos nunca ficam esperando uma pela outra). Se algum continuar em
+/// uso depois de `wait`, solta os que pegou e diz quem estava usando.
+fn take_resources(d: &Path, r: &Rotina, wait: Duration, poll: Duration) -> Result<Vec<Lock>, String> {
+    if r.recursos.is_empty() {
+        return Ok(vec![]);
+    }
+    let _ = fs::create_dir_all(d.join("travas"));
+    let mut names: Vec<String> = r.recursos.iter().map(|x| normalize_resource(x)).filter(|x| !x.is_empty()).collect();
+    names.sort();
+    names.dedup();
+    let deadline = Instant::now() + wait;
+    let mut held = Vec::new();
+    for name in &names {
+        let path = resource_lock_file(d, name);
+        loop {
+            if let Some(l) = Lock::take_as(path.clone(), session::now(), Some(&r.id)) {
+                held.push(l);
+                break;
+            }
+            if Instant::now() >= deadline {
+                let who = lock_owner(&path).and_then(|id| find(&id).map(|o| o.nome).or(Some(id))).unwrap_or_else(|| "outra rotina".into());
+                return Err(format!("{who} estava usando {name}"));
+            }
+            std::thread::sleep(poll);
+        }
+    }
+    Ok(held)
 }
 
 impl Drop for Lock {
@@ -601,6 +730,16 @@ fn execute(r: &Rotina) -> Execucao {
         run.status = "pulada".into();
         run.erro = Some("a rodada anterior ainda estava em andamento".into());
         return run;
+    };
+    let wait = std::env::var("COLMEIA_RESOURCE_WAIT_S").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs).unwrap_or(RESOURCE_WAIT);
+    let _resources = match take_resources(&d, r, wait, RESOURCE_POLL.min(wait.max(Duration::from_millis(200)))) {
+        Ok(l) => l,
+        Err(e) => {
+            run.status = "adiada".into();
+            run.erro = Some(e);
+            run.fim = session::now();
+            return run;
+        }
     };
     match spawn_and_read(r, &d) {
         Ok((out, timed_out, stderr)) => {
@@ -734,6 +873,7 @@ pub fn notice(r: &Rotina, run: &Execucao) -> (String, String) {
         "ok" => if run.resumo.is_empty() { "Terminou.".to_string() } else { run.resumo.chars().take(160).collect() },
         "permissao" => format!("Parou: faltou permissão para {}", run.negadas.first().map(String::as_str).unwrap_or("uma ação")),
         "pulada" => "Pulada: a rodada anterior ainda estava em andamento.".to_string(),
+        "adiada" => format!("Adiada: {}.", run.erro.as_deref().unwrap_or("um recurso estava em uso")),
         _ => format!("Falhou: {}", run.erro.as_deref().unwrap_or("veja a execução no Colmeia")),
     };
     (title, body)
@@ -911,6 +1051,7 @@ mod tests {
             horarios: vec!["17:30".into(), "8:00".into(), "08:00".into()],
             dias: vec![5, 1, 1],
             modelo: Some(String::new()),
+            recursos: vec![" Gmail-PBH ".into(), "gmail-pbh".into(), "".into(), "~\\Radar-IA\\".into()],
             ativa: true,
             criada_em: 0,
         }
@@ -936,6 +1077,7 @@ mod tests {
         assert_eq!(r.horarios, vec!["08:00", "17:30"]);
         assert_eq!(r.dias, vec![1, 5]);
         assert_eq!(r.modelo, None);
+        assert_eq!(r.recursos, vec!["gmail-pbh", "~/radar-ia"], "recursos normalizados, sem vazio nem repetido");
         let mut todos = r.clone();
         todos.dias = (1..=7).collect();
         assert!(validate(todos).unwrap().dias.is_empty(), "os 7 dias = todo dia");
@@ -1022,6 +1164,39 @@ mod tests {
         ok.is_error = true;
         assert_eq!(ok.status(false), "falhou");
         assert_eq!(Outcome::default().status(false), "falhou", "sem resposta");
+    }
+
+    #[test]
+    fn recursos_sao_normalizados_e_validados() {
+        assert_eq!(normalize_resource("  ~\\Radar-IA\\ "), "~/radar-ia");
+        assert_eq!(normalize_resource("Gmail-PBH"), "gmail-pbh");
+        assert_eq!(resource_lock_file(Path::new("d"), "~/Radar-IA/"), resource_lock_file(Path::new("d"), "~\\radar-ia"));
+        assert_ne!(resource_lock_file(Path::new("d"), "a"), resource_lock_file(Path::new("d"), "b"));
+    }
+
+    #[test]
+    fn trava_de_recurso_espera_e_adia_dizendo_quem_usa() {
+        let d = std::env::temp_dir().join(format!("colmeia-recurso-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let mk = |id: &str, rs: &[&str]| Rotina { id: id.into(), nome: id.into(), agente: "a".into(), pedido: "p".into(), pasta: d.clone(), horarios: vec!["08:00".into()], dias: vec![], modelo: None, recursos: rs.iter().map(|s| s.to_string()).collect(), ativa: true, criada_em: 0 };
+        let a = mk("radar-a", &["gmail-pbh", "planilha"]);
+        let b = mk("radar-b", &["Planilha"]);
+        let c = mk("radar-c", &["outra-coisa"]);
+        let held = take_resources(&d, &a, Duration::ZERO, Duration::from_millis(10)).expect("a pega");
+        assert_eq!(held.len(), 2);
+        let t = Instant::now();
+        let err = take_resources(&d, &b, Duration::from_millis(300), Duration::from_millis(50)).err().expect("b espera e desiste");
+        assert!(t.elapsed() >= Duration::from_millis(300), "esperou antes de desistir");
+        assert!(err.contains("radar-a") && err.contains("planilha"), "{err}");
+        assert_eq!(take_resources(&d, &c, Duration::ZERO, Duration::from_millis(10)).expect("recurso diferente não trava").len(), 1);
+        drop(held);
+        assert_eq!(take_resources(&d, &b, Duration::ZERO, Duration::from_millis(10)).expect("liberado, b pega").len(), 1);
+        // Trava de um processo que não existe mais não bloqueia.
+        let p = resource_lock_file(&d, "planilha");
+        fs::write(&p, format!("4000000000 {} radar-a", session::now())).unwrap();
+        assert_eq!(take_resources(&d, &b, Duration::ZERO, Duration::from_millis(10)).expect("trava de processo morto vence").len(), 1);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

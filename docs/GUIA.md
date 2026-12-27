@@ -281,7 +281,14 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
     - **Estados:** concluída; *parou: faltou permissão* (a rotina não pode
       perguntar nada; ela usa só o que o `permissoes.json` do agente libera e
       lista o que foi bloqueado, para você liberar em Editar agentes, se
-      quiser); *falhou*; *pulada* (a rodada anterior ainda estava rodando).
+      quiser); *falhou*; *pulada* (a rodada anterior ainda estava rodando);
+      *adiada* (um recurso dela estava em uso por outra rotina).
+    - **Recursos que usa:** nomes livres separados por vírgula (ex.:
+      `gmail-pbh, planilha-vagas, ~/radar-ia`). Duas rotinas com um recurso
+      em comum nunca rodam juntas: a segunda espera até 15 min pela primeira
+      e, se ela não terminar, fica *adiada* com o aviso de quem estava
+      usando. Maiúsculas e `\` ou `/` no fim não importam. Trava de rodada
+      cujo processo morreu (PC desligou) não bloqueia.
     - **O que ela já fez:** no fim de cada rodada o agente devolve um
       registro (bloco `<estado>`), guardado pelo Colmeia e entregue na
       rodada seguinte, para não repetir itens. A rotina também é instruída a

@@ -38,6 +38,8 @@ const env = {
   COLMEIA_NO_AUTOCONNECT: "1",
   // Rotinas: nada de tarefa de verdade no Agendador do Windows de quem roda.
   COLMEIA_SEM_AGENDADOR: "1",
+  // Trava de recurso: espera só 1 s (o padrão é 15 min) para o teste da rodada adiada.
+  COLMEIA_RESOURCE_WAIT_S: "1",
   // Versão nova de mentira (só no build de teste), para o destaque da barra.
   COLMEIA_FAKE_UPDATE_FILE: join(TMP, "fake-update.txt"),
 };
@@ -732,9 +734,15 @@ try {
     const log = await escolher("log-hunter");
     const claude2 = await escolher(null);
     const seq = [claude, logPadrao, k8s, log, claude2].join(" → ");
+    // Conversa antiga do Histórico abre no modelo do agente DELA, não no da
+    // pílula: com log-hunter (Opus) na pílula, a do k8s-auditor abre em Haiku.
+    await escolher("log-hunter");
+    await js("[...document.querySelectorAll('#history .hist')].find(x => x.querySelector('.hist-title').textContent === 'Audite os namespaces de HML').querySelector('.hist-pick').click(); return 1");
+    const antiga = await until("conversa antiga", () => js("return document.querySelector('#pill-name').textContent === 'k8s-auditor' ? document.querySelector('#model-label').textContent : null"));
+    await click("#new-chat");
     await js("localStorage.removeItem('colmeia.model.agent.k8s-auditor'); localStorage.removeItem('colmeia.model.agent.log-hunter'); return 1");
-    if (seq !== "Padrão → Padrão → Haiku → Opus → Padrão") throw new Error(seq);
-    return `k8s-auditor=Haiku, log-hunter=Opus; trocando: ${seq}`;
+    if (seq !== "Padrão → Padrão → Haiku → Opus → Padrão" || antiga !== "Haiku") throw new Error(JSON.stringify({ seq, antiga }));
+    return `k8s-auditor=Haiku, log-hunter=Opus; trocando: ${seq}; conversa antiga do k8s-auditor abre em ${antiga}`;
   });
 
   await check("modelo e modo: valem na conversa nova e trocam no meio dela", async () => {
@@ -983,7 +991,7 @@ try {
   await check("Histórico: favoritar, renomear, grupos e busca", async () => {
     const primeira = await until("linhas", () => js("const l = document.querySelector('#history .hist'); return l ? l.dataset.session : null"));
     await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-star').click(); return 1`);
-    const fav = await until("favorita", () => js(`const g = document.querySelector('#history .hist-group'); const l = document.querySelector('#history .hist[data-session="${primeira}"]'); return g?.textContent === 'Favoritas' && l?.classList.contains('pinned') ? [...document.querySelectorAll('#history .hist-group')].map(x => x.textContent) : null`));
+    const fav = await until("favorita", () => js(`const g = document.querySelector('#history .hist-group'); const l = document.querySelector('#history .hist[data-session="${primeira}"]'); return g?.dataset.group === 'Favoritas' && l?.classList.contains('pinned') && !l.hidden ? [...document.querySelectorAll('#history .hist-group')].map(x => x.dataset.group) : null`));
     await js(`document.querySelector('#history .hist[data-session="${primeira}"] .hist-rename').click(); return 1`);
     await keysTo("#history .hist-input", "Conversa importante");
     const titulo = await until("renomeada", () => js(`const l = document.querySelector('#history .hist[data-session="${primeira}"] .hist-title'); return l?.textContent === 'Conversa importante' ? l.textContent : null`));
@@ -1328,6 +1336,41 @@ try {
     return `meta: ${rodando}; ${warn.slice(0, 110)}`;
   });
 
+  await check("rotinas: recurso em uso por outra rotina → a segunda fica adiada dizendo quem usa", async () => {
+    // A primeira rotina (do teste anterior) passa a usar "planilha-x" e demora 2,5 s.
+    await js("const t = document.querySelector('#rt-prompt'); t.value = 'rotina demora confira'; return 1");
+    await keysTo("#rt-resources", "Planilha-X, gmail-teste");
+    await click("#rt-save");
+    await until("salva A", () => js("return document.querySelector('#rt-status').textContent.startsWith('Salva.') ? 1 : null"));
+    const idA = "teste-e2e";
+    await click("#routine-close");
+    await click("#routine-new");
+    await until("diálogo B", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    await keysTo("#rt-name", "Teste trava");
+    await keysTo("#rt-prompt", "rotina outra");
+    await keysTo("#rt-resources", "planilha-x");
+    await click("#rt-save");
+    await until("salva B", () => js("const t = document.querySelector('#rt-status').textContent; return t.startsWith('Salva') ? t : null"));
+    const recursos = await js("return document.querySelector('#rt-resources').value");
+    const a = await invokeAsync("routine_run", { id: idA });
+    await sleep(700);
+    await click("#rt-run");
+    const runsB = await until("B adiada", async () => { const r = await runsText(); return r.some((x) => x.includes("adiada")) ? r : null; }, 30000);
+    await shot("49-rotina-adiada");
+    const adiada = runsB.find((x) => x.includes("adiada"));
+    if (a.erro || recursos !== "planilha-x" || !adiada.startsWith("warn") || !adiada.includes("Teste e2e estava usando planilha-x")) throw new Error(JSON.stringify({ a, recursos, runsB }));
+    // Depois que A termina, B roda normalmente.
+    await sleep(3000);
+    await click("#rt-run");
+    const ok = await until("B roda", async () => { const r = await runsText(); return r.some((x) => x.startsWith("ok")) ? r : null; }, 30000);
+    await click("#rt-delete");
+    await click("#rt-delete");
+    await until("B apagada", () => js("return [...document.querySelectorAll('#routines .routine-item')].length === 1 || null"));
+    await js("document.querySelector('#routines .routine-item').click(); return 1");
+    await until("diálogo A", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    return `${adiada.slice(0, 120)} → depois: ${ok.find((x) => x.startsWith("ok")).slice(0, 60)}`;
+  });
+
   await check("rotinas: sem nome não salva; apagar pede o segundo clique", async () => {
     await click("#routine-close");
     await click("#routine-new");
@@ -1400,6 +1443,34 @@ try {
     if (!depois.salvo || item.comum?.length !== 1 || !/^hist-agent=k8s-auditor$/.test(item.comum[0]) || item.ren?.length !== 1 || item.ren[0] !== "Conversa importante") throw new Error(JSON.stringify({ depois, item }));
     await shot("47-historico-agente");
     return `${Math.round(antes)} px → ${Math.round(depois.w)} px (guardado ${Math.round(Number(depois.salvo))}) → duplo clique ${Math.round(volta)} px; histórico mostra "${item.comum[0].split("=")[1]}" e a renomeada "${item.ren[0]}"`;
+  });
+
+  await check("histórico em pastas: Favoritas e Hoje abertas, as outras fechadas; abrir/fechar fica guardado; a busca abre tudo", async () => {
+    // A pasta pode estar sob o rodapé fixo da barra: rola até ela antes.
+    const clickFolder = async (css) => { await js("arguments[0] && document.querySelector(arguments[0]).scrollIntoView({ block: 'center' }); return 1", css); await click(css); };
+    const estado = () => js(`return [...document.querySelectorAll('#history .hist-group')].map(g => {
+      const rows = []; let n = g.nextElementSibling; while (n && n.classList.contains('hist')) { rows.push(n); n = n.nextElementSibling; }
+      return { g: g.dataset.group, aberta: g.dataset.open, conta: g.querySelector('.hist-count').textContent, visiveis: rows.filter(r => !r.hidden && getComputedStyle(r).display !== 'none').length, total: rows.length };
+    })`);
+    const antes = await estado();
+    const ver = (lista, nome) => lista.find((x) => x.g === nome);
+    const fechada = antes.find((x) => x.aberta === "false");
+    const hoje = ver(antes, "Hoje");
+    if (!hoje || hoje.aberta !== "true" || hoje.visiveis !== hoje.total || !fechada || fechada.visiveis !== 0 || String(fechada.total) !== fechada.conta) throw new Error(JSON.stringify(antes));
+    await shot("48-historico-pastas");
+    await clickFolder(`#history .hist-group[data-group="${fechada.g}"] .hist-folder`);
+    const aberta = ver(await estado(), fechada.g);
+    await clickFolder('#history .hist-group[data-group="Hoje"] .hist-folder');
+    const hojeFechada = ver(await estado(), "Hoje");
+    const salvo = await js(`return [localStorage.getItem('colmeia.history.folder.${fechada.g}'), localStorage.getItem('colmeia.history.folder.Hoje')]`);
+    await js("const i = document.querySelector('#hist-search'); i.value = 'a'; i.dispatchEvent(new Event('input')); return 1");
+    await sleep(300);
+    const busca = await estado();
+    await js("const i = document.querySelector('#hist-search'); i.value = ''; i.dispatchEvent(new Event('input')); return 1");
+    await clickFolder('#history .hist-group[data-group="Hoje"] .hist-folder');
+    await clickFolder(`#history .hist-group[data-group="${fechada.g}"] .hist-folder`);
+    if (aberta.visiveis !== aberta.total || hojeFechada.visiveis !== 0 || salvo.join() !== "1,0" || busca.some((x) => x.visiveis !== x.total)) throw new Error(JSON.stringify({ aberta, hojeFechada, salvo, busca }));
+    return antes.map((x) => `${x.g} (${x.conta}) ${x.aberta === "true" ? "aberta" : "fechada"}`).join(" · ");
   });
 
   await check("versão nova: só pinta a barra de amarelo; o aviso abre no clique e nada atualiza sozinho", async () => {

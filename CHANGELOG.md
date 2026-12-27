@@ -5,6 +5,31 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.6] — 2026-12-27
+
+### Adicionado e mudado
+- **Trava de recursos nas rotinas.** No formulário da rotina, o campo
+  "Recursos que usa" (ex.: `gmail-pbh, planilha-vagas, ~/radar-ia`) diz o
+  que ela não pode dividir com outra rotina ao mesmo tempo. Antes de rodar,
+  a rotina pega a trava de cada recurso; se outra estiver usando, espera até
+  15 min e, passado isso, a rodada fica **adiada**, com o aviso de quem
+  estava usando ("Radar IA estava usando gmail-pbh"). Os nomes não ligam
+  para maiúsculas nem para `\` ou `/` no fim. Trava de uma rodada cujo
+  processo morreu (PC desligou, travou) não bloqueia mais: vale para esta
+  trava e para a que impede a mesma rotina de rodar duas vezes.
+- **Corrigido: conversa antiga abria no modelo errado.** Ao reabrir uma
+  conversa do Histórico, valia o modelo do agente escolhido na pílula
+  naquele momento (ex.: e-mail no Haiku deixava todas em Haiku). Agora vale
+  o modelo guardado para o agente da própria conversa.
+- **"Agora" com uma colmeia.** Nas barras de Custos › Uso do plano, o
+  traço que marca quanto do período já passou virou uma colmeia apoiada na
+  barra, com um traço fino até o ponto exato.
+- **Histórico em pastas.** Favoritas, Hoje, Ontem, Últimos 7 dias e Mais
+  antigas viram pastas que abrem e fecham com um clique, cada uma com a
+  quantidade de conversas. Favoritas e Hoje começam abertas e as outras
+  fechadas; o que você abrir ou fechar fica guardado. Ao favoritar, a pasta
+  Favoritas abre. Com busca, todas abrem para mostrar o que foi achado.
+
 ## [0.12.5] — 2026-12-27
 
 ### Mudado

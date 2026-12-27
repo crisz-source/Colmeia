@@ -5,6 +5,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatCost, formatTokens } from "./chat";
 import { BEE } from "./tour";
 
+/** Colmeia (cortiço) que marca o "Agora" nas barras de uso. */
+const HIVE = `<svg viewBox="0 0 24 26" width="22" height="24" aria-hidden="true">
+  <path class="hive-body" d="M4 21.5C4 10 7.8 3 12 3s8 7 8 18.5Z" />
+  <path class="hive-band" d="M8.3 8h7.4M5.7 12.5h12.6M4.5 17h15" />
+  <ellipse class="hive-door" cx="12" cy="19" rx="2.5" ry="2" />
+  <rect class="hive-base" x="2.5" y="21" width="19" height="3" rx="1.4" />
+</svg>`;
+
 interface Sum {
   cost: number;
   tokens: number;
@@ -283,7 +291,9 @@ function usageRow(name: string, reset: string, used: number, nowFrac: number, no
   const fill = el("div", "use-fill");
   fill.style.width = `${Math.min(100, used * 100)}%`;
   if (used >= 0.9) fill.dataset.level = "high";
+  // O "Agora" é uma colmeia em cima da barra, com um traço fino até ela.
   const now = el("div", "use-now");
+  now.innerHTML = HIVE;
   const label = el("div", "use-now-label", nowLabel);
   const pos = `${Math.min(100, Math.max(0, nowFrac * 100))}%`;
   now.style.left = pos;

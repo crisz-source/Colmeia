@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.6": {
+    items: ["Rotinas com trava de recursos: diga o que cada rotina usa (conta de e-mail, planilha, pasta) e duas rotinas nunca mexem na mesma coisa ao mesmo tempo; a segunda espera ou fica adiada dizendo quem estava usando.", "Histórico em pastas: Favoritas, Hoje, Ontem, Últimos 7 dias e Mais antigas abrem e fecham com um clique, e o Colmeia lembra quais você deixou abertas."],
+    stops: [{ target: ["#history .hist-group", "#history"], title: "Histórico em pastas", text: "Cada período é uma pasta: clique no nome para abrir ou fechar. Favoritas e Hoje começam abertas, e o Colmeia lembra o que você escolher." }],
+  },
   "0.12.5": {
     items: ["Histórico com o nome do agente de cada conversa (ou o nome que você deu ao renomear); o começo da conversa aparece ao passar o mouse.", "Você decide quando atualizar: versão nova só deixa o item da versão amarelo com \"Nova versão disponível\". Clique nele para escolher Atualizar agora ou Atualizar depois; nada atualiza sozinho."],
     stops: [{ target: ["#version-btn"], title: "Você decide quando atualizar", text: "Quando sair uma versão nova, este item fica amarelo com \"Nova versão disponível\". Clique nele e escolha Atualizar agora ou Atualizar depois." }],

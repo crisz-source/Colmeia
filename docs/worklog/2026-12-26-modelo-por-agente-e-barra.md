@@ -72,3 +72,25 @@
 - Notas da release: tag anotada com a seção do CHANGELOG (o workflow usa
   `--notes-from-tag`; tag leve trazia a mensagem do último commit).
 - Testes: Rust 82/82, E2E Windows 71/71.
+
+## 0.12.6 (2026-12-27)
+
+- Histórico em pastas (Favoritas, Hoje, Ontem, Últimos 7 dias, Mais antigas),
+  com contagem; Favoritas e Hoje abertas por padrão; estado em
+  `prefs history.folder.<nome>`; favoritar abre Favoritas; a busca abre todas.
+- Trava de recursos nas rotinas (sugestão de um comentário no LinkedIn):
+  campo "Recursos que usa"; nomes normalizados (minúsculas, `\`→`/`, sem `/`
+  final); travas em `rotinas/travas/<hash>.lock`, pegas em ordem alfabética
+  (sem impasse); espera até 15 min e marca a rodada como "adiada: X estava
+  usando Y". Trava de processo morto (OpenProcess/kill 0) não bloqueia, o
+  que vale também para a trava da própria rotina (antes esperava 2h10).
+- Bug relatado: conversas antigas do Histórico abriam todas no modelo do
+  agente da pílula (Haiku). Causa: `openHistory` passava `state.choices`.
+  Correção: `modelFor(agent)` no ChatManager; vale também para conversa já
+  em memória (troca via `setChoices` se o processo estiver vivo). O E2E
+  pegou o segundo caso (abria "Padrão").
+- Marcador "Agora" das barras de uso virou uma colmeia (SVG) com um traço
+  fino até o ponto exato; rótulo movido para baixo (top 44 px).
+- Testes: Rust 84/84; E2E Windows 73/73 (rodada com a colmeia). Rodadas
+  seguintes, com o PC em uso, tiveram falhas intermitentes em testes que
+  dependem do foco da janela ou de cliques de ponteiro na barra.
