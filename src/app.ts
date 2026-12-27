@@ -56,11 +56,19 @@ const MODES: { value: string; label: string; hint: string }[] = [
 ];
 const MAX_RECENT = 8;
 
+/** Onde fica o modelo escolhido: um por agente; o Claude sem agente usa "model". */
+const modelKey = (agent: string | null) => (agent ? `model.agent.${agent.split(":").pop()}` : "model");
+
+/** Modelo guardado para o agente (null: Padrão do Claude Code). */
+function loadModel(agent: string | null): string | null {
+  const model = prefs.get(modelKey(agent));
+  return MODELS.some((m) => m.value === model) ? model : null;
+}
+
 function loadChoices(): Choices {
-  const model = prefs.get("model");
   const mode = prefs.get("mode");
   return {
-    model: MODELS.some((m) => m.value === model) ? model : null,
+    model: loadModel(prefs.get("agent") || null),
     mode: MODES.some((m) => m.value === mode) ? mode! : "default",
   };
 }
@@ -297,10 +305,16 @@ async function cwdMenu(): Promise<void> {
 
 /** Troca modelo ou modo: na conversa da tela (vale já) e para as novas. */
 async function choose(next: Partial<Choices>): Promise<void> {
-  state.choices = { ...state.choices, ...next };
-  prefs.set("model", state.choices.model ?? "");
-  prefs.set("mode", state.choices.mode);
   const t = chat.active;
+  // O modelo fica guardado no agente da conversa (ou no escolhido na pílula)
+  // e volta sempre que ele for escolhido, até trocar de novo.
+  if ("model" in next) {
+    const agent = t ? t.info.agent : state.agent;
+    prefs.set(modelKey(agent), next.model ?? "");
+    if (modelKey(agent) === modelKey(state.agent)) state.choices = { ...state.choices, model: next.model ?? null };
+  }
+  if (next.mode) state.choices = { ...state.choices, mode: next.mode };
+  prefs.set("mode", state.choices.mode);
   try {
     if (t) await chat.setChoices(t, next);
   } catch (e) {
@@ -491,6 +505,7 @@ function selectAgent(agent: string | null): void {
   chat.activate(null);
   state.kind = "claude";
   state.agent = agent;
+  state.choices = { ...state.choices, model: loadModel(agent) };
   prefs.set("kind", "claude");
   prefs.set("agent", agent ?? "");
   renderLaunch();
@@ -887,6 +902,7 @@ async function renderMine(): Promise<void> {
   // Agente escolhido que sumiu da pasta: volta ao Claude sem agente.
   if (state.agent && !state.agents.some((a) => a.name === state.agent)) {
     state.agent = null;
+    state.choices = { ...state.choices, model: loadModel(null) };
     prefs.set("agent", "");
   }
   const items = state.agents.map((a) => {
@@ -1010,6 +1026,43 @@ function wireSidebars(): void {
   };
   show(prefs.get("sidebar.left") !== "hidden");
   btn.addEventListener("click", () => show(bar.hidden !== false));
+  wireSideResize(bar);
+}
+
+const SIDE_MIN = 200;
+const SIDE_MAX = 520;
+
+/** Arrastar a borda da barra muda a largura (guardada); duplo clique volta ao padrão. */
+function wireSideResize(bar: HTMLElement): void {
+  const handle = $("#side-resize");
+  const apply = (w: number | null) => {
+    bar.style.width = w ? `${Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, w)))}px` : "";
+  };
+  const saved = Number(prefs.get("sidebar.width"));
+  if (saved) apply(saved);
+  handle.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging");
+    document.body.classList.add("resizing-side");
+    const left = bar.getBoundingClientRect().left;
+    const move = (ev: PointerEvent) => apply(ev.clientX - left);
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing-side");
+      prefs.set("sidebar.width", String(bar.getBoundingClientRect().width));
+      window.dispatchEvent(new Event("resize"));
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up, { once: true });
+    handle.addEventListener("pointercancel", up, { once: true });
+  });
+  handle.addEventListener("dblclick", () => {
+    apply(null);
+    prefs.set("sidebar.width", "");
+    window.dispatchEvent(new Event("resize"));
+  });
 }
 
 function wireFolds(): void {
@@ -1441,8 +1494,8 @@ function wireAbout(): void {
 // --- Atualização -----------------------------------------------------
 // Procura de 5 em 5 minutos: versão nova aparece na barra logo depois do build.
 const UPDATE_EVERY_MS = 5 * 60 * 1000;
-/** Aviso antes de a atualização começar sozinha. */
-const UPDATE_COUNTDOWN_S = 10;
+/** Segundos de aviso antes de a atualização começar sozinha (0: na hora). */
+const UPDATE_COUNTDOWN_S = 0;
 let countdownTimer = 0;
 let updateTimer: number | undefined;
 let updateError = "";
@@ -1549,6 +1602,7 @@ function startCountdown(current: string): void {
     }
     if (left <= 0) {
       window.clearInterval(countdownTimer);
+      sub.textContent = `Atualizando da ${current}: o Colmeia fecha, instala e abre de novo, com a sessão salva.`;
       $<HTMLButtonElement>("#update-now").click();
       return;
     }

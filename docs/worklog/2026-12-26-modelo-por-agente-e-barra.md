@@ -1,0 +1,30 @@
+# 2026-12-26 — Modelo por agente, barra ajustável e atualização na hora (0.12.4)
+
+## Pedidos
+- "Em Padrão, quero que seja diferente por agente": e-mail no Haiku, editor
+  de vídeo no Opus, até trocar de novo.
+- Histórico só com o nome da conversa; barra lateral com largura ajustável
+  arrastando a borda, como no Claude.
+- "Assim que aparecer, já atualiza direto."
+
+## O que mudou
+- `modelKey(agente)` guarda o modelo em `model.agent.<nome>` (o Claude sem
+  agente segue em `model`). `selectAgent` carrega o do agente; `choose` grava
+  no agente da conversa ativa ou no escolhido na pílula.
+- `.hist-agent` e `.hist-when` escondidos; o nome ocupa o item. O agente, a
+  pasta e a data continuam no `title`.
+- `#side-resize`, logo depois da barra (fora dela, para não rolar junto):
+  arrastar de 200 a 520 px, guardado em `sidebar.width`; duplo clique volta.
+- `UPDATE_COUNTDOWN_S = 0`: atualiza na hora; ainda espera conversa ou agente
+  trabalhando.
+- CI: a release da tag nasce como rascunho, e o job `manifest` publica depois
+  de subir o `latest.json` (`gh release edit --draft=false --latest`). Antes,
+  durante o build, `releases/latest/download/latest.json` dava Not Found.
+
+## Testes
+- E2E Windows 70/70. Checagens novas:
+  - modelo por agente: Padrão → Padrão → Haiku → Opus → Padrão;
+  - largura: 250 → 370 px (guardado) → duplo clique 250 px; histórico só
+    com o nome.
+- Não testado aqui: a publicação em rascunho (só roda no CI) e a atualização
+  na hora num Colmeia instalado.

@@ -159,7 +159,10 @@ jobs:
           # O job do Linux corre em paralelo e pode criar a release antes:
           # o create que perde a corrida falha, e o view confirma que existe.
           gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG; gh release view $env:TAG > $null }
+          # Rascunho: só o job manifest publica, já com o latest.json (antes,
+          # a release ficava "a mais nova" sem o latest.json e a procura de
+          # atualização dava Not Found durante o build).
+          if ($LASTEXITCODE -ne 0) { gh release create $env:TAG --verify-tag --notes-from-tag --title $env:TAG --draft; gh release view $env:TAG > $null }
           $setup = Get-Item target/release/bundle/nsis/*-setup.exe
           $files = @($setup) + @(Get-ChildItem target/release/bundle/msi/*.msi)
           gh release upload $env:TAG $files.FullName "$($setup.FullName).sig" --clobber
@@ -207,7 +210,7 @@ jobs:
         run: |
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
           gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --notes-from-tag --title "$TAG" \
+            || gh release create "$TAG" --verify-tag --notes-from-tag --title "$TAG" --draft \
             || gh release view "$TAG" >/dev/null
           deb=$(ls target/release/bundle/deb/*.deb)
           gh release upload "$TAG" "$deb" "$deb.sig" --clobber
@@ -233,3 +236,5 @@ jobs:
           scripts/latest-json.sh "$TAG" > latest.json
           cat latest.json
           gh release upload "$TAG" latest.json --clobber
+          # Publica o rascunho: só agora ela vira a "mais nova" que o app procura.
+          gh release edit "$TAG" --draft=false --latest

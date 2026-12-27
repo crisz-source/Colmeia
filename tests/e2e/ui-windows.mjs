@@ -696,6 +696,27 @@ try {
   };
   const replyWith = (part) => until(`resposta com ${part}`, async () => ((await lastReply()) ?? "").includes(part) || null);
 
+  await check("modelo por agente: cada agente guarda o seu até trocar", async () => {
+    await click("#new-chat");
+    const escolher = async (agente) => {
+      await click("#pill-pick");
+      await click(agente ? `#launch [data-kind="claude"][data-agent="${agente}"]` : '#launch [data-kind="claude"]:not([data-agent])');
+      return js("return document.querySelector('#model-label').textContent");
+    };
+    await escolher("k8s-auditor");
+    await pick("#model-chip", "Haiku");
+    const claude = await escolher(null);
+    const logPadrao = await escolher("log-hunter");
+    await pick("#model-chip", "Opus");
+    const k8s = await escolher("k8s-auditor");
+    const log = await escolher("log-hunter");
+    const claude2 = await escolher(null);
+    const seq = [claude, logPadrao, k8s, log, claude2].join(" → ");
+    await js("localStorage.removeItem('colmeia.model.agent.k8s-auditor'); localStorage.removeItem('colmeia.model.agent.log-hunter'); return 1");
+    if (seq !== "Padrão → Padrão → Haiku → Opus → Padrão") throw new Error(seq);
+    return `k8s-auditor=Haiku, log-hunter=Opus; trocando: ${seq}`;
+  });
+
   await check("modelo e modo: valem na conversa nova e trocam no meio dela", async () => {
     await click("#new-chat");
     // O teste do agente deixou o k8s-auditor escolhido: volta ao Claude sem agente.
@@ -1329,6 +1350,29 @@ try {
     const colou = await js("return window.__colou");
     if (!ok || colou !== 1) throw new Error(JSON.stringify({ ok, colou, n }));
     return readdirSync(pasta).join(", ");
+  });
+
+  await check("barra: arrastar a borda muda a largura (guardada); duplo clique volta; histórico só com o nome", async () => {
+    const antes = await js("return document.querySelector('#sidebar-left').getBoundingClientRect().width");
+    const alca = await find("#side-resize");
+    await wd("POST", s("/actions"), { actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions: [
+      { type: "pointerMove", origin: { [EL]: alca }, x: 0, y: 0 },
+      { type: "pointerDown", button: 0 },
+      { type: "pointerMove", origin: "pointer", x: 60, y: 0, duration: 200 },
+      { type: "pointerMove", origin: "pointer", x: 60, y: 0, duration: 200 },
+      { type: "pointerUp", button: 0 },
+    ] }] });
+    const depois = await until("largura nova", () => js("const w = document.querySelector('#sidebar-left').getBoundingClientRect().width; return w > " + (antes + 80) + " ? { w, salvo: localStorage.getItem('colmeia.sidebar.width') } : null"));
+    await shot("44-barra-larga");
+    await wd("POST", s("/actions"), { actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions: [
+      { type: "pointerMove", origin: { [EL]: alca }, x: 0, y: 0 },
+      { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 },
+    ] }] });
+    await js("document.querySelector('#side-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return 1");
+    const volta = await until("padrão", () => js("const w = document.querySelector('#sidebar-left').getBoundingClientRect().width; return Math.abs(w - " + antes + ") < 2 ? w : null"));
+    const item = await js("const l = document.querySelector('#history .hist'); return l ? { agente: getComputedStyle(l.querySelector('.hist-agent')).display, hora: getComputedStyle(l.querySelector('.hist-when')).display, nome: l.querySelector('.hist-title').textContent } : null");
+    if (!depois.salvo || item?.agente !== "none" || item?.hora !== "none") throw new Error(JSON.stringify({ depois, item }));
+    return `${Math.round(antes)} px → ${Math.round(depois.w)} px (guardado ${Math.round(Number(depois.salvo))}) → duplo clique ${Math.round(volta)} px; histórico mostra só "${item.nome}"`;
   });
 
   await check("versão nova: a barra fica amarela com 'Nova versão disponível' sem clicar em nada", async () => {

@@ -177,6 +177,31 @@ button {
   border-right: 1px solid var(--border);
 }
 
+/* Borda arrastável, logo depois da barra: muda a largura (como no Claude). */
+.side-resize {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+
+#sidebar-left[hidden] + .side-resize {
+  display: none;
+}
+
+.side-resize:hover,
+.side-resize.dragging {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+body.resizing-side {
+  cursor: col-resize;
+  user-select: none;
+}
+
 /* O rodapé desce até o fim; as seções ficam em cima. */
 .sidebar-left .foot {
   flex: none;
@@ -456,12 +481,19 @@ button {
   white-space: nowrap;
 }
 
+/* Como no Claude: a lista mostra só o nome da conversa. O agente e a hora
+   continuam na dica (title) e nos elementos, escondidos. */
+.hist-agent,
+.hist-when {
+  display: none !important;
+}
+
 .hist-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text);
+  font-size: 13.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
