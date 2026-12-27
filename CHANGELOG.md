@@ -5,6 +5,28 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.8] — 2026-12-27
+
+### Adicionado
+- **Backup cifrado no GitHub.** Em Configurações → Backup, o Colmeia guarda
+  uma cópia de tudo — a pasta de dados do app (agentes, rotinas, custos,
+  anexos) e as conversas do Claude Code (`~/.claude/projects`) — num
+  repositório **privado** seu no GitHub. Cada arquivo vai **comprimido e
+  cifrado** com uma chave de backup (age); a chave fica guardada cifrada com a
+  **sua senha**. Sem a senha, o conteúdo dos arquivos não pode ser lido (o repositório é privado).
+- **Configuração em um passo.** Você informa o nome do repositório, um token
+  do GitHub e a senha de cifra; o Colmeia cria o repositório privado (e recusa
+  se não for privado), guarda token e senha no cofre do sistema (Credential
+  Manager, protegido pelo seu login do Windows) e faz o primeiro envio.
+- **Automático e manual.** Um backup roda sozinho todo dia às **23h59** (dá
+  para desligar; roda também quando o PC voltar, se perdeu o horário) e há o
+  botão **Fazer backup agora**. Só os arquivos que mudaram são reenviados.
+- **Trocar a senha** recifra só a chave, não os dados — rápido e sem perder o
+  que já está no backup.
+- **Restaurar em outro PC.** **Restaurar neste PC** baixa o repositório e,
+  com a sua senha, decifra e grava os arquivos de volta em seus lugares (sem
+  deixar o token salvo no disco).
+
 ## [0.12.7] — 2026-12-27
 
 ### Adicionado e mudado

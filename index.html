@@ -176,6 +176,12 @@
             <option value="90">A cada 1 h 30 de uso</option>
           </select>
         </div>
+        <h2>Backup</h2>
+        <p class="set-note">Uma cópia cifrada de tudo (agentes, rotinas, custos e as conversas) num repositório privado seu no GitHub. Só a sua senha abre.</p>
+        <div class="set-row">
+          <span class="set-path" id="backup-status">verificando…</span>
+          <button type="button" class="btn" id="backup-open">Backup…</button>
+        </div>
         <h2>Ajuda</h2>
         <div class="set-row">
           <span class="set-path">Primeiros passos e um passeio pela tela.</span>
@@ -188,6 +194,14 @@
           <button type="button" class="btn" id="about-btn">Licenças</button>
         </div>
         <button type="submit" class="btn">Fechar</button>
+      </form>
+    </dialog>
+
+    <dialog class="about backup" id="backup" aria-labelledby="backup-title">
+      <form method="dialog">
+        <h1 id="backup-title">Backup</h1>
+        <div id="backup-body"></div>
+        <button type="submit" class="btn" id="backup-close">Fechar</button>
       </form>
     </dialog>
 

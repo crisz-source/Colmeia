@@ -60,6 +60,23 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 | Com agentes trabalhando ou esperando, "Atualizar agora" pede confirmação | `update_now` (`lib.rs`) |
 | A sessão é salva antes do instalador fechar o app | `on_before_exit` (`atualizacao.rs`) |
 
+## 5. Backup
+
+| Regra | Onde |
+|---|---|
+| Os dados e o índice (`manifesto.age`) vão cifrados para uma chave de backup (age x25519); a chave secreta fica só em `chave.age`, cifrada com a senha (scrypt). Trocar a senha recifra só a `chave.age`, nunca os dados | `seal_dest`, `seal_senha`, `trocar_senha` (`backup.rs`) |
+| Cifrar (backup diário/agora) usa só a chave pública da config: não precisa da senha. A senha só abre a chave na restauração e na troca de senha | `rodar`, `backup_agora`, `restaurar` (`backup.rs`) |
+| Se a chave de backup muda (reconfiguração), tudo é recifrado do zero; a configuração começa com o `backup-repo` local limpo, para não misturar dados de chaves diferentes | `rodar` (comparação `destinatario`), `configurar_github`, `restaurar` (`backup.rs`) |
+| O repositório é sempre privado: ao criar, `private:true`; se já existir, recusa se não for privado — inclusive ao restaurar. Configurar sobre um repo que já tem `chave.age` é recusado (mande restaurar) | `criar_repo`, `exige_privado`, `configurar_github`, `restaurar` (`backup.rs`) |
+| O token do GitHub nunca é gravado num remote nem no `.git/config`: entra só na URL passada a `git push`/`fetch`/`ls-remote`, e é mascarado nas mensagens de erro | `url_token`, `puxar`, `enviar_github`, `mascara` (`backup.rs`) |
+| Os `.age` são binários: `core.autocrlf=false` e `.gitattributes` `* -text` no repo local, para o Git do Windows não trocar LF por CRLF e corromper arquivos pequenos | `preparar_repo` (`backup.rs`) |
+| O `manifesto.json` (estado de incremento, em texto puro) fica só local (no `.gitignore`); o que vai ao GitHub é o `manifesto.age`, cifrado | `preparar_repo`, `rodar`, `restaurar` (`backup.rs`) |
+| Só sai do backup o arquivo que realmente sumiu da origem; um arquivo em uso (ilegível agora) fica com a versão anterior | `coletar`, `fonte_existe`, `rodar` (`backup.rs`) |
+| O diário só fica "ligado" com a tarefa de verdade criada: `configurar_github` agenda depois do primeiro envio dar certo; `restaurar` liga o diário neste PC (e, se o agendamento falhar, grava `ativo=false` com o aviso) | `configurar_github`, `restaurar`, `agendar` (`backup.rs`) |
+| Trocar a senha é atômico: se o push falhar, a `chave.age` e o commit voltam ao estado anterior, e a senha antiga continua valendo | `trocar_senha` (`backup.rs`) |
+| A tarefa das 23h59 roda quando o PC voltar se perdeu o horário (`StartWhenAvailable`) e também na bateria | `task_xml`, `agendar` (`backup.rs`) |
+| A restauração nunca grava fora da base (`..`/`.` descartados); o `backup.json`, `run*`, `backup-repo` e `.tmp` ficam de fora do backup | `junta`, `pular` (`backup.rs`) |
+
 ---
 
 ## Como mudar uma regra

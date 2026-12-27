@@ -9,6 +9,8 @@ fn main() {
         Some("mcp") => std::process::exit(colmeia_lib::mcp_main()),
         // Uma rotina rodando sozinha (chamada pelo Agendador ou por "Rodar agora").
         Some("rotina") => std::process::exit(colmeia_lib::rotina_main(&std::env::args().skip(2).collect::<Vec<_>>())),
+        // Backup diário das 23h59 (chamado pelo Agendador do Windows).
+        Some("backup") => std::process::exit(colmeia_lib::backup_main()),
         Some("--version") => println!("colmeia {}", env!("CARGO_PKG_VERSION")),
         _ => colmeia_lib::run(),
     }

@@ -4,6 +4,7 @@ mod app;
 mod chat;
 mod atualizacao;
 mod aprender;
+mod backup;
 mod boas_vindas;
 mod connect;
 mod control;
@@ -40,6 +41,7 @@ use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, W
 
 use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
 
+pub use backup::backup_main;
 pub use hook_cli::run as hook_main;
 pub use mcp::run as mcp_main;
 pub use rotinas::run_main as rotina_main;
@@ -371,6 +373,55 @@ fn set_window_mode(app: AppHandle, mode: String) -> Result<(), String> {
         janela::apply(&w, &mode);
     }
     Ok(())
+}
+
+/// Estado do backup (para a tela de Configurações).
+#[tauri::command]
+fn backup_status() -> backup::BackupCfg {
+    backup::ler_cfg()
+}
+
+/// Configuração inicial do backup no GitHub: cria o repo, guarda os segredos
+/// e faz o primeiro envio.
+#[tauri::command]
+async fn backup_setup_github(repo: String, token: String, senha: String) -> Result<backup::Resultado, String> {
+    tauri::async_runtime::spawn_blocking(move || backup::configurar_github(&repo, &token, &senha))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// "Backup agora": usa os segredos já guardados.
+#[tauri::command]
+async fn backup_now() -> Result<backup::Resultado, String> {
+    tauri::async_runtime::spawn_blocking(backup::backup_agora).await.map_err(|e| e.to_string())?
+}
+
+/// Liga/desliga o backup diário das 23h59.
+#[tauri::command]
+fn backup_set_enabled(ativo: bool) -> Result<(), String> {
+    backup::definir_ativo(ativo)
+}
+
+/// Troca a senha de cifra do backup (recifra só a chave, não os dados).
+#[tauri::command]
+async fn backup_change_password(antiga: String, nova: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || backup::trocar_senha(&antiga, &nova))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Desconecta o backup (apaga os segredos locais; não mexe no GitHub).
+#[tauri::command]
+fn backup_disconnect() -> Result<(), String> {
+    backup::desconectar()
+}
+
+/// Restaura o backup neste PC a partir do repositório.
+#[tauri::command]
+async fn backup_restore(repo: String, token: String, senha: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || backup::restaurar(&repo, &token, &senha))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Liga a saída do painel a esta janela e devolve o histórico (bytes crus).
@@ -1169,6 +1220,13 @@ pub fn run() {
             set_agents_dir,
             window_mode,
             set_window_mode,
+            backup_status,
+            backup_setup_github,
+            backup_now,
+            backup_set_enabled,
+            backup_change_password,
+            backup_disconnect,
+            backup_restore,
             update_check,
             update_later,
             update_now,

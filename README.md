@@ -109,6 +109,7 @@ no fim, ajuda a criar o seu.
 - **Exportar** a conversa em Markdown, ou continuar no terminal
 - **Lembrete de pausa** depois de muito tempo seguido
 - **Aviso de versão nova** na barra; você escolhe quando atualizar, com instalador assinado
+- **Backup cifrado no GitHub:** um repositório privado seu guarda tudo (agentes, rotinas, custos e as conversas), cifrado com a sua senha; roda sozinho às 23h59 e volta inteiro em outro PC
 
 ![Tema mel](docs/img/tema-mel.png)
 

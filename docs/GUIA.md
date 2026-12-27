@@ -269,7 +269,7 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
     fica salvo e volta ao abrir, inclusive depois de atualizar),
     *Notificações* (ligar ou não cada aviso), *Bem-estar* (lembrete de pausa
     depois de 30, 50 ou 90 minutos de uso ativo; cinco minutos parado contam
-    como pausa) e *Ajuda* (boas-vindas e tour).
+    como pausa), *Backup* (ver abaixo) e *Ajuda* (boas-vindas e tour).
 13. **Rotinas** (barra esquerda, Windows): **Nova rotina** → nome, agente,
     o pedido de cada rodada, a pasta, os horários, os dias (nenhum marcado =
     todo dia) e o modelo (Haiku sai mais barato). Ao salvar, o Colmeia cria
@@ -596,6 +596,37 @@ o Colmeia grava `relatorio-completo_DD-MM-AAAA.html` na pasta dos agentes:
 - **Nome do arquivo:** usa hífens (`28-10-2026`) porque o Windows não aceita
   barra em nome de arquivo. Gerado de novo no mesmo dia, vira `_2`, `_3`, sem
   sobrescrever.
+
+---
+
+## Backup
+
+Em **Configurações → Backup**, o Colmeia guarda uma cópia de tudo num
+repositório **privado** seu no GitHub: a pasta de dados do app (agentes,
+rotinas, custos, anexos) e as conversas do Claude Code
+(`~/.claude/projects`). Cada arquivo é comprimido e **cifrado** (formato age)
+antes de sair do seu PC, com uma chave de backup que fica guardada cifrada
+pela **sua senha**; sem a senha, o conteúdo dos arquivos não pode ser lido. O repositório é privado.
+
+Configurar (uma vez): informe o **nome do repositório**, um **token do
+GitHub** (com o escopo `repo`) e a **senha de cifra**. O Colmeia cria o
+repositório privado (e recusa se não for privado), guarda token e senha no
+cofre do sistema (Credential Manager do Windows, protegido pelo seu login) e
+faz o primeiro envio.
+
+Depois:
+
+- **Backup diário às 23h59**: roda sozinho (dá para desligar no mesmo lugar) e
+  também quando o PC voltar, se perdeu o horário. Só os arquivos que mudaram
+  são enviados.
+- **Fazer backup agora**: envia na hora.
+- **Trocar a senha de cifra**: recifra só a chave (não os dados), então é
+  rápido e não perde o backup que já existe.
+- **Restaurar neste PC**: em outro computador, informe o repositório, o token
+  e a senha; o Colmeia baixa tudo, decifra e grava os arquivos de volta.
+
+> Guarde bem a senha de cifra: ela não fica no GitHub e, sem ela, o backup
+> não pode ser restaurado.
 
 ---
 

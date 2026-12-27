@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.8": {
+    items: ["Backup cifrado no GitHub: em Configurações › Backup, um repositório privado seu guarda tudo — agentes, rotinas, custos e as conversas. Cada arquivo vai comprimido e cifrado; a chave fica guardada com a sua senha, e sem ela ninguém abre.", "Um clique para configurar: você dá o nome do repositório e um token, escolhe a senha, e o Colmeia cria o repositório privado e faz o primeiro envio.", "Backup sozinho todo dia às 23h59 (dá para desligar) e o botão \u201cFazer backup agora\u201d quando quiser. Só o que mudou é reenviado.", "Dá para trocar a senha quando quiser (recifra só a chave, rápido) e, ao trocar de PC, \u201cRestaurar neste PC\u201d traz tudo de volta com a sua senha."],
+    stops: [{ target: ["#backup-open", "#settings"], title: "Backup cifrado", text: "Aqui você liga o backup no GitHub: um repositório privado seu, cifrado com a sua senha. Roda sozinho às 23h59 e volta inteiro quando você trocar de PC." }],
+  },
   "0.12.7": {
     items: ["Modo de janela nas Configurações: Janela, Maximizada, Tela cheia ou Sem borda. A escolha fica salva e volta ao abrir, até depois de atualizar.", "Histórico como no Claude Code: as favoritas no topo e uma lista Recentes que recolhe, no lugar das pastas por data.", "Sem os limites de quantidade: some o corte de 400 mensagens por conversa e o de 200 conversas na lista (saídas de ferramenta muito longas e imagens acima do teto de memória seguem resumidas)."],
     stops: [{ target: ["#window-mode-select", "#settings"], title: "Modo de janela", text: "Escolha aqui como o Colmeia abre: janela, maximizada, tela cheia ou sem borda. Ele lembra a sua escolha, inclusive depois de atualizar." }],

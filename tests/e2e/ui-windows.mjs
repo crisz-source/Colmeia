@@ -1490,6 +1490,20 @@ try {
     return `maximizada → lixo recusado (${recusa.erro.slice(0, 32)}) → sem-borda → cheia preenche (${cheia.ih}/${cheia.sh}) → janela`;
   });
 
+  await check("backup: sem configurar, a tela abre no formulário do GitHub", async () => {
+    const st = await invokeAsync("backup_status", {});
+    // Fecha qualquer diálogo aberto e abre Configurações › Backup.
+    await js("document.querySelectorAll('dialog[open]').forEach((d) => d.close()); return 1");
+    await click("#settings-btn");
+    await until("status do backup", () => js("const t = document.querySelector('#backup-status').textContent; return t && t !== 'verificando…' ? t : null"));
+    await click("#backup-open");
+    const form = await until("formulário", () => js("const d = document.querySelector('#backup'); if (!d || !d.open) return null; const n = d.querySelectorAll('.bk-input').length; const btn = [...d.querySelectorAll('button')].some((b) => /Criar e fazer/.test(b.textContent)); return { n, btn, status: document.querySelector('#backup-status').textContent }; "));
+    await js("document.querySelector('#backup').close(); document.querySelector('#settings').close(); return 1");
+    // Não configurado de início; o formulário tem os quatro campos e o botão de criar.
+    if (st?.ok?.configurado !== false || form.n < 4 || !form.btn || !/não configurado/.test(form.status)) throw new Error(JSON.stringify({ st, form }));
+    return `não configurado → formulário com ${form.n} campos e botão de criar`;
+  });
+
   await check("versão nova: só pinta a barra de amarelo; o aviso abre no clique e nada atualiza sozinho", async () => {
     writeFileSync(join(TMP, "fake-update.txt"), "9.9.9");
     // A primeira procura roda 5 s depois de abrir: recarrega para ela achar a 9.9.9 sozinha.

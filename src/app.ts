@@ -6,6 +6,7 @@ import { prefs } from "./prefs";
 import { openTeach, wireTeach } from "./ensinar";
 import { askSensitive, findSensitive, redact } from "./sensiveis";
 import { openCosts, wireCosts } from "./custos";
+import { wireBackup } from "./backup";
 import { wireRoutines } from "./rotinas";
 import { openEditor, wireEditor } from "./editor";
 import { invoke } from "@tauri-apps/api/core";
@@ -1738,6 +1739,7 @@ export async function runMain(): Promise<void> {
   wireHelp();
   wireHive();
   wireCosts();
+  wireBackup(say);
   wireRoutines({
     agents: () => state.agents,
     cwd: () => state.cwd,
