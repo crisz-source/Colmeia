@@ -567,7 +567,9 @@ try {
     const cards = await js("return [...document.querySelectorAll('#attachments .file-name')].map(x => x.textContent)");
     await shot("45-anexos-na-caixa");
     await typeAndSend("leia os anexos\uE007");
-    const reply = await until("resposta com caminhos", async () => { const r = (await lastReply()) ?? ""; return r.includes("Arquivos anexados") ? r : null; });
+    // A resposta simulada ecoa o texto em markdown: no CI a pasta temporária
+    // tem nome curto (RUNNER~1) e o par de "~" vira riscado; desfaz.
+    const reply = await until("resposta com caminhos", async () => { const r = (await lastReply()) ?? ""; return r.includes("Arquivos anexados") ? r.replace(/<\/?del>/g, "~") : null; });
     const paths = [...reply.matchAll(/"([^"]+?\.(?:txt|zip))"/g)].map((m) => m[1]);
     const okDisk = paths.length === 2 && paths.every((p) => existsSync(p) && p.includes("anexos")) && readFileSync(paths[0], "utf8") === "linha 1\nlinha 2";
     const b = await js("const b = [...document.querySelectorAll('#chat-log .msg-user')].pop(); return { texto: b.textContent, nomes: [...b.querySelectorAll('.file-name')].map(x => x.textContent), bandeja: document.querySelectorAll('#attachments .attach').length }");
