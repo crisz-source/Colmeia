@@ -321,7 +321,7 @@ const CREATE: Stop = {
 };
 
 /** Abelha desenhada (asas batem pelo CSS). */
-const BEE = `<svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
+export const BEE = `<svg viewBox="0 0 64 64" width="44" height="44" aria-hidden="true">
   <ellipse class="bee-wing bee-wing-l" cx="24" cy="20" rx="11" ry="7" />
   <ellipse class="bee-wing bee-wing-r" cx="40" cy="20" rx="11" ry="7" />
   <ellipse class="bee-body" cx="32" cy="38" rx="14" ry="17" />

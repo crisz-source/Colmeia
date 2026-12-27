@@ -1372,7 +1372,7 @@ try {
     return readdirSync(pasta).join(", ");
   });
 
-  await check("barra: arrastar a borda muda a largura (guardada); duplo clique volta; histórico só com o nome", async () => {
+  await check("barra: arrastar a borda muda a largura (guardada); duplo clique volta; histórico com o nome do agente", async () => {
     const antes = await js("return document.querySelector('#sidebar-left').getBoundingClientRect().width");
     const alca = await find("#side-resize");
     await wd("POST", s("/actions"), { actions: [{ type: "pointer", id: "m", parameters: { pointerType: "mouse" }, actions: [
@@ -1390,21 +1390,37 @@ try {
     ] }] });
     await js("document.querySelector('#side-resize').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return 1");
     const volta = await until("padrão", () => js("const w = document.querySelector('#sidebar-left').getBoundingClientRect().width; return Math.abs(w - " + antes + ") < 2 ? w : null"));
-    const item = await js("const l = document.querySelector('#history .hist'); return l ? { agente: getComputedStyle(l.querySelector('.hist-agent')).display, hora: getComputedStyle(l.querySelector('.hist-when')).display, nome: l.querySelector('.hist-title').textContent } : null");
-    if (!depois.salvo || item?.agente !== "none" || item?.hora !== "none") throw new Error(JSON.stringify({ depois, item }));
-    return `${Math.round(antes)} px → ${Math.round(depois.w)} px (guardado ${Math.round(Number(depois.salvo))}) → duplo clique ${Math.round(volta)} px; histórico mostra só "${item.nome}"`;
+    // Histórico: o nome do agente; a conversa renomeada mostra o nome dado.
+    const item = await js(`const vis = (e) => getComputedStyle(e).display !== 'none';
+      const ls = [...document.querySelectorAll('#history .hist')];
+      const comum = ls.find(l => !l.classList.contains('renamed') && l.querySelector('.hist-title').textContent === 'Audite os namespaces de HML');
+      const ren = ls.find(l => l.classList.contains('renamed'));
+      return { comum: comum && [...comum.querySelectorAll('.hist-agent, .hist-title, .hist-when')].filter(vis).map(e => e.className + '=' + e.textContent),
+               ren: ren && [...ren.querySelectorAll('.hist-agent, .hist-title, .hist-when')].filter(vis).map(e => e.textContent) }`);
+    if (!depois.salvo || item.comum?.length !== 1 || !/^hist-agent=k8s-auditor$/.test(item.comum[0]) || item.ren?.length !== 1 || item.ren[0] !== "Conversa importante") throw new Error(JSON.stringify({ depois, item }));
+    await shot("47-historico-agente");
+    return `${Math.round(antes)} px → ${Math.round(depois.w)} px (guardado ${Math.round(Number(depois.salvo))}) → duplo clique ${Math.round(volta)} px; histórico mostra "${item.comum[0].split("=")[1]}" e a renomeada "${item.ren[0]}"`;
   });
 
-  await check("versão nova: a barra fica amarela com 'Nova versão disponível' sem clicar em nada", async () => {
+  await check("versão nova: só pinta a barra de amarelo; o aviso abre no clique e nada atualiza sozinho", async () => {
     writeFileSync(join(TMP, "fake-update.txt"), "9.9.9");
-    // A procura automática roda de 5 em 5 min; aqui ela é chamada como faria o relógio.
-    await js("document.querySelector('#version-btn').click(); return 1");
-    const r = await until("selo", () => js("const b = document.querySelector('#version-badge'); const i = document.querySelector('#version-btn'); return !b.hidden ? { cortado: b.scrollWidth > b.clientWidth + 1, selo: b.textContent, cor: getComputedStyle(i).color, acento: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), estado: i.dataset.update } : null"));
+    // A primeira procura roda 5 s depois de abrir: recarrega para ela achar a 9.9.9 sozinha.
+    await js("location.reload(); return 1");
+    const r = await until("selo", () => js("const b = document.querySelector('#version-badge'); const i = document.querySelector('#version-btn'); return b && !b.hidden ? { cortado: b.scrollWidth > b.clientWidth + 1, selo: b.textContent, cor: getComputedStyle(i).color, estado: i.dataset.update } : null"), 30000);
     if (r.selo !== "Nova versão disponível" || r.estado !== "true" || r.cortado) throw new Error(JSON.stringify(r));
+    await sleep(2500);
+    if (await js("return document.querySelector('#update').open")) throw new Error("o aviso abriu sozinho");
     await shot("42-versao-nova");
-    if (await js("return document.querySelector('#update').open")) await click("#update-later");
+    await click("#version-btn");
+    const d = await until("aviso", () => js("const d = document.querySelector('#update'); return d.open ? { agora: document.querySelector('#update-now').textContent, depois: document.querySelector('#update-later').textContent } : null"));
+    await sleep(2000);
+    const still = await js("return { aberto: document.querySelector('#update').open, botao: document.querySelector('#update-now').textContent }");
+    if (d.agora !== "Atualizar agora" || !still.aberto || still.botao !== "Atualizar agora") throw new Error(JSON.stringify({ d, still }));
+    await click("#update-later");
+    const after = await js("return { aberto: document.querySelector('#update').open, selo: !document.querySelector('#version-badge').hidden }");
+    if (after.aberto || !after.selo) throw new Error(JSON.stringify(after));
     rmSync(join(TMP, "fake-update.txt"));
-    return `selo "${r.selo}", texto na cor ${r.cor} (acento ${r.acento})`;
+    return `selo "${r.selo}" (cor ${r.cor}); aviso só no clique, com "${d.agora}" e "${d.depois}"; depois de adiar o selo continua`;
   });
 
   await check("Custos › Uso do plano: sessão e semana como no claude.ai", async () => {

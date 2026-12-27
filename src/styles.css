@@ -472,23 +472,12 @@ body.resizing-side {
   cursor: pointer;
 }
 
-.hist-agent {
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  font-weight: 550;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Como no Claude: a lista mostra só o nome da conversa. O agente e a hora
-   continuam na dica (title) e nos elementos, escondidos. */
+/* A lista mostra o nome do agente ("Claude" sem agente). Conversa
+   renomeada mostra o nome dado. O começo da conversa, o agente, a pasta e
+   a data ficam na dica (title). */
 .hist-agent,
-.hist-when {
-  display: none !important;
-}
-
-.hist-title {
+.hist.renamed .hist-title {
+  display: block;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -496,6 +485,16 @@ body.resizing-side {
   font-size: 13.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hist-title,
+.hist.renamed .hist-agent,
+.hist-when {
+  display: none !important;
+}
+
+.hist.renamed .hist-title {
+  display: block !important;
 }
 
 .hist-when {
@@ -2998,21 +2997,49 @@ body.popout {
   padding-bottom: 18px;
 }
 
+/* Cara do Colmeia: trilho cor de mel escuro, barra laranja e a abelha na
+   ponta do que já foi usado. */
 .use-bar {
   position: relative;
-  height: 9px;
+  height: 10px;
   border-radius: 999px;
-  background: #1c2a40;
-}
-
-[data-theme="light"] .use-bar {
-  background: #dbe4f0;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .use-fill {
   height: 100%;
   border-radius: 999px;
-  background: #3b82f6;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, #ffd76a), var(--accent));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.use-bee {
+  position: absolute;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -58%);
+  pointer-events: none;
+  animation: use-bee 1.6s ease-in-out infinite alternate;
+}
+
+.use-bee svg {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+
+@keyframes use-bee {
+  to {
+    transform: translate(-50%, -72%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .use-bee,
+  .use-bee .bee-wing {
+    animation: none;
+  }
 }
 
 .use-fill[data-level="high"] {

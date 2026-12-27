@@ -51,3 +51,24 @@
   "anexo: .txt e .zip viram cartões..." (solta `notas.txt` e `../../fora.zip`,
   confere os cartões, o caminho na mensagem, o arquivo no disco com o mesmo
   conteúdo e o nome limpo).
+
+## 0.12.5 (2026-12-27)
+
+- Pedido: "não quero que atualize de forma automática; só a letra amarela
+  com 'Nova versão disponível', e no clique a opção de atualizar agora ou
+  depois". Tirados `startCountdown` e a abertura do aviso pela procura; a
+  procura de 5 em 5 min só chama `paintVersion`. O aviso abre em
+  `versionClick`. Teste E2E: recarrega com versão falsa 9.9.9, confere o
+  selo, que o aviso não abriu sozinho em 2,5 s, que o clique abre com os
+  dois botões e nada dispara em 2 s, e que depois de adiar o selo continua.
+- Histórico: pedido "aqui é para aparecer o nome do agente, e não o
+  conteúdo da conversa". `.hist-agent` visível, `.hist-title` só em
+  conversa renomeada (`.hist.renamed`). Primeira tentativa escondia a
+  renomeada: a regra `display: none !important` do título vencia; corrigido
+  com `!important` na regra da renomeada (E2E pegou).
+- Uso do plano com a cara do Colmeia: barra laranja (degradê de mel), trilho
+  cor de mel e a abelha do tour (`BEE`, exportada de tour.ts) na ponta do
+  uso, 34 px. Conferido no print 43-uso-do-plano.
+- Notas da release: tag anotada com a seção do CHANGELOG (o workflow usa
+  `--notes-from-tag`; tag leve trazia a mensagem do último commit).
+- Testes: Rust 82/82, E2E Windows 71/71.

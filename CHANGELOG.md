@@ -5,6 +5,22 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.5] — 2026-12-27
+
+### Mudado
+- **Nada atualiza sozinho.** Quando sai versão nova, o item da versão na
+  barra só fica amarelo com o selo "Nova versão disponível". O aviso com
+  **Atualizar agora** e **Atualizar depois** abre quando você clica nele.
+  "Atualizar depois" fecha o aviso e o selo continua amarelo. A procura
+  segue de 5 em 5 minutos.
+- **Histórico mostra o nome do agente** (ou "Claude", sem agente), no lugar
+  do começo da conversa. Conversa renomeada mostra o nome que você deu. O
+  começo da conversa, a pasta e a data aparecem ao passar o mouse.
+- **Uso do plano com a cara do Colmeia:** barra laranja e uma abelha voando
+  na ponta do que já foi usado.
+- **Notas da atualização** vêm do changelog da versão, não da mensagem do
+  último commit.
+
 ## [0.12.4] — 2026-12-26
 
 ### Adicionado

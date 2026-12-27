@@ -1259,7 +1259,7 @@ function historyRow(h: HistoryEntry): HTMLElement {
   const view = h.pane != null ? workspace.view(h.pane) : undefined;
   const thread = chat.bySession(h.session);
   const li = document.createElement("li");
-  li.className = "hist" + (view || thread ? " open" : "") + (thread && thread === chat.active ? " current" : "") + (h.pinned ? " pinned" : "");
+  li.className = "hist" + (view || thread ? " open" : "") + (thread && thread === chat.active ? " current" : "") + (h.pinned ? " pinned" : "") + (h.renamed ? " renamed" : "");
   li.dataset.session = h.session;
   li.innerHTML = `
     <button type="button" class="hist-pick"><span class="hist-agent"></span><span class="hist-title"></span><span class="hist-when"></span><span class="badge" aria-hidden="true"></span></button>
@@ -1493,11 +1493,10 @@ function wireAbout(): void {
 }
 
 // --- Atualização -----------------------------------------------------
-// Procura de 5 em 5 minutos: versão nova aparece na barra logo depois do build.
+// Procura de 5 em 5 minutos. Versão nova só pinta o item da barra de amarelo
+// com "Nova versão disponível"; o aviso com Atualizar agora/depois abre
+// quando o usuário clica nele. Nada atualiza sozinho.
 const UPDATE_EVERY_MS = 5 * 60 * 1000;
-/** Segundos de aviso antes de a atualização começar sozinha (0: na hora). */
-const UPDATE_COUNTDOWN_S = 0;
-let countdownTimer = 0;
 let updateTimer: number | undefined;
 let updateError = "";
 
@@ -1511,16 +1510,15 @@ function scheduleUpdate(ms: number): void {
   updateTimer = window.setTimeout(() => void checkUpdate(), Math.max(1000, ms));
 }
 
-// Consulta a release mais nova; com versão nova, mostra o aviso. Adiado,
-// volta a consultar quando o adiamento acaba.
+// Consulta a release mais nova e pinta o item da versão. Adiado, volta a
+// consultar quando o adiamento acaba (o selo continua amarelo).
 async function checkUpdate(): Promise<UpdateCheck | null> {
   let next = UPDATE_EVERY_MS;
   let r: UpdateCheck | null = null;
   try {
     r = await invoke<UpdateCheck>("update_check");
     updateError = "";
-    if (r.state === "available") showUpdate(r.version, r.current, !!r.auto);
-    else closeUpdate();
+    if (r.state === "none") closeUpdate();
     if (r.state === "snoozed") next = r.until * 1000 - Date.now();
     paintVersion(r.state === "none" ? null : (r.version ?? null), r.state === "none" ? null : (r.current ?? null));
   } catch (e) {
@@ -1572,7 +1570,7 @@ function closeUpdate(): void {
 // Painel no canto superior esquerdo, sem bloquear o app (show, não
 // showModal). Não abre de novo se já estiver aberto: a consulta de 30 em 30
 // min acharia a mesma versão.
-function showUpdate(version: string, current: string, auto = false): void {
+function showUpdate(version: string, current: string): void {
   const dialog = $<HTMLDialogElement>("#update");
   if (dialog.open) return;
   $("#update-title").textContent = `Nova versão do Colmeia: ${version}`;
@@ -1581,37 +1579,6 @@ function showUpdate(version: string, current: string, auto = false): void {
   $<HTMLButtonElement>("#update-now").disabled = false;
   dialog.dataset.force = "";
   dialog.show();
-  if (auto) startCountdown(current);
-}
-
-/** Conversa do chat em andamento: atualizar agora a cortaria. */
-const chatBusy = () => chat.all().some((t) => t.state === "starting" || t.state === "working" || t.state === "needs_you");
-
-/** Começa sozinho depois de alguns segundos de aviso. Com conversa em
- * andamento, espera ela acabar (confere de novo a cada 20 s). */
-function startCountdown(current: string): void {
-  window.clearInterval(countdownTimer);
-  let left = UPDATE_COUNTDOWN_S;
-  const sub = $("#update-sub");
-  const tick = () => {
-    const dialog = $<HTMLDialogElement>("#update");
-    if (!dialog.open || dialog.dataset.force === "1") return window.clearInterval(countdownTimer);
-    if (chatBusy()) {
-      sub.textContent = `Você está na ${current}. A atualização começa sozinha quando a conversa em andamento terminar.`;
-      left = UPDATE_COUNTDOWN_S;
-      return;
-    }
-    if (left <= 0) {
-      window.clearInterval(countdownTimer);
-      sub.textContent = `Atualizando da ${current}: o Colmeia fecha, instala e abre de novo, com a sessão salva.`;
-      $<HTMLButtonElement>("#update-now").click();
-      return;
-    }
-    sub.textContent = `Você está na ${current}. Atualizando sozinho em ${left} s: o Colmeia fecha, instala e abre de novo, com a sessão salva.`;
-    left--;
-  };
-  tick();
-  countdownTimer = window.setInterval(tick, 1000);
 }
 
 function wireUpdate(): void {
@@ -1647,7 +1614,6 @@ function wireUpdate(): void {
     }
   });
   const later = async () => {
-    window.clearInterval(countdownTimer);
     closeUpdate();
     try {
       const until = await invoke<number>("update_later");

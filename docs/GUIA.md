@@ -44,8 +44,10 @@ Além disso:
 - **Sessão salva:** layout e painéis são salvos sozinhos. Ao reabrir, o
   Claude retoma a conversa (`--resume`) e o shell volta com a tela de antes.
 - **Várias janelas:** abra o Colmeia de novo para ter "Colmeia 2", "Colmeia 3".
-- **Atualização automática:** aviso no canto superior esquerdo quando sai
-  versão nova, com instalador assinado.
+- **Aviso de versão nova:** o item da versão (acima de Custos) fica amarelo
+  com "Nova versão disponível". Clique nele para escolher **Atualizar agora**
+  (instalador assinado; o Colmeia fecha, instala e abre de novo) ou
+  **Atualizar depois**. Nada atualiza sozinho.
 - **Tudo local:** os terminais, os agentes e os relatórios ficam na sua
   máquina. O Colmeia em si só fala com o GitHub, para procurar atualização
   (o Claude Code de cada painel fala com a Anthropic, como sempre).
@@ -157,7 +159,8 @@ janela fica em ~60 MB e 0,2% de CPU, cada agente `claude` em 340 a 500 MB.
    [Releases](https://github.com/crisz-source/Colmeia/releases) e rode. O
    Windows avisa "Editor desconhecido": **Mais informações → Executar assim
    mesmo**.
-3. A atualização automática funciona sozinha, sem login no GitHub.
+3. A procura de versão nova funciona sozinha, sem login no GitHub; você
+   escolhe quando atualizar.
 
 ---
 

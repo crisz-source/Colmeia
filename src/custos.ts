@@ -3,6 +3,7 @@
 // estimado pelo preço da API que o próprio Claude Code informa.
 import { invoke } from "@tauri-apps/api/core";
 import { formatCost, formatTokens } from "./chat";
+import { BEE } from "./tour";
 
 interface Sum {
   cost: number;
@@ -287,7 +288,11 @@ function usageRow(name: string, reset: string, used: number, nowFrac: number, no
   const pos = `${Math.min(100, Math.max(0, nowFrac * 100))}%`;
   now.style.left = pos;
   label.style.left = pos;
-  bar.append(fill, now);
+  // A abelha voa na ponta do que já foi usado.
+  const bee = el("div", "use-bee");
+  bee.innerHTML = BEE;
+  bee.style.left = `${Math.min(100, used * 100)}%`;
+  bar.append(fill, bee, now);
   mid.append(bar, label);
   row.append(left, mid, el("div", "use-pct", `${Math.round(used * 100)}%`));
   return row;

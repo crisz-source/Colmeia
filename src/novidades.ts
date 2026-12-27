@@ -12,14 +12,16 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.5": {
+    items: ["Histórico com o nome do agente de cada conversa (ou o nome que você deu ao renomear); o começo da conversa aparece ao passar o mouse.", "Você decide quando atualizar: versão nova só deixa o item da versão amarelo com \"Nova versão disponível\". Clique nele para escolher Atualizar agora ou Atualizar depois; nada atualiza sozinho."],
+    stops: [{ target: ["#version-btn"], title: "Você decide quando atualizar", text: "Quando sair uma versão nova, este item fica amarelo com \"Nova versão disponível\". Clique nele e escolha Atualizar agora ou Atualizar depois." }],
+  },
   "0.12.4": {
     items: [
       "Anexe qualquer arquivo no chat: PDF, planilha, .zip, código... pelo clipe, arrastando ou com Ctrl+V. O agente recebe o arquivo e abre antes de responder.",
       "Custos › Uso do plano em tempo real: os números se atualizam sozinhos, sem clicar em Atualizar agora.",
       "Modelo por agente: escolha Haiku, Sonnet ou Opus com o agente selecionado e ele fica guardado nesse agente até você trocar.",
       "Barra lateral mais larga ou mais estreita: arraste a borda dela, como no Claude. Duplo clique volta ao padrão.",
-      "Histórico só com o nome de cada conversa; o agente e a data aparecem ao passar o mouse.",
-      "A atualização começa na hora em que a versão nova aparece, sem contagem (espera só se houver conversa ou agente trabalhando).",
     ],
     stops: [{ target: ["#attach"], title: "Anexe qualquer arquivo", text: "PDF, planilha, .zip, código, até 50 MB cada. Clique aqui, arraste para a conversa ou cole com Ctrl+V; o agente abre o arquivo antes de responder." }, { target: ["#side-resize"], title: "Do tamanho que você quiser", text: "Arraste esta borda para alargar ou estreitar a barra. Duplo clique volta ao padrão." }, { target: ["#model-chip"], title: "Modelo por agente", text: "Com um agente escolhido, o modelo que você marcar aqui fica guardado nele: o e-mail pode ficar no Haiku e o editor de vídeo no Opus, até você trocar." }],
   },
@@ -30,12 +32,12 @@ const NEWS: Record<string, Novidade> = {
     ],
     stops: [
       { target: ["#costs-btn"], title: "Uso do plano", text: "Em Custos, a aba Uso do plano mostra quanto da sessão de 5 horas e da semana você já usou, com a hora em que cada uma reinicia." },
-      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, ela fica amarela aqui com \"Nova versão disponível\" (o Colmeia confere de 5 em 5 minutos) e a atualização começa sozinha, na hora." },
+      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, ela fica amarela aqui com \"Nova versão disponível\" (o Colmeia confere de 5 em 5 minutos). Clique para atualizar agora ou depois." },
     ],
   },
   "0.12.2": {
     items: [
-      "Atualização sozinha: quando sai versão nova, o Colmeia atualiza na hora. Se houver conversa ou agente trabalhando, ele espera terminar.",
+      "A versão do Colmeia aparece na barra, acima de Custos, e avisa quando sai uma nova.",
       "Escolher pasta dos agentes fica logo abaixo de Colmeia ao vivo; a versão do Colmeia fica acima de Custos.",
       "Barra lateral em tela de notebook: rola numa só, sem listas espremidas.",
       "Sem Claude Code no computador? Um botão instala o Claude Code e o Git; depois é só entrar na conta.",
@@ -43,7 +45,7 @@ const NEWS: Record<string, Novidade> = {
       "Excluir agente em Editar agentes, com Desfazer.",
     ],
     stops: [
-      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, aparece aqui e o Colmeia se atualiza sozinho." },
+      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, aparece aqui; clique para atualizar." },
       { target: ["#mine-pick"], title: "Escolher pasta dos agentes", text: "Escolha a pasta onde estão os seus agentes. O Colmeia arruma o formato sozinho, sem apagar nada, e eles aparecem na hora." },
       { target: ["#mine-group"], title: "Agente novo aparece sozinho", text: "Criou, editou ou apagou um agente na pasta? A lista atualiza em até 2 segundos, sem reiniciar." },
       { target: ["#mine-edit"], title: "Excluir agente", text: "Em Editar agentes, abra o agente e use Excluir agente. Ele vai para a lixeira do Colmeia e dá para desfazer." },
