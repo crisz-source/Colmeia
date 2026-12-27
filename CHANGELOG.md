@@ -5,6 +5,31 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.4] — 2026-12-26
+
+### Adicionado
+- **Modelo por agente.** O modelo escolhido na caixa (Padrão, Opus, Sonnet ou
+  Haiku) fica guardado no agente e volta sempre que ele for escolhido, até
+  você trocar de novo. Ex.: e-mail no Haiku e editor-de-video no Opus. O
+  Claude sem agente tem o seu próprio.
+
+- **Largura da barra lateral ajustável**, como no Claude: arraste a borda
+  direita da barra (de 200 a 520 px); a largura fica guardada. Duplo clique
+  na borda volta ao padrão.
+
+### Mudado
+- **Histórico só com o nome da conversa**, como no Claude. O agente, a pasta e
+  a data continuam na dica ao passar o mouse.
+- **A atualização começa na hora.** Ao achar versão nova, o Colmeia já
+  atualiza, sem a contagem de 10 segundos. Com conversa ou agente
+  trabalhando, ele espera terminar.
+
+### Corrigido
+- **Procura de atualização dando "Not Found" durante o build.** A release da
+  tag era criada pelo primeiro job que terminava e virava "a mais nova" antes
+  de ter o `latest.json`. Agora ela nasce como rascunho e só é publicada pelo
+  último job, já com o `latest.json`.
+
 ## [0.12.3] — 2026-12-26
 
 ### Adicionado
