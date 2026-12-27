@@ -24,6 +24,11 @@ causa raiz e testes) fica em `docs/worklog/`.
 - **"Agora" com uma colmeia.** Nas barras de Custos › Uso do plano, o
   traço que marca quanto do período já passou virou uma colmeia apoiada na
   barra, com um traço fino até o ponto exato.
+- **Colmeia ao vivo: dá para ver quem chamou quem.** A linha entre o Claude
+  e o agente que ele chamou (ex.: o QA) passava por baixo dos favos e sumia.
+  Agora ela vai por cima, mais grossa e com contorno, com um ponto em cada
+  ponta e uma abelhinha indo e voltando enquanto o agente trabalha. Os nomes
+  continuam por cima da linha.
 - **Histórico em pastas.** Favoritas, Hoje, Ontem, Últimos 7 dias e Mais
   antigas viram pastas que abrem e fecham com um clique, cada uma com a
   quantidade de conversas. Favoritas e Hoje começam abertas e as outras

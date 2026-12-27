@@ -94,3 +94,16 @@
 - Testes: Rust 84/84; E2E Windows 73/73 (rodada com a colmeia). Rodadas
   seguintes, com o PC em uso, tiveram falhas intermitentes em testes que
   dependem do foco da janela ou de cliques de ponteiro na barra.
+- QA-agent (rodada 1): APROVADO COM RESSALVAS, 0 falhas. Ressalva corrigida:
+  `#rt-resources` tinha `maxlength=600` contra 20×80 aceitos no backend
+  (cortava sem aviso); agora 1700. Ressalvas aceitas: corrida de
+  milissegundos ao trocar trava vencida e PID reaproveitado (já existiam).
+- CI da primeira tag v0.12.6 falhou no E2E "rotinas: criar, rodar agora…":
+  a pílula ainda dizia "Claude" logo depois de fechar o diálogo (servidor
+  mais lento). O teste agora espera a pílula virar o agente. Nenhuma
+  release saiu (rascunho não chegou a ser criado); tag recriada.
+- Colmeia ao vivo (pedido "quero que tenha uma visibilidade melhor" ao ver o
+  QA chamado): o SVG ganhou camadas (formas → linhas → nomes). A linha de
+  delegação vai de centro a centro por cima dos favos, com contorno escuro,
+  pontos nas pontas e abelha em `animateMotion` (sem animação com
+  "reduzir movimento"). Conferido numa prévia renderizada no Edge headless.

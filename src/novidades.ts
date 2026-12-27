@@ -13,7 +13,7 @@ interface Novidade {
 
 const NEWS: Record<string, Novidade> = {
   "0.12.6": {
-    items: ["Rotinas com trava de recursos: diga o que cada rotina usa (conta de e-mail, planilha, pasta) e duas rotinas nunca mexem na mesma coisa ao mesmo tempo; a segunda espera ou fica adiada dizendo quem estava usando.", "Histórico em pastas: Favoritas, Hoje, Ontem, Últimos 7 dias e Mais antigas abrem e fecham com um clique, e o Colmeia lembra quais você deixou abertas."],
+    items: ["Rotinas com trava de recursos: diga o que cada rotina usa (conta de e-mail, planilha, pasta) e duas rotinas nunca mexem na mesma coisa ao mesmo tempo; a segunda espera ou fica adiada dizendo quem estava usando.", "Histórico em pastas: Favoritas, Hoje, Ontem, Últimos 7 dias e Mais antigas abrem e fecham com um clique, e o Colmeia lembra quais você deixou abertas.", "Colmeia ao vivo: quando um Claude chama um agente (como o QA), a linha entre os dois passa por cima dos favos, com uma abelhinha indo e voltando enquanto ele trabalha."],
     stops: [{ target: ["#history .hist-group", "#history"], title: "Histórico em pastas", text: "Cada período é uma pasta: clique no nome para abrir ou fechar. Favoritas e Hoje começam abertas, e o Colmeia lembra o que você escolher." }],
   },
   "0.12.5": {

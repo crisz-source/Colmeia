@@ -84,14 +84,53 @@ export function paintHive(host: HTMLElement, data: HiveData, pick: (agent: strin
   const minY = Math.min(...pts.map((p) => p.y)) - R - 24;
   const maxY = Math.max(...pts.map((p) => p.y)) + R + 24;
   const svg = el("svg", { viewBox: `${minX} ${minY} ${maxX - minX} ${maxY - minY}`, class: "hive-svg", role: "group", "aria-label": "Mapa da colmeia" });
+  // As ligações "pedido por um Claude" vão POR CIMA dos favos (antes ficavam
+  // por baixo e sumiam atrás do favo do meio). Saem da borda do Claude e
+  // chegam na borda do agente, com um ponto em cada ponta e uma abelhinha
+  // indo e voltando enquanto ele trabalha.
+  const shapes = el("g", { class: "hive-shapes" });
+  const labels = el("g", { class: "hive-labels" });
   const lines = el("g", { class: "hive-lines" });
-  svg.append(lines);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const link = (x: number, y: number, st: HiveState) => {
+    const d = Math.hypot(x, y);
+    if (d < 1) return;
+    // De centro a centro, saindo um pouco do meio para não nascer em cima
+    // do nome.
+    const ux = x / d, uy = y / d, gap = 24;
+    const x1 = ux * gap, y1 = uy * gap, x2 = x - ux * gap, y2 = y - uy * gap;
+    const g = el("g", { class: "hive-link", "data-state": st });
+    g.append(el("line", { x1, y1, x2, y2, class: "hive-line-halo" }));
+    g.append(el("line", { x1, y1, x2, y2, class: "hive-line", "data-state": st }));
+    g.append(el("circle", { cx: x1, cy: y1, r: 4, class: "hive-line-end" }));
+    g.append(el("circle", { cx: x2, cy: y2, r: 4, class: "hive-line-end" }));
+    if (st === "working" && !calm) {
+      const bee = el("circle", { r: 5, class: "hive-line-bee" });
+      const mv = el("animateMotion", { dur: "1.8s", repeatCount: "indefinite", path: `M${x1.toFixed(1)},${y1.toFixed(1)} L${x2.toFixed(1)},${y2.toFixed(1)} L${x1.toFixed(1)},${y1.toFixed(1)}` });
+      bee.append(mv);
+      g.append(bee);
+    }
+    lines.append(g);
+  };
   const cell = (x: number, y: number, name: string, sub: string, st: HiveState, title: string, agent: string | null, center = false, extra = "") => {
+    // O favo (forma) fica na camada de baixo; nome, estado e abelha na de
+    // cima. Entre as duas passam as linhas de delegação: elas cruzam os favos
+    // sem cobrir os nomes.
+    const shape = el("g", { class: `hive-shape${center ? " hive-center" : ""}`, "data-state": st });
+    shape.append(el("polygon", { class: "hive-glow", points: hexPoints(x, y, R + 5) }));
+    shape.append(el("polygon", { class: "hive-hex", points: hexPoints(x, y) }));
+    shapes.append(shape);
     const g = el("g", { class: `hive-cell${center ? " hive-center" : ""}`, "data-state": st, tabindex: 0, role: "button", "aria-label": `${name}: ${LABEL[st]}` });
     if (agent) g.setAttribute("data-agent", agent);
     g.append(el("title", {}, title));
-    g.append(el("polygon", { class: "hive-glow", points: hexPoints(x, y, R + 5) }));
-    g.append(el("polygon", { class: "hive-hex", points: hexPoints(x, y) }));
+    shape.append(el("title", {}, title));
+    const hover = (on: boolean) => () => shape.classList.toggle("hover", on);
+    for (const t of [shape, g]) {
+      t.addEventListener("mouseenter", hover(true));
+      t.addEventListener("mouseleave", hover(false));
+    }
+    g.addEventListener("focus", hover(true));
+    g.addEventListener("blur", hover(false));
     g.append(el("text", { x, y: y - 2, class: "hive-name", "text-anchor": "middle" }, fit(name)));
     g.append(el("text", { x, y: y + 15, class: "hive-sub", "text-anchor": "middle" }, sub));
     if (extra) g.append(el("text", { x, y: y + 28, class: "hive-extra", "text-anchor": "middle" }, extra));
@@ -108,21 +147,23 @@ export function paintHive(host: HTMLElement, data: HiveData, pick: (agent: strin
     }
     const go = () => pick(agent);
     g.addEventListener("click", go);
+    shape.addEventListener("click", go);
     g.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Enter" || (e as KeyboardEvent).key === " ") {
         e.preventDefault();
         go();
       }
     });
-    svg.append(g);
+    labels.append(g);
   };
   data.agents.forEach((a, i) => {
     const { x, y } = toXY(cells[i]);
-    if (a.delegated) lines.append(el("line", { x1: 0, y1: 0, x2: x, y2: y, class: "hive-line", "data-state": a.state }));
+    if (a.delegated) link(x, y, a.state);
     const extra = a.open > 1 && a.state !== "off" ? `${a.open} conversas` : "";
     cell(x, y, a.name, LABEL[a.state], a.state, `${a.name}${a.description ? `\n${a.description}` : ""}\n${LABEL[a.state]}${extra ? ` (${extra} abertas)` : ""}${a.delegated ? " (pedido por um Claude)" : ""}`, a.name, false, extra);
   });
   cell(0, 0, "Claude", data.agents.some((a) => a.delegated) ? "coordenando" : data.coordinator === "off" ? "à disposição" : LABEL[data.coordinator], data.agents.some((a) => a.delegated && a.state === "working") ? "working" : data.coordinator, "O Claude que conversa com você e distribui tarefas", null, true);
+  svg.append(shapes, lines, labels);
   host.replaceChildren(svg);
 }
 

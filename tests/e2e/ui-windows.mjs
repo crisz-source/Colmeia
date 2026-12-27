@@ -1310,7 +1310,9 @@ try {
     await shot("37-rotina-execucoes");
     if (!r1.includes("ja-sabia=nao") || !r2.includes("ja-sabia=sim") || r2.includes("<estado>") || r2.includes("Detalhes") || r2.includes("**") || !r2.includes("US$")) throw new Error(JSON.stringify({ r1, r2 }));
     await js("document.querySelector('#rt-runs .rt-run.ok .rt-open').click(); return 1");
-    const aberta = await until("conversa aberta", () => js("return !document.querySelector('#routine').open ? document.querySelector('#pill-name').textContent : null"));
+    // A pílula troca para o agente logo depois de o diálogo fechar: no CI,
+    // mais lento, a primeira leitura ainda dava "Claude". Espera o agente.
+    const aberta = await until("conversa aberta", () => js("const n = document.querySelector('#pill-name').textContent; return !document.querySelector('#routine').open && n === 'k8s-auditor' ? n : null")).catch(() => js("return document.querySelector('#pill-name').textContent"));
     // A conversa abriu com as mensagens da rodada, mas fica fora da barra do
     // Histórico (não tira as conversas do usuário pelo limite).
     const msgs = await until("mensagens", () => js("return document.querySelectorAll('#chat-log .thread .msg-assistant').length || null"));

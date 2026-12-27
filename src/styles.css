@@ -4002,6 +4002,10 @@ body.popout {
   overflow: visible;
 }
 
+.hive-shape {
+  cursor: pointer;
+}
+
 .hive-cell {
   cursor: pointer;
   outline: none;
@@ -4043,22 +4047,22 @@ body.popout {
   pointer-events: none;
 }
 
-.hive-cell[data-state="ready"] .hive-hex {
+.hive-shape[data-state="ready"] .hive-hex {
   fill: color-mix(in srgb, var(--accent) 12%, transparent);
   stroke: var(--accent-line);
 }
 
-.hive-cell[data-state="working"] .hive-hex {
+.hive-shape[data-state="working"] .hive-hex {
   fill: color-mix(in srgb, var(--accent) 40%, transparent);
   stroke: var(--accent);
 }
 
-.hive-cell[data-state="working"] .hive-glow {
+.hive-shape[data-state="working"] .hive-glow {
   stroke: var(--accent);
   animation: hive-pulse 1.6s ease-in-out infinite;
 }
 
-.hive-cell[data-state="needs_you"] .hive-hex {
+.hive-shape[data-state="needs_you"] .hive-hex {
   fill: var(--accent);
   stroke: var(--accent);
 }
@@ -4069,17 +4073,16 @@ body.popout {
   fill: var(--bg);
 }
 
-.hive-cell[data-state="needs_you"] .hive-glow {
+.hive-shape[data-state="needs_you"] .hive-glow {
   stroke: var(--accent);
   animation: hive-pulse 0.9s ease-in-out infinite;
 }
 
-.hive-center .hive-hex {
+.hive-shape.hive-center .hive-hex {
   stroke-width: 2.5;
 }
 
-.hive-cell:hover .hive-hex,
-.hive-cell:focus-visible .hive-hex {
+.hive-shape.hover .hive-hex {
   stroke: var(--text);
 }
 
@@ -4129,13 +4132,42 @@ body.popout {
   }
 }
 
+.hive-lines {
+  pointer-events: none;
+}
+
 .hive-line {
   stroke: var(--accent);
-  stroke-width: 2.5;
-  stroke-dasharray: 6 8;
+  stroke-width: 3.5;
+  stroke-dasharray: 8 7;
   stroke-linecap: round;
-  opacity: 0.8;
   animation: hive-flow 0.9s linear infinite;
+}
+
+/* Contorno escuro por baixo: a linha aparece mesmo cruzando um favo. */
+.hive-line-halo {
+  stroke: var(--bg);
+  stroke-width: 8;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.hive-line-end {
+  fill: var(--accent);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+
+.hive-line-bee {
+  fill: #ffd34d;
+  stroke: #3a2a00;
+  stroke-width: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-line {
+    animation: none;
+  }
 }
 
 .hive-line[data-state="needs_you"] {
