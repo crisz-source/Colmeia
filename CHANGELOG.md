@@ -5,11 +5,29 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
-## [Não publicado] — 0.12.2
+## [0.12.3] — 2026-12-26
+
+### Adicionado
+- **Custos › Uso do plano.** Uma aba nova no painel de Custos com o mesmo
+  desenho de claude.ai › Configurações › Uso: sessão atual (janela de 5 h) e
+  esta semana, com a porcentagem usada, a hora em que reinicia, o marcador
+  "Agora" e uma frase sobre o ritmo ("Dentro do previsto…"). Os números vêm
+  do próprio Claude Code: cada resposta do chat ou de rotina traz um evento
+  `rate_limit_event`, e o Colmeia guarda o último. **Atualizar agora** (e a
+  abertura com dados de mais de 30 min) faz uma pergunta mínima ao Haiku.
+- **Versão nova em destaque.** Assim que a procura acha versão nova,
+  "Colmeia v…" fica amarelo na barra, com o selo **Nova versão disponível**,
+  sem precisar clicar. A procura passa a ser de 5 em 5 minutos.
+
+### Corrigido
+- As novidades de quem pula versões (ex.: 0.12.1 → 0.12.3) mostram tudo o que
+  mudou desde a versão anterior, e o tour não repete a mesma parada.
+
+## [0.12.2] — 2026-12-26
 
 ### Adicionado
 - **Atualização sozinha.** O Colmeia procura versão nova de 2 em 2 minutos
-  (antes, 30). Ao achar, mostra o aviso e começa a atualizar sozinho em
+  (antes, 30; na 0.12.3, de 5 em 5). Ao achar, mostra o aviso e começa a atualizar sozinho em
   10 segundos, com **Atualizar depois** para adiar. Com conversa ou agente
   trabalhando, espera terminar. Só a versão instalada atualiza sozinha; a de
   teste só avisa.
