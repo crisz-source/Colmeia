@@ -88,32 +88,128 @@ pub fn status(exe: &str) -> Value {
         },
     };
     let mcp = crate::connect::status(exe);
-    json!({ "claude": claude, "agents": agents, "mcp": mcp })
+    // No Windows o Claude Code precisa do Git (Git Bash).
+    let git = json!({ "found": find_git().is_some(), "needed": cfg!(windows) });
+    json!({ "claude": claude, "git": git, "agents": agents, "mcp": mcp })
+}
+
+/// Pastas onde o Git for Windows costuma ficar (instalação para todos ou só
+/// para o usuário, pelo winget).
+#[cfg(windows)]
+fn git_roots() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+        if let Some(p) = std::env::var_os(var) {
+            v.push(PathBuf::from(p).join("Git"));
+        }
+    }
+    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        v.push(PathBuf::from(l).join("Programs").join("Git"));
+    }
+    v
+}
+
+/// O Git: no PATH ou numa das pastas de instalação conhecidas. No Windows o
+/// Claude Code precisa do Git Bash (`bin\bash.exe`) que vem com ele.
+pub fn find_git() -> Option<PathBuf> {
+    let path = std::env::var("PATH").ok();
+    if let Ok(p) = colmeia_core::resolve_program("git", path.as_deref(), crate::app::home().as_deref()) {
+        return Some(p);
+    }
+    #[cfg(windows)]
+    {
+        git_roots().into_iter().map(|r| r.join("cmd").join("git.exe")).find(|p| p.is_file())
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Git instalado depois que o app abriu (ou fora do PATH): põe a pasta dele
+/// no PATH deste processo, para o Claude Code aberto pelo Colmeia achar o
+/// Git Bash. Chamado ao abrir e depois de instalar.
+pub fn ensure_git_on_path() {
+    let Some(git) = find_git() else { return };
+    let Some(cmd_dir) = git.parent() else { return };
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    if dirs.iter().any(|d| d == cmd_dir) {
+        return;
+    }
+    dirs.push(cmd_dir.to_path_buf());
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        std::env::set_var("PATH", joined);
+    }
+}
+
+/// Roda um comando escondido e devolve (sucesso, últimas linhas da saída).
+fn run_quiet(program: &str, args: &[&str]) -> Result<(bool, String), String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    crate::app::no_console(&mut cmd);
+    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{program}: {e}"))?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(4)..].join(" / ");
+    Ok((out.status.success(), tail))
+}
+
+/// Instala o Git pelo winget (Windows). Tenta só para o usuário (sem pedir
+/// administrador); se não der, para todos (o Windows pede confirmação).
+#[cfg(windows)]
+fn install_git() -> Result<(), String> {
+    let base = ["install", "--id", "Git.Git", "-e", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
+    let mut last = String::new();
+    for scope in [Some("user"), None] {
+        let mut args: Vec<&str> = base.to_vec();
+        if let Some(sc) = scope {
+            args.extend(["--scope", sc]);
+        }
+        match run_quiet("winget", &args) {
+            Ok((_, tail)) if find_git().is_some() => {
+                let _ = tail;
+                return Ok(());
+            }
+            Ok((_, tail)) => last = tail,
+            Err(e) => return Err(format!("o winget (instalador de programas do Windows) não está disponível ({e}); instale o Git por git-scm.com")),
+        }
+    }
+    Err(format!("o Git não instalou: {last}"))
 }
 
 /// Instala o Claude Code pelo instalador oficial (o mesmo da documentação):
 /// no Windows `irm https://claude.ai/install.ps1 | iex`, no Linux/macOS
 /// `curl -fsSL https://claude.ai/install.sh | bash`. Ele vai para
-/// `~/.local/bin`, onde o Colmeia procura. Leva de 30 s a 2 min.
-pub fn install_claude() -> Result<String, String> {
-    use std::process::{Command, Stdio};
-    let mut cmd = if cfg!(windows) {
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"]);
-        c
+/// `~/.local/bin`, onde o Colmeia procura.
+fn install_claude_code() -> Result<(), String> {
+    let (ok, tail) = if cfg!(windows) {
+        run_quiet("powershell", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"])?
     } else {
-        let mut c = Command::new("bash");
-        c.args(["-c", "curl -fsSL https://claude.ai/install.sh | bash"]);
-        c
+        run_quiet("bash", &["-c", "curl -fsSL https://claude.ai/install.sh | bash"])?
     };
-    crate::app::no_console(&mut cmd);
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("não deu para rodar o instalador: {e}"))?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let tail: String = text.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-    if !out.status.success() {
-        return Err(format!("o instalador terminou com erro: {tail}"));
+    if crate::app::find_real_claude().is_ok() {
+        return Ok(());
     }
-    crate::app::find_real_claude().map(|p| p.display().to_string()).map_err(|_| format!("o instalador terminou, mas o Claude Code não apareceu: {tail}"))
+    Err(if ok { format!("o instalador terminou, mas o Claude Code não apareceu: {tail}") } else { format!("o instalador do Claude Code deu erro: {tail}") })
+}
+
+/// "Instalar tudo": o Git (no Windows) e o Claude Code, o que faltar.
+/// `step` recebe o andamento, para a tela mostrar. Depois só falta o login.
+pub fn install_all(step: impl Fn(&str)) -> Result<Value, String> {
+    let mut feito = Vec::new();
+    #[cfg(windows)]
+    if find_git().is_none() {
+        step("Instalando o Git (1 a 3 minutos; se o Windows pedir permissão, clique em Sim)…");
+        install_git()?;
+        feito.push("Git");
+    }
+    ensure_git_on_path();
+    if crate::app::find_real_claude().is_err() {
+        step("Instalando o Claude Code (até 2 minutos)…");
+        install_claude_code()?;
+        feito.push("Claude Code");
+    }
+    step("Pronto. Falta só entrar na sua conta.");
+    Ok(json!({ "instalado": feito }))
 }
 
 /// Nome de pasta livre dentro de `parent`: `meus-agentes`, `meus-agentes-2`...

@@ -12,6 +12,7 @@
       <nav class="nav" aria-label="Principal">
         <button type="button" class="nav-item" id="new-chat"><span class="ico" data-icon="chat"></span><span class="nav-label">Novo chat</span><kbd>Ctrl N</kbd></button>
         <button type="button" class="nav-item" id="map-btn"><span class="ico" data-icon="map"></span><span class="nav-label">Colmeia ao vivo</span><span class="map-count" id="map-count"></span></button>
+        <button type="button" class="nav-item" id="mine-pick"><span class="ico" data-icon="folder"></span><span class="nav-label">Escolher pasta dos agentes</span></button>
       </nav>
 
       <section class="restore" id="restore" hidden>
@@ -32,7 +33,6 @@
           <div class="mine-note" id="mine-note"></div>
           <button type="button" class="link mine-new" id="mine-new" hidden></button>
           <button type="button" class="link mine-edit" id="mine-edit"><span class="ico" data-icon="pencil"></span>Editar agentes</button>
-          <button type="button" class="link mine-edit" id="mine-pick"><span class="ico" data-icon="folder"></span>Escolher pasta dos agentes</button>
         </div>
       </section>
 
@@ -263,6 +263,21 @@
       <div class="confirm-actions">
         <button type="button" class="btn" id="welcome-skip">Agora não</button>
         <button type="button" class="btn btn-accent" id="welcome-tour">Fazer o tour (1 min)</button>
+      </div>
+    </dialog>
+
+    <dialog class="about news" id="news" aria-labelledby="news-title">
+      <div class="welcome-hero">
+        <span class="welcome-mark" id="news-mark"></span>
+        <div>
+          <h1 id="news-title">Novidades do Colmeia</h1>
+          <p class="welcome-sub" id="news-sub"></p>
+        </div>
+      </div>
+      <ul class="news-list" id="news-list"></ul>
+      <div class="confirm-actions">
+        <button type="button" class="btn" id="news-close">Fechar</button>
+        <button type="button" class="btn btn-accent" id="news-tour">Mostrar na tela</button>
       </div>
     </dialog>
 

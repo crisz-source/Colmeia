@@ -2,12 +2,14 @@
 // agentes, primeira mensagem). Cada passo mostra ✓ ou o que falta, com um
 // botão que resolve. Abre sozinha na primeira vez e quando falta o essencial.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { icons } from "./icons";
 import { prefs } from "./prefs";
 
 interface Setup {
   claude: { found: boolean; error?: string; path?: string; version?: string | null; logged_in?: boolean | null };
+  git?: { found: boolean; needed: boolean };
   agents: { dir: string | null; ok: boolean; count?: number; error?: string };
   mcp: { connected: boolean; points_here: boolean };
 }
@@ -75,32 +77,38 @@ function paint(s: Setup | null): void {
     );
     return;
   }
-  // 1. Claude Code instalado e com a conta conectada.
+  // 1. Claude Code (e, no Windows, o Git) instalado e com a conta conectada.
   const c = s.claude;
-  const claudeOk = c.found && c.logged_in !== false;
-  const claudeDetail = !c.found
-    ? "Não encontrei o Claude Code neste computador. Ele é o motor dos seus agentes. O app Claude (o de conversar) não basta, mas a conta é a mesma: instale o Claude Code e entre com ela."
+  const needGit = !!s.git?.needed && !s.git.found;
+  const claudeOk = c.found && !needGit && c.logged_in !== false;
+  const faltam = [!c.found ? "o Claude Code" : "", needGit ? "o Git" : ""].filter(Boolean);
+  const claudeDetail = faltam.length
+    ? `O Colmeia roda os agentes no Claude Code, o programa da Anthropic para o computador. O app Claude de conversar não basta, mas a conta é a mesma.${s.git?.needed ? " No Windows, o Claude Code precisa também do Git." : ""} Falta${faltam.length > 1 ? "m" : ""}: ${faltam.join(" e ")}. O botão instala tudo; depois é só entrar na sua conta.`
     : c.logged_in === false
-      ? `Instalado (${c.version ?? "versão desconhecida"}), mas sem conta conectada.`
+      ? `Instalado (${c.version ?? "versão desconhecida"}), mas sem conta conectada. Falta só entrar na conta.`
       : `Instalado${c.version ? ` (${c.version.replace(/\s*\(Claude Code\)/, "")})` : ""}${c.logged_in ? " e conectado à sua conta" : ""}.`;
-  const claudeActions = !c.found
-    ? [button("Instalar o Claude Code", true, async () => {
-          ctx.say("Instalando o Claude Code pelo instalador oficial (leva até 2 minutos)…");
+  const login = async () => {
+    await ctx.openLogin();
+    // A janela é modal: aberta, ela não deixa digitar no terminal do login.
+    close();
+    ctx.say("No terminal que abriu: escolha a sua conta, entre pelo navegador que abrir e, se ele mostrar um código, copie e cole no terminal. Para conferir depois: Configurações, Ajuda, Boas-vindas.");
+  };
+  const claudeActions = faltam.length
+    ? [button("Instalar tudo", true, async () => {
           try {
-            await invoke<string>("install_claude");
-            ctx.say("Claude Code instalado. Falta entrar na sua conta.");
+            const r = await invoke<{ instalado: string[] }>("install_claude");
+            ctx.say(r.instalado.length ? `Instalado: ${r.instalado.join(" e ")}. Agora entre na sua conta.` : "Já estava tudo instalado.");
           } catch (e) {
-            ctx.say(`Não deu para instalar sozinho: ${e}. Use "Como instalar".`);
+            $("#welcome-ready").textContent = `Não deu para instalar sozinho: ${e}. Veja o "Passo a passo".`;
+            ctx.say(`Não deu para instalar sozinho: ${e}`);
+            return;
           }
           await check();
-        }), button("Como instalar", false, () => invoke("open_url", { url: INSTALL_URL }).then(() => undefined)), button("Verificar de novo", false, check)]
+          // Instalado e sem conta: já abre o login, o único passo que sobra.
+          if (last?.claude.found && last.claude.logged_in !== true) await login();
+        }), button("Passo a passo", false, () => toggleTutorial(!!s.git?.needed)), button("Verificar de novo", false, check)]
     : c.logged_in === false
-      ? [button("Entrar na conta", true, async () => {
-          await ctx.openLogin();
-          // A janela é modal: aberta, ela não deixa digitar no terminal do login.
-          close();
-          ctx.say("No terminal que abriu, siga as instruções para entrar. Para conferir depois: Configurações, Ajuda, Boas-vindas.");
-        }), button("Verificar de novo", false, check)]
+      ? [button("Entrar na conta", true, login), button("Verificar de novo", false, check)]
       : [];
   // Ligado ao Colmeia: o Claude Code do terminal consegue abrir os agentes daqui.
   const linked = s.mcp.points_here;
@@ -132,7 +140,7 @@ function paint(s: Setup | null): void {
   // 3. Primeira mensagem.
   const talked = ctx.conversations() > 0;
   list.replaceChildren(
-    step(1, claudeOk && linked, "Claude Code", claudeText, claudeActions),
+    step(1, claudeOk && linked, s.git?.needed ? "Claude Code e Git" : "Claude Code", claudeText, claudeActions),
     step(2, a.ok, "Seus agentes", agentsDetail, agentsActions),
     step(3, talked, "Primeira mensagem", talked ? "Você já conversou com a colmeia." : "Mande um oi para um agente e veja ele trabalhar.", talked ? [] : [button("Mandar agora", true, () => {
       close();
@@ -141,6 +149,39 @@ function paint(s: Setup | null): void {
   );
   const ready = claudeOk && a.ok;
   $("#welcome-ready").textContent = ready ? "Tudo pronto. Quer um passeio rápido pela tela?" : "Resolva os passos acima; dá para voltar aqui por Configurações › Ajuda.";
+}
+
+/** Tutorial para instalar à mão, se o botão não der conta. */
+function toggleTutorial(windows: boolean): void {
+  const old = document.querySelector("#welcome-tut");
+  if (old) return old.remove();
+  const ol = document.createElement("ol");
+  ol.id = "welcome-tut";
+  ol.className = "welcome-tut";
+  const steps = [
+    windows ? "Instale o Git: baixe em git-scm.com/download/win e avance com as opções padrão." : "",
+    windows
+      ? "Instale o Claude Code: abra o PowerShell (menu Iniciar, digite PowerShell) e cole: irm https://claude.ai/install.ps1 | iex"
+      : "Instale o Claude Code: abra o Terminal e cole: curl -fsSL https://claude.ai/install.sh | bash",
+    "Volte aqui e clique em Verificar de novo.",
+    "Clique em Entrar na conta: no terminal que abrir, escolha a conta, entre pelo navegador e, se aparecer um código, copie e cole no terminal.",
+  ].filter(Boolean);
+  ol.append(
+    ...steps.map((t) => {
+      const li = document.createElement("li");
+      li.textContent = t;
+      return li;
+    }),
+  );
+  const more = document.createElement("li");
+  const a = document.createElement("button");
+  a.type = "button";
+  a.className = "link";
+  a.textContent = "Documentação oficial da instalação";
+  a.addEventListener("click", () => void invoke("open_url", { url: INSTALL_URL }));
+  more.append(a);
+  ol.append(more);
+  $("#welcome-steps").after(ol);
 }
 
 async function createColmeia(): Promise<void> {
@@ -189,11 +230,15 @@ export async function maybeWelcome(): Promise<void> {
   } catch {
     return;
   }
-  if (!last.claude.found || last.claude.logged_in === false || !last.agents.ok) await openWelcome();
+  if (!last.claude.found || (last.git?.needed && !last.git.found) || last.claude.logged_in === false || !last.agents.ok) await openWelcome();
 }
 
 export function wireWelcome(c: WelcomeCtx): void {
   ctx = c;
+  void listen<string>("install-step", (e) => {
+    $("#welcome-ready").textContent = e.payload;
+    ctx.say(e.payload);
+  });
   $("#welcome-mark").innerHTML = icons.hexFilled;
   $("#welcome-tour").addEventListener("click", () => {
     close();

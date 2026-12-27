@@ -258,14 +258,34 @@ try {
     return `${depois.join(", ")}; aviso: "${nota.slice(0, 80)}…"`;
   });
 
-  await check("barra: versão do Colmeia acima de Custos; clicar procura atualização", async () => {
+  await check("barra: versão do Colmeia acima de Custos; Escolher pasta abaixo de Colmeia ao vivo; clicar procura atualização", async () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
-    const v = await until("versão", () => js("const b = document.querySelector('#version-btn'); return b && b.nextElementSibling.id === 'costs-btn' && document.querySelector('#version-label').textContent.includes('v') ? document.querySelector('#version-label').textContent : null"));
+    const v = await until("versão", () => js("const b = document.querySelector('#version-btn'); return b && b.nextElementSibling.id === 'costs-btn' && document.querySelector('#mine-pick').previousElementSibling.id === 'map-btn' && document.querySelector('#version-label').textContent.includes('v') ? document.querySelector('#version-label').textContent : null"));
     if (v !== `Colmeia v${pkg}`) throw new Error(v);
     await click("#version-btn");
     const msg = await until("resposta", () => js("const m = document.querySelector('#msg').textContent; const pop = document.querySelector('#update').open; return pop ? 'aviso de versão nova aberto' : (/mais nova|Não deu para procurar/.test(m) ? m : null)"), 30000);
     if (await js("return document.querySelector('#update').open")) await click("#update-later");
     return `${v}; ${msg}`;
+  });
+
+  await check("notebook (1280×760): a barra rola numa só e o rodapé fica visível", async () => {
+    const antes = await wd("GET", s("/window/rect"));
+    await wd("POST", s("/window/rect"), { width: 1280, height: 760 });
+    try {
+      const r = await until("layout compacto", () => js(`
+        const bar = document.querySelector('#sidebar-left');
+        if (innerHeight > 1050) return null;
+        const foot = bar.querySelector('.foot').getBoundingClientRect();
+        const hist = document.querySelector('#history-group > .group-body');
+        return { h: innerHeight, rola: getComputedStyle(bar).overflowY, histInterna: getComputedStyle(hist).overflowY,
+                 footVisivel: foot.bottom <= innerHeight + 1 && foot.top > 0, nav: document.querySelector('.nav-item').offsetHeight };
+      `));
+      if (r.rola !== "auto" || r.histInterna !== "visible" || !r.footVisivel) throw new Error(JSON.stringify(r));
+      await shot("06d-notebook");
+      return `altura ${r.h}px: barra com rolagem única, histórico sem rolagem própria, rodapé visível, itens de ${r.nav}px`;
+    } finally {
+      await wd("POST", s("/window/rect"), { width: antes.width, height: antes.height });
+    }
   });
 
   await check("layouts: 1×1, 1×2, 2×2, 3×3, 4×4", async () => {
@@ -1003,7 +1023,7 @@ try {
       await click("#tour-next");
     }
     const fim = await js("return { oculto: document.querySelector('#tour').hidden, pref: localStorage.getItem('colmeia.tourDone'), prompt: document.querySelector('#prompt').value, theme: document.documentElement.dataset.theme, skin: document.documentElement.dataset.skin || '', launch: document.querySelector('#launch').hidden, chip: document.querySelector('#chip-menu').hidden, hl: document.querySelectorAll('.tour-hl').length }");
-    const ok = fim.oculto && fim.pref === "1" && titulos.length === 9 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
+    const ok = fim.oculto && fim.pref === "1" && titulos.length === 10 && fim.prompt === antes.prompt && fim.theme === antes.theme && fim.skin === antes.skin && fim.launch && fim.chip && fim.hl === 0;
     // Com "reduzir movimento" (o runner do CI tem) os temas não se alternam:
     // a parada mostra todos de uma vez, já no estado final.
     const calmo = await js("return matchMedia('(prefers-reduced-motion: reduce)').matches");
@@ -1307,6 +1327,21 @@ try {
     const colou = await js("return window.__colou");
     if (!ok || colou !== 1) throw new Error(JSON.stringify({ ok, colou, n }));
     return readdirSync(pasta).join(", ");
+  });
+
+  await check("depois de atualizar: janela de novidades e tour da abelha nas coisas novas", async () => {
+    const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
+    await js("localStorage.setItem('colmeia.lastVersion', '0.12.1'); localStorage.setItem('colmeia.welcomeDone', '1'); location.reload(); return 1");
+    const n = await until("novidades", () => js("const d = document.querySelector('#news'); return d && d.open ? { t: document.querySelector('#news-title').textContent, itens: document.querySelectorAll('#news-list li').length } : null"), 30000);
+    if (n.t !== `Novidades do Colmeia ${pkg}` || n.itens < 3) throw new Error(JSON.stringify(n));
+    await shot("40-novidades");
+    await click("#news-tour");
+    const parada = await until("abelha", () => js("const t = document.querySelector('#tour'); return t && !t.hidden ? document.querySelector('#tour-title').textContent : null"));
+    await shot("41-novidades-tour");
+    await js("document.querySelector('#tour-skip').click(); return 1");
+    const visto = await js("return localStorage.getItem('colmeia.lastVersion')");
+    if (visto !== pkg) throw new Error(`lastVersion=${visto}`);
+    return `"${n.t}" com ${n.itens} itens; tour começa em "${parada}"`;
   });
 } catch (e) {
   failures++;

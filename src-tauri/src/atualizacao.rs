@@ -52,6 +52,27 @@ pub fn adiar() -> Result<u64, String> {
     Ok(ate)
 }
 
+/// Marca o começo de uma atualização (de/para e a hora), para a versão nova
+/// dizer quanto tempo levou e mostrar as novidades.
+pub fn marcar_inicio(de: &str, para: &str) {
+    if let Ok(dir) = session::dir() {
+        let json = serde_json::json!({ "de": de, "para": para, "t": session::now() });
+        let _ = session::write_atomic(&dir.join("atualizacao-em-curso.json"), json.to_string().as_bytes());
+    }
+}
+
+/// Na versão nova: de onde veio e quantos segundos levou, se a marca é para
+/// esta versão. Apaga a marca.
+pub fn terminada(versao_atual: &str) -> Option<serde_json::Value> {
+    let file = session::dir().ok()?.join("atualizacao-em-curso.json");
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+    let _ = fs::remove_file(&file);
+    (v["para"].as_str() == Some(versao_atual)).then(|| {
+        let secs = session::now().saturating_sub(v["t"].as_u64().unwrap_or(0));
+        serde_json::json!({ "de": v["de"], "para": versao_atual, "segundos": secs })
+    })
+}
+
 /// Endereço público do `latest.json` da última release.
 fn manifesto_url() -> String {
     format!("https://github.com/{REPO}/releases/latest/download/{MANIFESTO}")

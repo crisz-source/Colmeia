@@ -540,6 +540,91 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
+/* Tela baixa (notebook): em vez de três listas rolando apertadas, a barra
+   inteira rola numa só, com itens mais compactos; o rodapé (versão, Custos,
+   Configurações) fica preso embaixo. */
+@media (max-height: 1050px) {
+  .sidebar-left {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .sidebar-left .group-mine,
+  .sidebar-left .group-history {
+    flex: none;
+    max-height: none;
+    min-height: 0;
+  }
+
+  .sidebar-left .mine,
+  .sidebar-left .group-history > .group-body {
+    overflow: visible;
+  }
+
+  .sidebar-left .foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    border-top: 1px solid var(--border);
+    background: var(--side);
+  }
+
+  .brand {
+    padding: 10px 10px 8px;
+  }
+
+  .nav-item {
+    height: 32px;
+  }
+
+  .mine .nav-item,
+  .routine-item {
+    height: 30px;
+  }
+
+  .group {
+    padding-top: 8px;
+  }
+
+  .sidebar-left .foot {
+    padding: 4px 8px 6px;
+  }
+}
+
+/* Janela estreita: a barra fica mais fina. */
+@media (max-width: 1000px) {
+  .sidebar-left {
+    width: 210px;
+  }
+}
+
+.welcome-tut {
+  margin: 4px 0 10px;
+  padding: 10px 14px 10px 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.welcome-tut li + li {
+  margin-top: 4px;
+}
+
+.news-list {
+  margin: 4px 0 14px;
+  padding-left: 20px;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.news-list li + li {
+  margin-top: 6px;
+}
+
 /* Rodapé */
 .foot {
   padding: 6px 8px 10px;

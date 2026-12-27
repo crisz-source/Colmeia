@@ -648,10 +648,15 @@ async fn teach_preview(agent: String, correction: String, rule: Option<String>) 
     .map_err(|e| e.to_string())?
 }
 
-/// Instala o Claude Code (botão das boas-vindas).
+/// "Instalar tudo" das boas-vindas: Git (Windows) e Claude Code. O andamento
+/// vai pelo evento `install-step`.
 #[tauri::command]
-async fn install_claude() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(boas_vindas::install_claude).await.map_err(|e| e.to_string())?
+async fn install_claude(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || boas_vindas::install_all(|t| {
+        let _ = app.emit("install-step", t);
+    }))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Exclui o agente (vai para a lixeira do Colmeia) e diz quais rotinas o usam.
@@ -808,7 +813,12 @@ async fn update_check(handle: AppHandle, pending: State<'_, PendingUpdate>) -> R
     let out = match (&found, atualizacao::adiada_agora()) {
         (Some(u), Some(until)) => json!({ "state": "snoozed", "until": until, "version": u.version, "current": u.current_version }),
         (None, Some(until)) => json!({ "state": "snoozed", "until": until }),
-        (Some(u), None) => json!({ "state": "available", "version": u.version, "current": u.current_version }),
+        // Atualizar sozinho só na versão instalada: a de teste (debug) só avisa,
+        // senão trocaria o Colmeia instalado da máquina.
+        (Some(u), None) => json!({
+            "state": "available", "version": u.version, "current": u.current_version,
+            "auto": !cfg!(debug_assertions) && std::env::var_os("COLMEIA_NO_AUTO_UPDATE").is_none(),
+        }),
         (None, None) => json!({ "state": "none" }),
     };
     *pending.0.lock().unwrap() = found;
@@ -842,6 +852,7 @@ async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force:
         let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| format!("download: {e}"))?;
         return Ok(json!({ "downloaded": bytes.len(), "version": update.version }));
     }
+    atualizacao::marcar_inicio(&update.current_version, &update.version);
     // Sem prefixo: o aviso já mostra "Não foi possível atualizar: <erro>".
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
     // No Windows o instalador fecha o app e o abre de novo. No Linux o
@@ -851,6 +862,12 @@ async fn update_now(handle: AppHandle, pending: State<'_, PendingUpdate>, force:
     #[cfg(not(windows))]
     handle.request_restart();
     Ok(json!({ "installed": update.version }))
+}
+
+/// Depois de atualizar: de qual versão veio e quanto tempo levou.
+#[tauri::command]
+fn update_finished() -> Option<Value> {
+    atualizacao::terminada(env!("CARGO_PKG_VERSION"))
 }
 
 /// O usuário confirmou fechar com agentes trabalhando.
@@ -975,6 +992,8 @@ fn context() -> tauri::Context<tauri::Wry> {
 }
 
 pub fn run() {
+    // Git instalado fora do PATH: o Claude Code aberto daqui precisa dele.
+    boas_vindas::ensure_git_on_path();
     let base = control::endpoint().expect("canal de controle do Colmeia");
     // Cada janela do Colmeia é um processo com o seu canal (1, 2, ...).
     let (listener, socket, window_no) = match control::bind_first_free(&base) {
@@ -1108,6 +1127,7 @@ pub fn run() {
             update_check,
             update_later,
             update_now,
+            update_finished,
             chat_start,
             chat_transcript,
             chat_resume,

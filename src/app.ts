@@ -1,6 +1,7 @@
 import { type HiveData, type HiveState, favos, hiveSummary, paintGrowth, paintHive } from "./colmeia_viva";
 import { maybeWelcome, openWelcome, recheckWelcome, wireWelcome } from "./boas_vindas";
 import { startTour, wireTour } from "./tour";
+import { maybeNews, wireNews } from "./novidades";
 import { prefs } from "./prefs";
 import { openTeach, wireTeach } from "./ensinar";
 import { askSensitive, findSensitive, redact } from "./sensiveis";
@@ -544,7 +545,12 @@ function paintHome(): void {
 function welcomeWhenFree(): void {
   const open = document.querySelector<HTMLDialogElement>("dialog[open]");
   if (open) open.addEventListener("close", welcomeWhenFree, { once: true });
-  else window.setTimeout(() => void maybeWelcome(), 400);
+  else
+    window.setTimeout(async () => {
+      // Acabou de atualizar: primeiro as novidades; as boas-vindas ficam para depois.
+      const v = await invoke<{ version: string }>("app_info").then((i) => i.version).catch(() => "");
+      if (!(v && (await maybeNews(v)))) void maybeWelcome();
+    }, 400);
 }
 
 // --- Colmeia ao vivo ---------------------------------------------------------
@@ -1433,12 +1439,16 @@ function wireAbout(): void {
 }
 
 // --- Atualização -----------------------------------------------------
-const UPDATE_EVERY_MS = 30 * 60 * 1000;
+// Procura de 2 em 2 minutos: versão nova chega logo depois do build.
+const UPDATE_EVERY_MS = 2 * 60 * 1000;
+/** Aviso antes de a atualização começar sozinha. */
+const UPDATE_COUNTDOWN_S = 10;
+let countdownTimer = 0;
 let updateTimer: number | undefined;
 let updateError = "";
 
 type UpdateCheck =
-  | { state: "available"; version: string; current: string }
+  | { state: "available"; version: string; current: string; auto?: boolean }
   | { state: "snoozed"; until: number; version?: string; current?: string }
   | { state: "none" };
 
@@ -1455,7 +1465,7 @@ async function checkUpdate(): Promise<UpdateCheck | null> {
   try {
     r = await invoke<UpdateCheck>("update_check");
     updateError = "";
-    if (r.state === "available") showUpdate(r.version, r.current);
+    if (r.state === "available") showUpdate(r.version, r.current, !!r.auto);
     else closeUpdate();
     if (r.state === "snoozed") next = r.until * 1000 - Date.now();
     paintVersion(r.state === "none" ? null : (r.version ?? null), r.state === "none" ? null : (r.current ?? null));
@@ -1504,7 +1514,7 @@ function closeUpdate(): void {
 // Painel no canto superior esquerdo, sem bloquear o app (show, não
 // showModal). Não abre de novo se já estiver aberto: a consulta de 30 em 30
 // min acharia a mesma versão.
-function showUpdate(version: string, current: string): void {
+function showUpdate(version: string, current: string, auto = false): void {
   const dialog = $<HTMLDialogElement>("#update");
   if (dialog.open) return;
   $("#update-title").textContent = `Nova versão do Colmeia: ${version}`;
@@ -1513,6 +1523,36 @@ function showUpdate(version: string, current: string): void {
   $<HTMLButtonElement>("#update-now").disabled = false;
   dialog.dataset.force = "";
   dialog.show();
+  if (auto) startCountdown(current);
+}
+
+/** Conversa do chat em andamento: atualizar agora a cortaria. */
+const chatBusy = () => chat.all().some((t) => t.state === "starting" || t.state === "working" || t.state === "needs_you");
+
+/** Começa sozinho depois de alguns segundos de aviso. Com conversa em
+ * andamento, espera ela acabar (confere de novo a cada 20 s). */
+function startCountdown(current: string): void {
+  window.clearInterval(countdownTimer);
+  let left = UPDATE_COUNTDOWN_S;
+  const sub = $("#update-sub");
+  const tick = () => {
+    const dialog = $<HTMLDialogElement>("#update");
+    if (!dialog.open || dialog.dataset.force === "1") return window.clearInterval(countdownTimer);
+    if (chatBusy()) {
+      sub.textContent = `Você está na ${current}. A atualização começa sozinha quando a conversa em andamento terminar.`;
+      left = UPDATE_COUNTDOWN_S;
+      return;
+    }
+    if (left <= 0) {
+      window.clearInterval(countdownTimer);
+      $<HTMLButtonElement>("#update-now").click();
+      return;
+    }
+    sub.textContent = `Você está na ${current}. Atualizando sozinho em ${left} s: o Colmeia fecha, instala e abre de novo, com a sessão salva.`;
+    left--;
+  };
+  tick();
+  countdownTimer = window.setInterval(tick, 1000);
 }
 
 function wireUpdate(): void {
@@ -1531,6 +1571,15 @@ function wireUpdate(): void {
         $("#update").dataset.force = "1";
         now.textContent = "Atualizar mesmo assim";
         now.disabled = false;
+        // Tenta de novo sozinho, de minuto em minuto, até os agentes terminarem.
+        const retry = () =>
+          window.setTimeout(async () => {
+            const d = $<HTMLDialogElement>("#update");
+            if (!d.open || d.dataset.force !== "1") return;
+            const again = await invoke<{ busy?: unknown }>("update_now", { force: false }).catch(() => null);
+            if (again?.busy) retry();
+          }, 60_000);
+        retry();
       }
     } catch (e) {
       $("#update-sub").textContent = `Não foi possível atualizar: ${e}`;
@@ -1539,6 +1588,7 @@ function wireUpdate(): void {
     }
   });
   const later = async () => {
+    window.clearInterval(countdownTimer);
     closeUpdate();
     try {
       const until = await invoke<number>("update_later");
@@ -1610,6 +1660,7 @@ export async function runMain(): Promise<void> {
   wirePrivacyAndVoice();
   wirePause();
   wireTour();
+  wireNews();
   wireWelcome({
     say,
     connect: () => mcpAction("mcp_connect"),

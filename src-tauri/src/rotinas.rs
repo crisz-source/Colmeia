@@ -536,6 +536,7 @@ fn now_text() -> String {
 
 /// `colmeia rotina <id> [--dados <pasta>] [--instancia <nome>]`.
 pub fn run_main(args: &[String]) -> i32 {
+    crate::boas_vindas::ensure_git_on_path();
     let mut id = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {

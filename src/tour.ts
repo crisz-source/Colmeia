@@ -24,7 +24,7 @@ interface Demo {
   text(t: string): void;
 }
 
-interface Stop {
+export interface Stop {
   /** Elemento destacado (o primeiro visível da lista). */
   target: string[];
   /** Outros elementos que entram no destaque se estiverem visíveis. */
@@ -304,6 +304,7 @@ const STOPS: Stop[] = [
   { target: ["#pill-pick"], also: ["#launch"], title: "Com quem falar", text: "O Claude puro ou um dos seus agentes. Cada agente é uma abelha especialista.", demo: demoPill },
   { target: [".composer-row"], also: ["#chip-menu"], title: "Pasta, modelo e permissões", text: "Onde a conversa trabalha e quanto ela pode fazer sozinha. Haiku é o mais barato; Opus, o mais caprichado.", demo: demoChips },
   { target: ["#mine-group"], title: "Sua colmeia", text: "Seus agentes moram aqui. Um clique e você já está conversando com ele.", demo: demoMine },
+  { target: ["#mine-pick"], title: "Já tem agentes?", text: "Escolha a pasta deles aqui. O Colmeia arruma o formato sozinho, sem apagar nada, e os agentes aparecem na hora. Criou um agente novo na pasta? Ele aparece sozinho." },
   { target: ["#history-group"], title: "Nada se perde", text: "Toda conversa fica guardada. A estrela favorita, o lápis renomeia.", demo: (d) => cycle(d, "#history .hist") },
   { target: ["#pill-dot"], title: "Ligado ao Claude Code", text: "", preview: 118, demo: demoLink },
   { target: ["#map-btn"], title: "A colmeia ao vivo", text: "Quem trabalha, quem terminou e quem precisa de você. As linhas mostram o que um Claude pediu a cada agente.", preview: 250, demo: demoHive },
@@ -510,6 +511,25 @@ export function startTour(done: () => void = () => undefined, create?: () => voi
   root.hidden = false;
   const bee = $("#tour-bee");
   // Entra voando do canto de cima.
+  bee.style.transition = "none";
+  bee.style.transform = `translate(${window.innerWidth - 80}px, -60px)`;
+  void bee.offsetWidth;
+  bee.style.transition = "";
+  document.addEventListener("keydown", keys, true);
+  window.addEventListener("resize", place);
+  requestAnimationFrame(enter);
+}
+
+/** Tour só com as paradas dadas (as novidades de uma versão). */
+export function startTourWith(list: Stop[], done: () => void = () => undefined): void {
+  noAgents = !document.querySelector("#mine [data-agent]");
+  onCreate = null;
+  stops = list.filter((s) => visible(s.target));
+  if (!stops.length) return done();
+  onEnd = done;
+  index = 0;
+  $("#tour").hidden = false;
+  const bee = $("#tour-bee");
   bee.style.transition = "none";
   bee.style.transform = `translate(${window.innerWidth - 80}px, -60px)`;
   void bee.offsetWidth;

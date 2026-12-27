@@ -1,0 +1,94 @@
+// Novidades: depois de atualizar, uma janela mostra o que mudou e a abelha
+// do tour voa até cada coisa nova na tela. A lista fica aqui, por versão;
+// versão sem entrada não abre nada.
+import { invoke } from "@tauri-apps/api/core";
+import { icons } from "./icons";
+import { prefs } from "./prefs";
+import { type Stop, startTourWith } from "./tour";
+
+interface Novidade {
+  items: string[];
+  stops: Stop[];
+}
+
+const NEWS: Record<string, Novidade> = {
+  "0.12.2": {
+    items: [
+      "Atualização sozinha: quando sai versão nova, o Colmeia avisa e atualiza em 10 segundos (dá para adiar). Ele espera os agentes terminarem.",
+      "Escolher pasta dos agentes fica logo abaixo de Colmeia ao vivo; a versão do Colmeia fica acima de Custos.",
+      "Barra lateral em tela de notebook: rola numa só, sem listas espremidas.",
+      "Sem Claude Code no computador? Um botão instala o Claude Code e o Git; depois é só entrar na conta.",
+      "Escolher a pasta dos agentes: o Colmeia arruma o formato sozinho, e agente novo aparece em até 2 segundos.",
+      "Excluir agente em Editar agentes, com Desfazer.",
+    ],
+    stops: [
+      { target: ["#version-btn"], title: "Sempre atualizado", text: "Esta é a versão que você usa. Quando sair uma nova, aparece aqui e o Colmeia se atualiza sozinho, depois de 10 segundos de aviso." },
+      { target: ["#mine-pick"], title: "Escolher pasta dos agentes", text: "Escolha a pasta onde estão os seus agentes. O Colmeia arruma o formato sozinho, sem apagar nada, e eles aparecem na hora." },
+      { target: ["#mine-group"], title: "Agente novo aparece sozinho", text: "Criou, editou ou apagou um agente na pasta? A lista atualiza em até 2 segundos, sem reiniciar." },
+      { target: ["#mine-edit"], title: "Excluir agente", text: "Em Editar agentes, abra o agente e use Excluir agente. Ele vai para a lixeira do Colmeia e dá para desfazer." },
+    ],
+  },
+};
+
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+
+/** "0.12.10" > "0.12.9". */
+function cmp(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/** Novidades entre a última versão vista (exclusive) e a atual. */
+function since(last: string | null, current: string): [string, Novidade][] {
+  return Object.entries(NEWS)
+    .filter(([v]) => cmp(v, current) <= 0 && (last === null ? v === current : cmp(v, last) > 0))
+    .sort(([a], [b]) => cmp(a, b));
+}
+
+/** Ao abrir: se a versão mudou, mostra as novidades. Devolve true se abriu.
+ * Quem acabou de instalar (sem boas-vindas ainda) não vê novidades. */
+export async function maybeNews(current: string): Promise<boolean> {
+  const last = prefs.get("lastVersion");
+  prefs.set("lastVersion", current);
+  if (last === current) return false;
+  const finished = await invoke<{ de: string; segundos: number } | null>("update_finished").catch(() => null);
+  if (last === null && !prefs.get("welcomeDone") && !finished) return false;
+  const list = since(last ?? finished?.de ?? null, current);
+  if (!list.length) return false;
+  showNews(current, list, finished);
+  return true;
+}
+
+function showNews(current: string, list: [string, Novidade][], finished: { de: string; segundos: number } | null): void {
+  $("#news-mark").innerHTML = icons.hexFilled;
+  $("#news-title").textContent = `Novidades do Colmeia ${current}`;
+  const took = finished ? ` A atualização levou ${finished.segundos < 90 ? `${finished.segundos} s` : `${Math.round(finished.segundos / 60)} min`}.` : "";
+  $("#news-sub").textContent = `${finished ? `Atualizado da ${finished.de}.` : "O que mudou."}${took}`;
+  $("#news-list").replaceChildren(
+    ...list.flatMap(([, n]) => n.items).map((t) => {
+      const li = document.createElement("li");
+      li.textContent = t;
+      return li;
+    }),
+  );
+  const stops = list.flatMap(([, n]) => n.stops);
+  $<HTMLButtonElement>("#news-tour").hidden = !stops.length;
+  const d = $<HTMLDialogElement>("#news");
+  d.dataset.stops = JSON.stringify(list.map(([v]) => v));
+  d.showModal();
+}
+
+export function wireNews(): void {
+  const d = $<HTMLDialogElement>("#news");
+  $("#news-close").addEventListener("click", () => d.close());
+  $("#news-tour").addEventListener("click", () => {
+    const versions: string[] = JSON.parse(d.dataset.stops ?? "[]");
+    d.close();
+    startTourWith(versions.flatMap((v) => NEWS[v]?.stops ?? []));
+  });
+}
