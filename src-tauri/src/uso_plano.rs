@@ -50,16 +50,35 @@ pub fn record(ev: &Value) {
 pub fn load() -> Value {
     let saved: Value = arquivo().ok().and_then(|f| fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let mut out = if saved.is_object() { saved } else { json!({}) };
+    out["plan"] = plan();
+    out
+}
+
+/// O plano (`pro`, `max`...) muda raramente: pergunta ao Claude Code no
+/// máximo a cada 10 min. A aba de uso relê o arquivo a cada 10 s.
+fn plan() -> Value {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+    if let Some((t, v)) = CACHE.lock().ok().and_then(|c| c.clone()) {
+        if t.elapsed() < Duration::from_secs(600) {
+            return v;
+        }
+    }
+    let mut plan = Value::Null;
     if let Ok(bin) = crate::app::claude_program() {
         if let Ok(o) = crate::boas_vindas::run(&bin, &["auth", "status", "--json"]) {
             if let Some(start) = o.find('{') {
                 if let Ok(v) = serde_json::from_str::<Value>(o[start..].trim()) {
-                    out["plan"] = v["subscriptionType"].clone();
+                    plan = v["subscriptionType"].clone();
                 }
             }
         }
     }
-    out
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((Instant::now(), plan.clone()));
+    }
+    plan
 }
 
 /// Pergunta mínima ao Haiku para receber o uso atualizado. Gasta um pouco

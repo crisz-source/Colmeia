@@ -28,3 +28,26 @@
     com o nome.
 - Não testado aqui: a publicação em rascunho (só roda no CI) e a atualização
   na hora num Colmeia instalado.
+
+## Anexar qualquer arquivo (entrou depois, antes de publicar)
+
+- Pedido: "permita que o colmeia envie qualquer tipo de documento, arquivos,
+  .zip e etc". O build da v0.12.4 foi cancelado antes de publicar para
+  incluir isto (nenhuma release saiu; a tag foi recriada no commit novo).
+- Causa: o chat só aceitava imagem (`accept="image/*"`, `imagesOf` filtrava o
+  resto e o soltar avisava "Só imagens podem ser anexadas").
+- `src-tauri/src/anexos.rs`: `save(name, base64)` grava em
+  `<dados>/anexos/a-<ms>-<pid>-<n>/<nome>`; `safe_name` tira pastas
+  (`..\..\x.zip` → `x.zip`), caracteres proibidos e nomes reservados do
+  Windows; limite de 50 MB; limpa pastas `a-*` com mais de 30 dias.
+  `--add-dir` da pasta em todo Claude (chat, painéis, rotinas).
+- Interface: `Attachments` guarda imagens e arquivos; arquivo vira cartão.
+  `withFiles` põe os caminhos no fim do texto com a instrução de abrir cada
+  um (zip: extrair numa pasta temporária); `splitFiles` tira isso do balão e
+  mostra os cartões, inclusive ao reabrir pelo Histórico.
+- PNG/JPEG/GIF/WebP quebrado continua avisando; TIFF/HEIC e outros formatos
+  que o navegador não abre vão como arquivo.
+- Testes: `anexos::tests` (nome seguro; pasta por anexo; limite) e E2E
+  "anexo: .txt e .zip viram cartões..." (solta `notas.txt` e `../../fora.zip`,
+  confere os cartões, o caminho na mensagem, o arquivo no disco com o mesmo
+  conteúdo e o nome limpo).

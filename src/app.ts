@@ -16,7 +16,7 @@ import licenses from "../THIRD_PARTY_NOTICES.txt?raw";
 import { ChatManager, type ChatState, type Choices, formatCost, formatTokens, type Thread } from "./chat";
 import { SlashMenu, type SlashCommand } from "./slash";
 import { icons } from "./icons";
-import { Attachments, guardDrops, hasFiles, imagesOf } from "./images";
+import { Attachments, filesOf, guardDrops, hasFiles, withFiles } from "./images";
 import { Notifier } from "./notify";
 import type { Kind, PaneView, Status } from "./pane";
 import { progress, statusLabel } from "./status";
@@ -758,22 +758,23 @@ async function sendPrompt(): Promise<void> {
   slash.close();
   send.disabled = true;
   try {
-    const images = await attachments.ready();
-    if (!text && !images.length) return t.focus();
+    const { images, files } = await attachments.ready();
+    if (!text && !images.length && !files.length) return t.focus();
     const found = findSensitive(text);
     if (found.length) {
       const choice = await askSensitive(found);
       if (choice === "edit") return t.focus();
       if (choice === "hide") text = redact(text, found);
     }
-    if (chat.active) await chat.send(text, images);
+    const full = withFiles(text, files);
+    if (chat.active) await chat.send(full, images);
     else {
-      await chat.start(state.agent, state.cwd, text, images, { ...state.choices }, state.private);
+      await chat.start(state.agent, state.cwd, full, images, { ...state.choices }, state.private);
       // Pasta de conversa privada não entra nas recentes.
       if (!state.private) addRecent(state.cwd);
       state.private = false;
     }
-    attachments.remove(images);
+    attachments.remove({ images, files });
     t.value = "";
     growPrompt();
     showHome(true);
@@ -788,8 +789,8 @@ async function sendPrompt(): Promise<void> {
 let slash: SlashMenu;
 let attachments: Attachments;
 
-/** Imagens na caixa: Ctrl+V em qualquer ponto da tela do chat, arrastar ou
- * o botão. Nos terminais quem cuida é o painel (pane.ts). */
+/** Anexos na caixa (imagens e qualquer arquivo): Ctrl+V em qualquer ponto
+ * da tela do chat, arrastar ou o botão. Nos terminais quem cuida é o painel (pane.ts). */
 function wireImages(): void {
   attachments = new Attachments($("#attachments"), say);
   guardDrops();
@@ -799,7 +800,7 @@ function wireImages(): void {
   };
   document.addEventListener("paste", (e) => {
     if ($("#home").hidden || document.querySelector("dialog[open]:not(#update)")) return;
-    const files = imagesOf(e.clipboardData);
+    const files = filesOf(e.clipboardData, true);
     if (!files.length) return;
     e.preventDefault();
     attach(files);
@@ -816,9 +817,9 @@ function wireImages(): void {
     mark(false);
     if (!hasFiles(e.dataTransfer)) return;
     e.preventDefault();
-    const files = imagesOf(e.dataTransfer);
+    const files = filesOf(e.dataTransfer);
     if (files.length) attach(files);
-    else say("Só imagens podem ser anexadas.");
+    else say("Solte arquivos, não pastas.");
   });
   const input = $<HTMLInputElement>("#attach-input");
   $("#attach").addEventListener("click", () => input.click());

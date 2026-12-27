@@ -420,7 +420,12 @@ pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<
 /// `--add-dir` da pasta das imagens coladas, para o Claude ler sem pedir
 /// permissão. Sem a pasta, o agente abre do mesmo jeito.
 fn add_images_dir() -> Vec<String> {
-    crate::imagens::dir().map(|d| vec!["--add-dir".to_string(), d.display().to_string()]).unwrap_or_default()
+    let mut a = Vec::new();
+    // Imagens coladas e arquivos anexados no chat.
+    for d in [crate::imagens::dir(), crate::anexos::dir()].into_iter().flatten() {
+        a.extend(["--add-dir".to_string(), d.display().to_string()]);
+    }
+    a
 }
 
 /// Pasta do usuário: `HOME`, ou `USERPROFILE` no Windows (onde `HOME`

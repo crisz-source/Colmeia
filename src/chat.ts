@@ -7,7 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { icons } from "./icons";
-import { type ChatImage, thumb } from "./images";
+import { type ChatImage, fileCard, splitFiles, thumb } from "./images";
 import { copyCodeClick, decorateCode, editDiff } from "./render";
 
 export interface ChatInfo {
@@ -252,11 +252,17 @@ export class Thread {
     if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight;
   }
 
-  userBubble(text: string, images: ChatImage[] = []): void {
-    if (!this.title) this.title = text.trim().split("\n")[0].slice(0, 90) || (images.length ? "Imagem" : "");
-    if (text.trim()) this.lastUser = text.trim();
+  userBubble(full: string, images: ChatImage[] = []): void {
+    const { text, files } = splitFiles(full);
+    if (!this.title) this.title = text.trim().split("\n")[0].slice(0, 90) || files[0]?.name || (images.length ? "Imagem" : "");
+    if (full.trim()) this.lastUser = full.trim();
     const b = el("div", "msg-user");
     b.textContent = text;
+    if (files.length) {
+      const row = el("div", "msg-files");
+      row.append(...files.map(fileCard));
+      b.prepend(row);
+    }
     if (images.length) {
       const row = el("div", "msg-images");
       row.append(...images.map(thumb));

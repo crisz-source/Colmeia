@@ -558,6 +558,24 @@ try {
     return msg;
   });
 
+  await check("anexo: .txt e .zip viram cartões, o caminho vai na mensagem e o arquivo está no disco", async () => {
+    await js(`const dt = new DataTransfer();
+      dt.items.add(new File(['linha 1\\nlinha 2'], 'notas.txt', { type: 'text/plain' }));
+      dt.items.add(new File([new Uint8Array([80, 75, 3, 4, 1, 2, 3])], '../../fora.zip', { type: 'application/zip' }));
+      document.querySelector('#home').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); return 1`);
+    await until("2 cartões", async () => (await js("return document.querySelectorAll('#attachments .file-card').length")) === 2);
+    const cards = await js("return [...document.querySelectorAll('#attachments .file-name')].map(x => x.textContent)");
+    await shot("45-anexos-na-caixa");
+    await typeAndSend("leia os anexos\uE007");
+    const reply = await until("resposta com caminhos", async () => { const r = (await lastReply()) ?? ""; return r.includes("Arquivos anexados") ? r : null; });
+    const paths = [...reply.matchAll(/"([^"]+?\.(?:txt|zip))"/g)].map((m) => m[1]);
+    const okDisk = paths.length === 2 && paths.every((p) => existsSync(p) && p.includes("anexos")) && readFileSync(paths[0], "utf8") === "linha 1\nlinha 2";
+    const b = await js("const b = [...document.querySelectorAll('#chat-log .msg-user')].pop(); return { texto: b.textContent, nomes: [...b.querySelectorAll('.file-name')].map(x => x.textContent), bandeja: document.querySelectorAll('#attachments .attach').length }");
+    if (!okDisk || b.nomes.join() !== "notas.txt,fora.zip" || !b.texto.startsWith("notas.txt") || b.texto.includes("Arquivos anexados") || b.bandeja) throw new Error(JSON.stringify({ cards, paths, okDisk, b }));
+    await shot("46-anexos-no-balao");
+    return `${cards.join(", ")} → ${paths.map((p) => p.split(/[\\/]/).slice(-2).join("/")).join(", ")}`;
+  });
+
   await check("chat: HTML da resposta é limpo (sem script nem atributo on*)", async () => {
     await typeAndSend(`<img src=x onerror="window.__xss=1"><script>window.__xss=2</script><a href="javascript:window.__xss=3">link</a>`);
     await until("resposta", async () => ((await lastReply()) ?? "").includes("link"));
@@ -1395,6 +1413,9 @@ try {
     const u = await until("uso", () => js("const rows = [...document.querySelectorAll('#use-body .use-row')]; return rows.length === 2 ? { status: document.querySelector('.use-status').textContent, linhas: rows.map(r => [r.querySelector('.use-name').textContent, r.querySelector('.use-reset').textContent, r.querySelector('.use-pct').textContent, r.querySelector('.use-now-label').textContent]), periodos: document.querySelector('#cost-periods').hidden } : null"));
     if (u.linhas[0][2] !== "19%" || u.linhas[1][2] !== "44%" || !u.linhas[0][3].startsWith("Agora: 1 h 37 min de 5 h") || u.linhas[1][3] !== "Agora: dia 4 de 7" || !u.periodos || !u.status.startsWith("Dentro do previsto")) throw new Error(JSON.stringify(u));
     await shot("43-uso-do-plano");
+    // Tempo real: uso novo no arquivo (como depois de uma resposta) aparece sem clicar.
+    writeFileSync(join(TMP, "data", "uso-plano.json"), JSON.stringify({ at: agora + 1, five_hour: { utilization: 0.31, resets_at: agora + 3 * 3600 + 23 * 60 }, seven_day: { utilization: 0.45, resets_at: agora + Math.round(3.5 * 86400) } }));
+    await until("31% sem clicar", () => js("const p = document.querySelector('#use-body .use-pct'); return p && p.textContent === '31%' || null"), 20000);
     await click('#cost-tabs [data-tab="custos"]');
     await js("document.querySelector('#costs').close(); return 1");
     return `${u.status} | ${u.linhas.map((l) => l.join(" · ")).join(" | ")}`;

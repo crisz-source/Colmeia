@@ -14,12 +14,14 @@ interface Novidade {
 const NEWS: Record<string, Novidade> = {
   "0.12.4": {
     items: [
+      "Anexe qualquer arquivo no chat: PDF, planilha, .zip, código... pelo clipe, arrastando ou com Ctrl+V. O agente recebe o arquivo e abre antes de responder.",
+      "Custos › Uso do plano em tempo real: os números se atualizam sozinhos, sem clicar em Atualizar agora.",
       "Modelo por agente: escolha Haiku, Sonnet ou Opus com o agente selecionado e ele fica guardado nesse agente até você trocar.",
       "Barra lateral mais larga ou mais estreita: arraste a borda dela, como no Claude. Duplo clique volta ao padrão.",
       "Histórico só com o nome de cada conversa; o agente e a data aparecem ao passar o mouse.",
       "A atualização começa na hora em que a versão nova aparece, sem contagem (espera só se houver conversa ou agente trabalhando).",
     ],
-    stops: [{ target: ["#side-resize"], title: "Do tamanho que você quiser", text: "Arraste esta borda para alargar ou estreitar a barra. Duplo clique volta ao padrão." }, { target: ["#model-chip"], title: "Modelo por agente", text: "Com um agente escolhido, o modelo que você marcar aqui fica guardado nele: o e-mail pode ficar no Haiku e o editor de vídeo no Opus, até você trocar." }],
+    stops: [{ target: ["#attach"], title: "Anexe qualquer arquivo", text: "PDF, planilha, .zip, código, até 50 MB cada. Clique aqui, arraste para a conversa ou cole com Ctrl+V; o agente abre o arquivo antes de responder." }, { target: ["#side-resize"], title: "Do tamanho que você quiser", text: "Arraste esta borda para alargar ou estreitar a barra. Duplo clique volta ao padrão." }, { target: ["#model-chip"], title: "Modelo por agente", text: "Com um agente escolhido, o modelo que você marcar aqui fica guardado nele: o e-mail pode ficar no Haiku e o editor de vídeo no Opus, até você trocar." }],
   },
   "0.12.3": {
     items: [

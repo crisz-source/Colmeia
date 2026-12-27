@@ -9,6 +9,7 @@ export const icons = {
   plus: svg(`<path d="M8 3.5v9M3.5 8h9"/>`),
   close: svg(`<path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/>`, 14),
   folder: svg(`<path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1Z"/>`),
+  clip: svg(`<path d="M10.5 4.5 5.6 9.4a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5 5a4.2 4.2 0 0 0 6 6l4.4-4.4"/>`),
   file: svg(`<path d="M4 2.5h5L12.5 6v7.5H4Z"/><path d="M9 2.5V6h3.5"/>`, 14),
   chevronRight: svg(`<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>`, 12),
   chevronDown: svg(`<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>`, 12),

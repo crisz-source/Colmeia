@@ -1,4 +1,5 @@
 mod agents;
+mod anexos;
 mod app;
 mod chat;
 mod atualizacao;
@@ -252,6 +253,12 @@ async fn chat_commands(handle: AppHandle, agent: Option<String>, cwd: String) ->
 #[tauri::command(async)]
 fn chat_send(chats: State<'_, chat::Chats>, id: u64, text: String, images: Option<Vec<imagens::Image>>) -> Result<(), String> {
     chats.send(id, &text, &images.unwrap_or_default())
+}
+
+/// Arquivo anexado no chat (qualquer tipo): grava e devolve o caminho.
+#[tauri::command(async)]
+fn save_attachment(name: String, data: String) -> Result<String, String> {
+    anexos::save(&name, &data).map(|p| p.display().to_string())
 }
 
 /// Imagem colada num terminal: grava e devolve o caminho do arquivo.
@@ -1152,6 +1159,7 @@ pub fn run() {
             chat_commands,
             chat_send,
             save_image,
+            save_attachment,
             chat_permission,
             chat_interrupt,
             chat_close,

@@ -103,11 +103,11 @@
           <form class="composer" id="composer">
             <div class="slash-menu" id="slash-menu" role="listbox" aria-label="Comandos e skills" hidden></div>
             <div class="menu chip-menu" id="chip-menu" role="menu" hidden></div>
-            <div class="attachments" id="attachments" aria-label="Imagens anexadas"></div>
-            <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos, Ctrl+V para imagens)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
+            <div class="attachments" id="attachments" aria-label="Anexos"></div>
+            <textarea id="prompt" rows="1" placeholder="Pergunte qualquer coisa… ( / para comandos, Ctrl+V para anexar)" aria-label="Mensagem" aria-controls="slash-menu" aria-expanded="false" aria-autocomplete="list"></textarea>
             <div class="composer-row">
-              <button type="button" class="attach-btn" id="attach" aria-label="Anexar imagem" title="Anexar imagem (ou cole com Ctrl+V, ou arraste)"><span data-icon="image"></span></button>
-              <input type="file" id="attach-input" accept="image/*" multiple hidden />
+              <button type="button" class="attach-btn" id="attach" aria-label="Anexar arquivo ou imagem" title="Anexar arquivo ou imagem: PDF, planilha, .zip, código... (ou cole com Ctrl+V, ou arraste)"><span data-icon="clip"></span></button>
+              <input type="file" id="attach-input" multiple hidden />
               <button type="button" class="chip" id="cwd-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-ico" data-icon="folder"></span><span class="chip-label" id="cwd-label"></span></button>
               <button type="button" class="chip" id="model-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="model-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>
               <button type="button" class="chip" id="mode-chip" aria-haspopup="menu" aria-expanded="false"><span class="chip-label" id="mode-label"></span><span class="chip-chev" data-icon="chevronDown"></span></button>

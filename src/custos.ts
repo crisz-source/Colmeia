@@ -250,8 +250,12 @@ interface PlanUsage {
 
 const FIVE_H = 5 * 3600;
 const SEVEN_D = 7 * 86400;
-/** Dados mais velhos que isto: ao abrir a aba, pergunta de novo. */
-const STALE_S = 30 * 60;
+/** Dados mais velhos que isto, com a aba aberta: pergunta de novo sozinho. */
+const STALE_S = 5 * 60;
+/** Com a aba aberta, relê o uso (que chega com cada resposta do chat e das
+ * rotinas) e move o marcador "Agora", sem gastar nada. */
+const LIVE_MS = 10 * 1000;
+let live: number | undefined;
 let tab: "custos" | "uso" = "custos";
 let refreshing = false;
 /** Erro do último "Atualizar agora", mostrado embaixo. */
@@ -362,7 +366,7 @@ async function paintUsage(refresh = false): Promise<void> {
   foot.append(el("span", "", when), btn);
   const err = el("div", "use-err", usageErr);
   parts.push(foot, err);
-  parts.push(el("p", "h-note use-note", "Os mesmos números de claude.ai › Configurações › Uso: o Claude Code informa em cada resposta. Atualizar agora faz uma pergunta mínima ao Haiku, que gasta um pouco do limite."));
+  parts.push(el("p", "h-note use-note", "Os mesmos números de claude.ai › Configurações › Uso, em tempo real: o Claude Code informa o uso em cada resposta do chat e das rotinas. Com esta aba aberta e sem resposta há 5 min, o Colmeia faz sozinho uma pergunta mínima ao Haiku, que gasta um pouco do limite."));
   body.replaceChildren(...parts);
   if (!refresh && !refreshing && !usageErr && (!u.at || now - u.at > STALE_S)) void doRefresh();
 }
@@ -388,8 +392,19 @@ function showTab(t: "custos" | "uso"): void {
   $("#cost-range").hidden = uso;
   $("#cost-note").hidden = uso;
   $("#use-body").hidden = !uso;
-  if (uso) void paintUsage(false);
-  else void paint();
+  window.clearInterval(live);
+  live = undefined;
+  if (uso) {
+    void paintUsage(false);
+    live = window.setInterval(() => {
+      if (!$<HTMLDialogElement>("#costs").open || tab !== "uso") {
+        window.clearInterval(live);
+        live = undefined;
+        return;
+      }
+      if (!refreshing) void paintUsage(false).catch(() => undefined);
+    }, LIVE_MS);
+  } else void paint();
 }
 
 export function openCosts(): void {

@@ -8,6 +8,14 @@ causa raiz e testes) fica em `docs/worklog/`.
 ## [0.12.4] — 2026-12-26
 
 ### Adicionado
+- **Anexar qualquer arquivo no chat**: PDF, planilha, .zip, código, até 50 MB
+  e 10 arquivos por mensagem, pelo clipe, arrastando ou com Ctrl+V. Imagem
+  continua indo como imagem; o resto é gravado em `anexos/` na pasta de
+  dados do Colmeia (cada um numa pasta, com o nome original, limpo de
+  caminhos) e o agente recebe o caminho, com a pasta liberada para leitura
+  sem pedir permissão. Na conversa, o anexo aparece como um cartão com nome,
+  tipo e tamanho. Anexos com mais de 30 dias são apagados.
+
 - **Modelo por agente.** O modelo escolhido na caixa (Padrão, Opus, Sonnet ou
   Haiku) fica guardado no agente e volta sempre que ele for escolhido, até
   você trocar de novo. Ex.: e-mail no Haiku e editor-de-video no Opus. O
@@ -18,6 +26,11 @@ causa raiz e testes) fica em `docs/worklog/`.
   na borda volta ao padrão.
 
 ### Mudado
+- **Uso do plano em tempo real.** Com a aba aberta, os números se atualizam
+  sozinhos a cada 10 s com o uso que chega em cada resposta do chat e das
+  rotinas, e o marcador "Agora" anda. Se não houver resposta há 5 min, o
+  Colmeia faz sozinho a pergunta mínima ao Haiku (antes eram 30 min). O
+  botão Atualizar agora continua, mas não é mais preciso.
 - **Histórico só com o nome da conversa**, como no Claude. O agente, a pasta e
   a data continuam na dica ao passar o mouse.
 - **A atualização começa na hora.** Ao achar versão nova, o Colmeia já
