@@ -5,6 +5,34 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [Não publicado] — 0.12.2
+
+### Adicionado
+- **Atualização sozinha.** O Colmeia procura versão nova de 2 em 2 minutos
+  (antes, 30). Ao achar, mostra o aviso e começa a atualizar sozinho em
+  10 segundos, com **Atualizar depois** para adiar. Com conversa ou agente
+  trabalhando, espera terminar. Só a versão instalada atualiza sozinha; a de
+  teste só avisa.
+- **Novidades depois de atualizar.** Na primeira abertura da versão nova, uma
+  janela mostra o que mudou e quanto tempo a atualização levou. **Mostrar na
+  tela** chama a abelha do tour, que voa até cada coisa nova.
+- **Instalar tudo.** Sem o Claude Code (ou, no Windows, sem o Git), as
+  boas-vindas explicam que o Colmeia usa o Claude Code, não o app Claude de
+  conversar, e um botão instala o Git (pelo winget) e o Claude Code (pelo
+  instalador oficial). Em seguida já abre o login, o único passo que sobra.
+  **Passo a passo** mostra como fazer à mão. O Git instalado fora do PATH é
+  achado nas pastas padrão.
+- **Escolher pasta dos agentes** subiu para logo abaixo de Colmeia ao vivo, e
+  o tour ganhou uma parada nele.
+
+### Corrigido
+- **Barra lateral em tela de notebook.** Com a janela baixa (até 1050 px de
+  altura), as listas de Agentes, Rotinas e Histórico rolavam cada uma por
+  dentro, e o Histórico ficava com espaço para um item só. Agora a barra
+  inteira rola numa só, com itens mais compactos, e o rodapé (versão, Custos e
+  Configurações) fica preso embaixo. Em janela estreita (até 1000 px), a barra
+  fica mais fina.
+
 ## [0.12.1] — 2026-12-26
 
 ### Adicionado
