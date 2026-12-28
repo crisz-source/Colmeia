@@ -637,6 +637,13 @@ async fn routine_delete(id: String) -> Result<(), String> {
     rotinas::delete(&id)
 }
 
+/// Cancela o agendamento de todas as rotinas de um agente (não apaga nada).
+/// Devolve quantas pararam.
+#[tauri::command]
+async fn routines_cancel_agent(agente: String) -> Result<usize, String> {
+    rotinas::cancel_agent(&agente)
+}
+
 #[tauri::command]
 async fn routine_run(id: String) -> Result<(), String> {
     rotinas::run_now(&id)
@@ -1204,6 +1211,7 @@ pub fn run() {
             routines_list,
             routine_save,
             routine_delete,
+            routines_cancel_agent,
             routine_run,
             routine_state,
             routine_state_reset,

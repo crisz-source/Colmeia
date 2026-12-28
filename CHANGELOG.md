@@ -5,6 +5,15 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.11] — 2026-12-28
+
+### Adicionado
+- **Cancelar agendamento de um agente nas Rotinas.** Dentro de uma rotina, o
+  botão "Cancelar agendamento" desliga de uma vez **todas as rotinas daquele
+  agente** (desmarca "Rodar nos horários" e tira as tarefas do Agendador do
+  Windows). Nada é apagado — o histórico e as configurações ficam, e é só
+  remarcar "Rodar nos horários" para religar.
+
 ## [0.12.10] — 2026-12-28
 
 ### Corrigido

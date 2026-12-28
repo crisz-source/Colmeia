@@ -346,6 +346,29 @@ pub fn delete(id: &str) -> Result<(), String> {
     unschedule(id)
 }
 
+/// Cancela o agendamento de TODAS as rotinas de um agente: marca cada uma como
+/// inativa (desmarca "Rodar nos horários") e tira a tarefa do Agendador. Não
+/// apaga nada nem o histórico; dá para religar depois. Devolve quantas pararam.
+pub fn cancel_agent(agente: &str) -> Result<usize, String> {
+    let d = dir().map_err(|e| e.to_string())?;
+    let mut all = load_in(&d);
+    let mut parou = Vec::new();
+    for r in all.iter_mut() {
+        if r.agente == agente && r.ativa {
+            r.ativa = false;
+            parou.push(r.id.clone());
+        }
+    }
+    if parou.is_empty() {
+        return Ok(0);
+    }
+    save_in(&d, &all).map_err(|e| e.to_string())?;
+    for id in &parou {
+        let _ = unschedule(id);
+    }
+    Ok(parou.len())
+}
+
 // --- pedido e resposta --------------------------------------------------------
 
 /// O texto mandado ao agente em cada rodada: as regras de rotina, o estado da

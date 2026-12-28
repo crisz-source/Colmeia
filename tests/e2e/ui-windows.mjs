@@ -1408,6 +1408,47 @@ try {
     return `${erro}; 1º clique: "${armado[0]}"`;
   });
 
+  await check("rotinas: Cancelar agendamento para tudo do agente, sem apagar nada", async () => {
+    // Duas rotinas do mesmo agente (o padrão), ambas ativas.
+    for (const [nome, hora] of [["Cancela A", "09:00"], ["Cancela B", "10:00"]]) {
+      await click("#routine-new");
+      await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+      await keysTo("#rt-name", nome);
+      await keysTo("#rt-prompt", "rotina qualquer");
+      await js(`document.querySelector('#rt-time').value = '${hora}'; return 1`);
+      await click("#rt-time-add");
+      await click("#rt-save");
+      await until("salva", () => js("return document.querySelector('#rt-status').textContent.startsWith('Salva') ? 1 : null"));
+      await click("#routine-close");
+    }
+    // Abre a primeira e cancela o agendamento do agente inteiro.
+    await js("document.querySelector('#routines .routine-item').click(); return 1");
+    await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    const agente = await js("return document.querySelector('#rt-agent').value");
+    await click("#rt-cancel-agent");
+    const armado = await js("return document.querySelector('#rt-cancel-agent').textContent");
+    await click("#rt-cancel-agent");
+    await until("cancelado", () => js("const t = document.querySelector('#rt-status').textContent; return /Agendamento cancelado/.test(t) ? t : null"));
+    const escondeu = await js("return document.querySelector('#rt-cancel-agent').hidden");
+    const lista = await invokeAsync("routines_list", {});
+    const doAgente = lista.ok.rotinas.filter((r) => r.agente === agente);
+    const ativas = doAgente.filter((r) => r.ativa).length;
+    await shot("50-rotina-cancelar-agendamento");
+    // Limpa: apaga as duas (nenhuma foi apagada pelo cancelamento).
+    await click("#rt-delete");
+    await click("#rt-delete");
+    await until("uma a menos", () => js("return document.querySelectorAll('#routines .routine-item').length === 1 ? 1 : null"));
+    await js("document.querySelector('#routines .routine-item').click(); return 1");
+    await until("diálogo", () => js("return document.querySelector('#routine').open ? 1 : null"));
+    await click("#rt-delete");
+    await click("#rt-delete");
+    await until("vazio", () => js("return document.querySelectorAll('#routines .routine-item').length === 0 ? 1 : null"));
+    if (!/^Confirmar: parar \d+ do agente/.test(armado) || doAgente.length < 2 || ativas !== 0 || !escondeu) {
+      throw new Error(JSON.stringify({ armado, doAgente, ativas, escondeu }));
+    }
+    return `"${armado}" → ${doAgente.length} rotina(s) do agente ${agente} ficaram inativas, nada apagado`;
+  });
+
   // Por último: recarrega a página para o painel novo aparecer.
   await check("imagem: no terminal do Claude vira arquivo, e Ctrl+V dispara o colar do navegador", async () => {
     const id = await jsAsync("const [cwd, done] = arguments; window.__TAURI_INTERNALS__.invoke('spawn_pane', { kind: 'claude', shell: '', cwd, agent: null }).then((v) => done(v.id), (e) => done('ERRO ' + e));", TMP);

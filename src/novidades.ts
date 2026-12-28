@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.11": {
+    items: ["Nas Rotinas, o botão \u201cCancelar agendamento\u201d desliga de uma vez todas as rotinas daquele agente (desmarca \u201cRodar nos horários\u201d e tira as tarefas do Agendador). Nada é apagado: é só remarcar \u201cRodar nos horários\u201d para religar."],
+    stops: [],
+  },
   "0.12.9": {
     items: ["Mini-colmeia: quando um agente abre outro (o QA chamado numa conversa, o e-mail que chama o redator...), esse agente agora aparece num painel flutuante dentro da janela, sem tomar o grid principal. Você arrasta, redimensiona e recolhe o painel, com uma aba por agente.", "Quando um desses agentes precisa de você, o painel se destaca e vem para a frente (a notificação do Windows continua vindo), para você não deixá-lo parado esperando."],
     stops: [{ target: ["#map-btn"], title: "Agentes num painel à parte", text: "Agentes abertos por outro agente agora abrem numa mini-colmeia flutuante, não no grid. Ela aparece quando há algum rodando; você a move, redimensiona e recolhe." }],

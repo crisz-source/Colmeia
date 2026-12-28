@@ -206,6 +206,9 @@ function fill(r: Rotina | null): void {
   $("#rt-delete").hidden = !r;
   $("#rt-run").hidden = !r;
   $("#rt-history").hidden = !r;
+  // "Cancelar agendamento" só aparece quando o agente desta rotina tem alguma
+  // rotina ativa (incluindo esta); para tudo daquele agente de uma vez.
+  $("#rt-cancel-agent").hidden = !r || !data.rotinas.some((x) => x.agente === r!.agente && x.ativa);
   status("");
   if (r) paintRuns();
 }
@@ -362,6 +365,22 @@ export function wireRoutines(c: RoutinesCtx): void {
       await refreshRoutines();
     } catch (e) {
       status(`Não apagou: ${e}`);
+    }
+  });
+  $("#rt-cancel-agent").addEventListener("click", async () => {
+    const r = data.rotinas.find((x) => x.id === editing);
+    if (!r) return;
+    const quantas = data.rotinas.filter((x) => x.agente === r.agente && x.ativa).length;
+    if (!armed($("#rt-cancel-agent"), `Confirmar: parar ${quantas} do agente ${r.agente}`)) return;
+    try {
+      const n = await invoke<number>("routines_cancel_agent", { agente: r.agente });
+      await refreshRoutines();
+      openRoutine(editing);
+      const msg = n === 0 ? `O agente ${r.agente} não tinha rotina agendada.` : `Agendamento cancelado: ${n} rotina(s) do agente ${r.agente} não rodam mais sozinhas (nada foi apagado; religue em "Rodar nos horários").`;
+      status(msg);
+      ctx.say(msg);
+    } catch (e) {
+      status(`Não deu para cancelar: ${e}`);
     }
   });
   $("#rt-state-reset").addEventListener("click", async () => {

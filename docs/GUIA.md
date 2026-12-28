@@ -277,8 +277,10 @@ se faltar algo essencial (Claude Code sumiu, saiu da conta, pasta inválida).
     a tarefa `Colmeia\<rotina>` no Agendador do Windows, que roda
     `colmeia.exe rotina <id>` sem janela: funciona com o app fechado (o PC
     precisa estar ligado; se estava desligado no horário, roda assim que
-    puder). Desmarcar **Rodar nos horários** pausa; **Apagar** (dois
-    cliques) tira do Agendador.
+    puder). Desmarcar **Rodar nos horários** pausa esta rotina; **Apagar**
+    (dois cliques) tira do Agendador. **Cancelar agendamento** (dois cliques)
+    desliga de uma vez **todas as rotinas daquele agente**, sem apagar nada —
+    é só remarcar **Rodar nos horários** depois para religar.
     - **Execuções:** cada rodada mostra quando rodou, a duração, o custo, o
       resumo e **Abrir a conversa**. As conversas das rotinas ficam fora do
       Histórico da barra (para não empurrar as suas para fora do limite de
