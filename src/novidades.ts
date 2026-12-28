@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.9": {
+    items: ["Mini-colmeia: quando um agente abre outro (o QA chamado numa conversa, o e-mail que chama o redator...), esse agente agora aparece num painel flutuante dentro da janela, sem tomar o grid principal. Você arrasta, redimensiona e recolhe o painel, com uma aba por agente.", "Quando um desses agentes precisa de você, o painel se destaca e vem para a frente (a notificação do Windows continua vindo), para você não deixá-lo parado esperando."],
+    stops: [{ target: ["#map-btn"], title: "Agentes num painel à parte", text: "Agentes abertos por outro agente agora abrem numa mini-colmeia flutuante, não no grid. Ela aparece quando há algum rodando; você a move, redimensiona e recolhe." }],
+  },
   "0.12.8": {
     items: ["Backup cifrado no GitHub: em Configurações › Backup, um repositório privado seu guarda tudo — agentes, rotinas, custos e as conversas. Cada arquivo vai comprimido e cifrado; a chave fica guardada com a sua senha, e sem ela ninguém abre.", "Um clique para configurar: você dá o nome do repositório e um token, escolhe a senha, e o Colmeia cria o repositório privado e faz o primeiro envio.", "Backup sozinho todo dia às 23h59 (dá para desligar) e o botão \u201cFazer backup agora\u201d quando quiser. Só o que mudou é reenviado.", "Dá para trocar a senha quando quiser (recifra só a chave, rápido) e, ao trocar de PC, \u201cRestaurar neste PC\u201d traz tudo de volta com a sua senha."],
     stops: [{ target: ["#backup-open", "#settings"], title: "Backup cifrado", text: "Aqui você liga o backup no GitHub: um repositório privado seu, cifrado com a sua senha. Roda sozinho às 23h59 e volta inteiro quando você trocar de PC." }],

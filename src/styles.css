@@ -1438,6 +1438,213 @@ button:focus-visible {
   background: var(--term-bg);
 }
 
+/* ---------- Mini-colmeia: painel flutuante dos agentes ---------- */
+.mini-colmeia {
+  position: absolute;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 320px;
+  min-height: 220px;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px #0007;
+  overflow: hidden;
+}
+
+.mini-colmeia[data-alert="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-strong), 0 12px 34px #0008;
+}
+
+.mini-colmeia.collapsed {
+  height: auto !important;
+  min-height: 0;
+}
+
+.mini-colmeia.collapsed .mini-tabs,
+.mini-colmeia.collapsed .mini-body,
+.mini-colmeia.collapsed .mini-grip {
+  display: none;
+}
+
+.mini-grip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 2;
+}
+
+.mini-grip::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--faint);
+  border-left: 2px solid var(--faint);
+  border-radius: 1px;
+}
+
+.mini-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px 7px 12px;
+  background: var(--side);
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  user-select: none;
+}
+
+.mini-head:active {
+  cursor: grabbing;
+}
+
+.mini-bee {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.mini-bee svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mini-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mini-count {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+.mini-count:empty {
+  display: none;
+}
+
+.mini-fill {
+  flex: 1;
+}
+
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.mini-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.mini-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.mini-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 4px 0;
+  overflow-x: auto;
+  background: var(--side);
+  scrollbar-width: thin;
+}
+
+.mini-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 9px;
+  max-width: 180px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mini-tab.on {
+  background: var(--raised);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.mini-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-tab-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.mini-tab-x:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.mini-tab-x svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mini-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--term-bg);
+}
+
+.mini-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mini-host[hidden] {
+  display: none;
+}
+
 /* Aba de painel */
 .ctab {
   display: flex;

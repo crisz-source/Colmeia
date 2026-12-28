@@ -1283,6 +1283,23 @@ try {
     return `${r.acesos} favos acesos; ${r.dica.slice(0, 90)}`;
   });
 
+  await check("mini-colmeia: agente aberto por outro vai ao painel flutuante, não ao grid; needs_you destaca", async () => {
+    await novaConversa();
+    const emitEv = (event, payload) =>
+      jsAsync("const [event, payload, done] = arguments; window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event, payload }).then(() => done(1), (e) => done('ERRO ' + e));", event, payload);
+    const view = { id: 987654, kind: "claude", origin: "agent", title: "qa", cwd: TMP, name: "qa", task: null, branch: null, agent: "meus-agentes:qa", status: { state: "working" } };
+    await emitEv("pane-created", view);
+    const r = await until("painel da mini-colmeia", () =>
+      js("const p = document.querySelector('#mini-colmeia'); const tab = document.querySelector('#mini-colmeia .mini-tab[data-pane-tab=\"987654\"] .mini-tab-name'); const noGrid = !document.querySelector('.workspace [data-pane-tab=\"987654\"]'); return p && !p.hidden && tab ? { nome: tab.textContent, noGrid, count: document.querySelector('#mini-count').textContent } : null"));
+    if (r.nome !== "qa" || !r.noGrid || r.count !== "1") throw new Error(JSON.stringify(r));
+    await emitEv("pane-status", { id: 987654, status: { state: "needs_you", reason: "permission", message: null } });
+    const alerta = await until("destaque", () => js("return document.querySelector('#mini-colmeia')?.dataset.alert === 'true' ? 1 : null"));
+    await shot("36-mini-colmeia");
+    await emitEv("pane-closed", 987654);
+    const sumiu = await until("some ao fechar", () => js("const p = document.querySelector('#mini-colmeia'); return p && p.hidden ? 1 : null"));
+    return `aba "qa" na mini-colmeia, fora do grid; needs_you destacou (${alerta}); fechou e sumiu (${sumiu})`;
+  });
+
   const runsText = () => js("return [...document.querySelectorAll('#rt-runs .rt-run')].map(li => li.className.replace('rt-run ', '') + ': ' + li.textContent)");
 
   await check("rotinas: criar, rodar agora, o registro passa de uma rodada à outra e abre a conversa", async () => {

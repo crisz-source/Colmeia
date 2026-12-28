@@ -68,6 +68,7 @@ o que cada um está fazendo.
 | Vários terminais espalhados | **Grid** com até 16 terminais reais, em abas e divisões que você arrasta |
 | Não saber o estado de cada Claude | **Status ao vivo** em cada aba, com notificação do Windows quando um deles espera resposta |
 | Agentes rodando sem ninguém ver | Cada agente abre **num painel do grid**: você acompanha, responde e intervém |
+| Um agente que chama outro tomando a tela | Agentes abertos **por outro agente** vão para a **mini-colmeia**, um painel flutuante dentro da janela (arrasta, redimensiona, recolhe), com uma aba por agente; ele se destaca quando um precisa de você |
 | Agentes genéricos, sem padrão | Só abre **os seus agentes**, definidos numa pasta sua, cada um com o próprio roteiro (skill) e as próprias regras |
 | Um relatório por agente, espalhados | **Relatório completo**: um HTML só, com um menu por agente e tudo o que cada um encontrou |
 | Perder o trabalho ao fechar | **Sessão salva**: ao abrir de novo, os painéis voltam e o Claude retoma a conversa |

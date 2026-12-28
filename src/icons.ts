@@ -13,6 +13,7 @@ export const icons = {
   file: svg(`<path d="M4 2.5h5L12.5 6v7.5H4Z"/><path d="M9 2.5V6h3.5"/>`, 14),
   chevronRight: svg(`<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>`, 12),
   chevronDown: svg(`<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>`, 12),
+  chevronUp: svg(`<path d="m4.5 9.5 3.5-3.5 3.5 3.5"/>`, 12),
   refresh: svg(`<path d="M12.5 8a4.5 4.5 0 1 1-1.3-3.2"/><path d="M12.5 2.8v2.4h-2.4"/>`, 14),
   popout: svg(`<path d="M9 2.5h4.5V7"/><path d="M13.5 2.5 8 8"/><path d="M11.5 9.5v3c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.6.4-1 1-1h3"/>`, 13),
   dock: svg(`<rect x="2.5" y="2.5" width="11" height="11" rx="1.2"/><path d="M9.5 6.5 6.5 9.5M6.5 6.5v3h3"/>`),

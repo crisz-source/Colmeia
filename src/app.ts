@@ -23,6 +23,7 @@ import type { Kind, PaneView, Status } from "./pane";
 import { progress, statusLabel } from "./status";
 import { chosenSkin, currentTheme, onThemeChange, setTheme, type Skin, type Theme, toggleTheme } from "./theme";
 import { MAX_PANES, Workspace } from "./workspace";
+import { MiniColmeia } from "./mini_colmeia";
 
 interface ShellInfo {
   name: string;
@@ -115,8 +116,27 @@ function say(text: string): void {
 }
 
 let workspace: Workspace;
+let mini: MiniColmeia;
 let notifier: Notifier;
 let chat: ChatManager;
+
+/** Painéis do Claude de todo lugar: o grid e a mini-colmeia dos agentes. */
+function allPaneViews(): PaneView[] {
+  return [...(workspace?.views() ?? []), ...(mini?.views() ?? [])];
+}
+
+/** Acha o painel (grid ou mini) e o traz à frente. */
+function focusPane(id: number): boolean {
+  if (workspace.has(id)) {
+    workspace.focus(id);
+    return true;
+  }
+  if (mini?.has(id)) {
+    mini.focus(id);
+    return true;
+  }
+  return false;
+}
 
 /** Abre `n` terminais do tipo escolhido; com `group`, como abas dele. */
 async function openPanes(n: number, group?: DockviewGroupPanel): Promise<number> {
@@ -461,6 +481,11 @@ function goToThread(t: Thread): void {
 
 /** Vai ao painel do agente (clique na notificação). */
 function goToPane(id: number): void {
+  if (mini?.has(id)) {
+    showHome(false);
+    mini.focus(id);
+    return;
+  }
   if (!workspace.view(id)) return say("Esse agente já foi fechado.");
   showHome(false);
   workspace.focus(id);
@@ -583,7 +608,7 @@ function hiveData(): HiveData {
     let st: HiveState = "off";
     let delegated = false;
     let open = 0;
-    for (const v of workspace.views()) {
+    for (const v of allPaneViews()) {
       if (v.kind !== "claude") continue;
       if (shortAgent(v.agent) !== a.name) continue;
       const s = fromPane(v.status.state);
@@ -608,7 +633,7 @@ function hiveData(): HiveData {
  * conversa nova com o agente. */
 function hivePick(agent: string | null): void {
   $<HTMLDialogElement>("#hive").close();
-  const panes = workspace.views().filter((v) => v.kind === "claude" && shortAgent(v.agent) === agent);
+  const panes = allPaneViews().filter((v) => v.kind === "claude" && shortAgent(v.agent) === agent);
   const threads = chat.all().filter((t) => shortAgent(t.info.agent) === agent);
   const order = ["needs_you", "working", "starting", "idle"];
   const pane = [...panes].sort((a, b) => order.indexOf(a.status.state) - order.indexOf(b.status.state))[0];
@@ -1128,7 +1153,7 @@ function renderEmpty(host: HTMLElement): void {
 // --- Agentes e histórico ---------------------------------------------
 /** Resumo no título do Histórico e o alerta de quem precisa de você. */
 function renderAgents(): void {
-  const views = workspace.views().filter((v) => v.kind === "claude");
+  const views = allPaneViews().filter((v) => v.kind === "claude");
   const p = progress(views);
   const parts = [];
   if (p.total) parts.push(`${p.done} de ${p.total} concluído${p.total === 1 ? "" : "s"}`);
@@ -1158,7 +1183,7 @@ function renderAgents(): void {
       b.className = "alert-item";
       b.innerHTML = `<span class="ico" data-icon="alert"></span><span class="alert-text"></span><span class="alert-go">Ir</span>`;
       b.querySelector(".alert-text")!.textContent = `${v.name ?? v.title}: ${statusLabel(v.status).replace("precisa de você: ", "")}`;
-      b.addEventListener("click", () => workspace.focus(v.id));
+      b.addEventListener("click", () => focusPane(v.id));
       return b;
     }),
   );
@@ -1454,7 +1479,7 @@ function renderConnect(): void {
   const actions = $("#connect-actions");
   const card = $("#connect-card");
   const m = state.mcp;
-  const agentViews = workspace.views().filter((v) => v.origin === "agent");
+  const agentViews = allPaneViews().filter((v) => v.origin === "agent");
   const p = progress(agentViews);
   card.dataset.state = m?.points_here ? "connected" : "off";
   const dot = $("#pill-dot");
@@ -1654,7 +1679,7 @@ function onChange(): void {
   renderAgents();
   renderConnect();
   renderFooter();
-  notifier.count(progress(workspace.views()).needsYou + chat.all().filter((t) => t.state === "needs_you").length);
+  notifier.count(progress(allPaneViews()).needsYou + chat.all().filter((t) => t.state === "needs_you").length);
 }
 
 export async function runMain(): Promise<void> {
@@ -1668,7 +1693,7 @@ export async function runMain(): Promise<void> {
     appVersion = i.version;
     paintVersion(updateAvailable?.version ?? null, updateAvailable?.current ?? null);
     notifier.setWindow(i.window);
-    notifier.count(progress(workspace.views()).needsYou);
+    notifier.count(progress(allPaneViews()).needsYou);
   });
   chat = new ChatManager($("#chat-log"), $("#chat-dock"), {
     onChange: () => onChange(),
@@ -1691,6 +1716,10 @@ export async function runMain(): Promise<void> {
     onLayout: (layout) => void invoke("set_layout", { layout }).catch(() => undefined),
     onNewTab: (group) => void openPanes(1, group),
     onToChat: (id) => void paneToChat(id),
+  });
+  mini = new MiniColmeia($(".main"), {
+    onChange,
+    onClose: (id) => void invoke("close_pane", { id }).catch((e) => say(String(e))),
   });
   wireConfirmClose();
   wireSidebars();
@@ -1770,16 +1799,26 @@ export async function runMain(): Promise<void> {
   await listen("agents-changed", () => void renderMine());
 
   await listen<{ id: number; status: Status }>("pane-status", (e) => {
+    if (mini.has(e.payload.id)) {
+      mini.setStatus(e.payload.id, e.payload.status);
+      const mv = mini.view(e.payload.id);
+      if (mv) notifier.status(mv, () => goToPane(mv.id));
+      return;
+    }
     workspace.setStatus(e.payload.id, e.payload.status);
     const view = workspace.view(e.payload.id);
     if (view) notifier.status(view, () => goToPane(view.id));
   });
   await listen<PaneView>("pane-created", (e) => {
-    void workspace.add(e.payload);
+    // Agente aberto por outro agente (ou por um Claude pelo MCP) vai para a
+    // mini-colmeia flutuante, não para o grid principal.
+    if (e.payload.origin === "agent") void mini.add(e.payload);
+    else void workspace.add(e.payload);
     refreshHistory(300);
   });
   await listen<number>("pane-closed", (e) => {
-    workspace.forget(e.payload);
+    if (mini.has(e.payload)) mini.forget(e.payload);
+    else workspace.forget(e.payload);
     notifier.forget(e.payload);
     refreshHistory(300);
   });
@@ -1790,6 +1829,7 @@ export async function runMain(): Promise<void> {
   // agentes abertos pelo MCP logo na abertura) não chegaram por evento.
   for (const item of await invoke<(PaneView & { floating: boolean })[]>("list_panes")) {
     if (item.floating) workspace.addFloating(item);
+    else if (item.origin === "agent") void mini.add(item);
     else await workspace.add(item);
   }
 

@@ -5,6 +5,25 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.9] — 2026-12-27
+
+### Adicionado
+- **Mini-colmeia: painel flutuante dos agentes aninhados.** Quando um agente
+  abre outro (o QA chamado numa conversa, o e-mail que chama o redator...),
+  esse agente passa a aparecer num **painel flutuante dentro da janela do
+  Colmeia**, em vez de tomar o grid principal. O painel tem uma aba por agente;
+  você o arrasta pela barra de cima, redimensiona pela ponta superior-esquerda
+  e recolhe. A posição e o tamanho ficam guardados.
+- **Destaque quando precisam de você.** Se um agente do painel pede permissão
+  ou faz uma pergunta, o painel se destaca (borda âmbar) e vem para a frente,
+  abrindo a aba dele; a notificação do Windows continua vindo pelo caminho de
+  sempre.
+
+### Mudado
+- Agentes abertos por outro agente (ou por um Claude pelo MCP) não entram mais
+  no grid de terminais; vão para a mini-colmeia. Os terminais que **você** abre
+  seguem no grid como antes.
+
 ## [0.12.8] — 2026-12-27
 
 ### Adicionado
