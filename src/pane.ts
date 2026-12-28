@@ -22,6 +22,8 @@ export interface PaneView {
   task: string | null;
   branch: string | null;
   agent?: string | null;
+  /** Agente aninhado (aberto por outro agente): vai para a mini-colmeia. */
+  nested?: boolean;
   status: Status;
 }
 

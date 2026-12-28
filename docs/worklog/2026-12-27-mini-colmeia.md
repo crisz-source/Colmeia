@@ -53,3 +53,26 @@ grid e reduz o risco de regressão.
   `pane-created` (origin agent) pela ponte de eventos da webview, confere que o
   cartão aparece em `#mini-colmeia` (aba "qa", contador 1) e **não** no grid,
   depois `pane-status` needs_you → `data-alert`, e `pane-closed` → o painel some.
+
+## Correção 0.12.10 — só os aninhados vão para a mini
+
+A 0.12.9 roteava para a mini **todo** painel `origin == "agent"`. Mas os agentes
+de topo (o `spawn_agents` do Claude que o usuário coordena) também são
+`origin == agent` — e eles são a função central do grid. O E2E de Linux
+(`tests/e2e/colmeia.mjs`, que faz `spawn_agents` de verdade pelo MCP) pegou isso:
+os 3 agentes iam para a mini, as asserções de grid quebravam e o resto virava
+cascata de "Maximum number of active sessions". O E2E de Windows não pegou
+porque não abre agente real pelo MCP.
+
+Correção — distinguir **aninhado** (agente aberto por outro agente) de topo:
+
+- `app.rs`: `PaneMeta`/`SpawnRequest` ganham `nested: bool`. Todo painel de agente
+  recebe o env `COLMEIA_IN_AGENT=1`; o Claude dele herda, e o `colmeia mcp` que
+  ele lança também.
+- `mcp.rs`: `call_tool` lê `COLMEIA_IN_AGENT` e manda `in_agent` no pedido de controle.
+- `lib.rs`: o handler de controle repassa `in_agent` a `agents::handle`.
+- `agents.rs`: `handle`/`spawn` recebem `caller_is_agent` e marcam `nested` só quando
+  quem chamou é um agente.
+- Frontend: roteia para a mini por `view.nested`, não mais por `origin == "agent"`.
+  Assim os agentes de topo voltam ao grid e só os aninhados vão para a mini.
+- Teste E2E de Windows: o `pane-created` falso agora manda `nested: true`.

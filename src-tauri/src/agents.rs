@@ -51,9 +51,9 @@ struct SpawnArgs {
     permission_mode: Option<String>,
 }
 
-pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str) -> Result<Value, String> {
+pub fn handle(app: &App, name: &str, args: Value, caller_cwd: &str, caller_is_agent: bool) -> Result<Value, String> {
     match name {
-        "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd),
+        "spawn_agents" => spawn(app, serde_json::from_value(args).map_err(|e| format!("argumentos inválidos: {e}"))?, caller_cwd, caller_is_agent),
         "available_agents" => crate::meus_agentes::current().map(|c| {
             let mut v = json!(c);
             // Regras do usuário para quem delega: só aqui, nunca no prompt dos agentes.
@@ -121,7 +121,7 @@ fn agent_mode(requested: Option<&str>) -> Result<String, String> {
     }
 }
 
-fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> {
+fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str, caller_is_agent: bool) -> Result<Value, String> {
     if args.agents.is_empty() {
         return Err("informe ao menos um agente".into());
     }
@@ -178,6 +178,7 @@ fn spawn(app: &App, args: SpawnArgs, caller_cwd: &str) -> Result<Value, String> 
             branch: branch.clone(),
             permission_mode: Some(permission_mode.clone()),
             agent: Some(agent.clone()),
+            nested: caller_is_agent,
             resume: None,
             history: vec![],
             extra_args: extra,
@@ -435,6 +436,7 @@ mod tests {
                 claude_session: Some("sessao".into()),
                 permission_mode: Some("dontAsk".into()),
                 agent: None,
+                nested: false,
                 started_at: 0,
             },
             status: colmeia_core::Status::NeedsYou { reason: colmeia_core::NeedsYouReason::Permission, message: Some("aprovar comando?".into()) },

@@ -127,6 +127,7 @@ async fn spawn_pane(
         branch: None,
         permission_mode: mode.filter(|m| m != "default"),
         agent,
+        nested: false,
         resume: None,
         history: vec![],
         extra_args,
@@ -569,6 +570,7 @@ async fn resume_history(app: State<'_, App>, session: String) -> Result<PaneView
         branch: None,
         permission_mode: None,
         agent: Some(e.agent).filter(|a| !a.is_empty()),
+        nested: false,
         resume: Some(e.session),
         history: vec![],
         extra_args: vec![],
@@ -837,6 +839,9 @@ async fn restore_session(app: State<'_, App>) -> Result<Restored, String> {
             branch: p.branch.clone(),
             permission_mode: p.permission_mode.clone(),
             agent: p.agent.clone(),
+            // Painéis restaurados são os do usuário no grid (agentes aninhados
+            // do MCP são efêmeros e não entram na sessão salva).
+            nested: false,
             resume: p.claude_session.clone(),
             history,
             extra_args: vec![],
@@ -1040,7 +1045,8 @@ fn control_handler(handle: AppHandle) -> control::Handler {
             Some("tool") => {
                 let name = req["name"].as_str().ok_or("name ausente")?;
                 let cwd = req["cwd"].as_str().unwrap_or("/");
-                agents::handle(&app, name, req["args"].clone(), cwd)
+                let in_agent = req["in_agent"].as_bool().unwrap_or(false);
+                agents::handle(&app, name, req["args"].clone(), cwd, in_agent)
             }
             Some("focus") => {
                 if let Some(w) = handle.get_webview_window("main") {

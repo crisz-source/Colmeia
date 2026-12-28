@@ -138,7 +138,10 @@ fn open_endpoint(base: &str) -> Result<String, String> {
 
 fn call_tool(name: &str, args: Value) -> Value {
     let cwd = env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
-    let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd });
+    // Marca herdada quando este MCP roda dentro de um painel de agente: aí os
+    // agentes que ele abrir são aninhados (vão para a mini-colmeia).
+    let in_agent = env::var_os("COLMEIA_IN_AGENT").is_some();
+    let req = json!({ "op": "tool", "name": name, "args": args, "cwd": cwd, "in_agent": in_agent });
     // Claude dentro de um painel: os agentes abrem na mesma janela dele.
     let result = control::endpoint()
         .map_err(|e| format!("canal do Colmeia inacessível: {e}"))

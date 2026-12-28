@@ -1810,9 +1810,9 @@ export async function runMain(): Promise<void> {
     if (view) notifier.status(view, () => goToPane(view.id));
   });
   await listen<PaneView>("pane-created", (e) => {
-    // Agente aberto por outro agente (ou por um Claude pelo MCP) vai para a
-    // mini-colmeia flutuante, não para o grid principal.
-    if (e.payload.origin === "agent") void mini.add(e.payload);
+    // Só os agentes ANINHADOS (abertos por outro agente) vão para a mini-colmeia.
+    // Os agentes de topo (do spawn_agents do seu Claude) seguem no grid.
+    if (e.payload.nested) void mini.add(e.payload);
     else void workspace.add(e.payload);
     refreshHistory(300);
   });
@@ -1829,7 +1829,7 @@ export async function runMain(): Promise<void> {
   // agentes abertos pelo MCP logo na abertura) não chegaram por evento.
   for (const item of await invoke<(PaneView & { floating: boolean })[]>("list_panes")) {
     if (item.floating) workspace.addFloating(item);
-    else if (item.origin === "agent") void mini.add(item);
+    else if (item.nested) void mini.add(item);
     else await workspace.add(item);
   }
 

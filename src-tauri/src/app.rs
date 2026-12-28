@@ -49,6 +49,10 @@ pub struct PaneMeta {
     pub permission_mode: Option<String>,
     /// Agente do usuário (`plugin:nome`), de `meus_agentes`.
     pub agent: Option<String>,
+    /// Agente aninhado: aberto por outro agente (não pelo Claude que o usuário
+    /// coordena). Vai para a mini-colmeia, não para o grid principal.
+    #[serde(default)]
+    pub nested: bool,
     /// Quando o painel abriu (segundos desde 1970): arquivos de relatório
     /// mais antigos que isso não são deste agente.
     pub started_at: u64,
@@ -82,6 +86,8 @@ pub struct SpawnRequest {
     /// Um dos agentes do usuário (nome curto ou `plugin:nome`): abre com
     /// `--plugin-dir`, `--agent` e as permissões do plugin.
     pub agent: Option<String>,
+    /// Agente aninhado (aberto por outro agente): vai para a mini-colmeia.
+    pub nested: bool,
     /// Retoma esta sessão do Claude (`claude --resume <id>`).
     pub resume: Option<String>,
     /// Tela de uma sessão anterior (shells restaurados).
@@ -157,10 +163,15 @@ impl App {
             }
         };
         args.extend(req.extra_args);
-        let env = vec![
+        let mut env = vec![
             ("COLMEIA_SOCKET".to_string(), self.socket.clone()),
             ("PATH".to_string(), path_with_dir_of(&program)),
         ];
+        // Dentro de um agente: o MCP deste painel herda a marca e, se este
+        // agente abrir outros, eles nascem aninhados (vão para a mini-colmeia).
+        if req.origin == Origin::Agent {
+            env.push(("COLMEIA_IN_AGENT".to_string(), "1".to_string()));
+        }
         let env_remove: Vec<String> = CLAUDE_SESSION_VARS.iter().map(|v| v.to_string()).collect();
         let spec = SpawnSpec {
             env,
@@ -194,6 +205,7 @@ impl App {
             claude_session: req.resume,
             permission_mode: req.permission_mode,
             agent,
+            nested: req.nested,
             started_at: session::now(),
         };
         self.panes.lock().expect("painéis").insert(id, meta.clone());

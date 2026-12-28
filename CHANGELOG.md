@@ -5,6 +5,17 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.10] — 2026-12-28
+
+### Corrigido
+- **Mini-colmeia só para agentes aninhados.** Na 0.12.9, *todos* os agentes
+  abertos pelo MCP (inclusive os de topo, do `spawn_agents` do seu Claude) iam
+  para a mini-colmeia, tirando-os do grid principal — a função central de
+  acompanhar os agentes no grid. Agora só os **aninhados** (um agente que abre
+  outro) vão para a mini; os agentes de topo seguem no grid, como sempre. O
+  backend marca o aninhamento (um agente que abre outros herda `COLMEIA_IN_AGENT`,
+  e o MCP dele repassa isso), então a distinção é confiável.
+
 ## [0.12.9] — 2026-12-27
 
 ### Adicionado

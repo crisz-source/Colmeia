@@ -1287,7 +1287,7 @@ try {
     await novaConversa();
     const emitEv = (event, payload) =>
       jsAsync("const [event, payload, done] = arguments; window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event, payload }).then(() => done(1), (e) => done('ERRO ' + e));", event, payload);
-    const view = { id: 987654, kind: "claude", origin: "agent", title: "qa", cwd: TMP, name: "qa", task: null, branch: null, agent: "meus-agentes:qa", status: { state: "working" } };
+    const view = { id: 987654, kind: "claude", origin: "agent", nested: true, title: "qa", cwd: TMP, name: "qa", task: null, branch: null, agent: "meus-agentes:qa", status: { state: "working" } };
     await emitEv("pane-created", view);
     const r = await until("painel da mini-colmeia", () =>
       js("const p = document.querySelector('#mini-colmeia'); const tab = document.querySelector('#mini-colmeia .mini-tab[data-pane-tab=\"987654\"] .mini-tab-name'); const noGrid = !document.querySelector('.workspace [data-pane-tab=\"987654\"]'); return p && !p.hidden && tab ? { nome: tab.textContent, noGrid, count: document.querySelector('#mini-count').textContent } : null"));
