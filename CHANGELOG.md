@@ -5,6 +5,18 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.12] — 2026-12-30
+
+### Melhorado
+- **Rotinas: parada graciosa perto do limite de tempo.** Cada rodada agora
+  avisa o agente de quanto tempo ele tem (o limite da rodada menos uma margem;
+  ~110 min no padrão de 2 h). Ao se aproximar desse tempo, o agente para de
+  começar tarefas novas, fecha o que está em andamento e grava o registro
+  `<estado>` com o que ficou pendente — assim a próxima rodada **continua de
+  onde parou** em vez de refazer. O encerramento no limite segue como rede de
+  segurança, e a mensagem de erro passa a mostrar o limite real (antes dizia
+  "2 horas" fixo mesmo quando o limite era outro).
+
 ## [0.12.11] — 2026-12-28
 
 ### Adicionado

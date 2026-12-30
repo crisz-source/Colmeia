@@ -40,6 +40,11 @@ use crate::session;
 
 /// Tempo máximo de uma rodada; passou disso, o agente é encerrado.
 const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
+/// Margem antes do encerramento seco: o agente é avisado de um orçamento de
+/// tempo menor que o limite para fechar e gravar o `<estado>` antes do kill.
+const SOFT_MARGIN: Duration = Duration::from_secs(10 * 60);
+/// Orçamento mínimo informado ao agente, mesmo com limite curto (ex.: em teste).
+const MIN_BUDGET: Duration = Duration::from_secs(5 * 60);
 /// Teto de um comando do Bash numa rodada (1 h), abaixo do limite da rodada.
 const BASH_MAX_MS: &str = "3600000";
 /// Trava mais velha que isto é de uma rodada que caiu sem apagá-la.
@@ -371,9 +376,29 @@ pub fn cancel_agent(agente: &str) -> Result<usize, String> {
 
 // --- pedido e resposta --------------------------------------------------------
 
+/// Limite efetivo de uma rodada: `COLMEIA_ROTINA_LIMITE_S` (segundos) ou `MAX_RUN`.
+fn run_limit() -> Duration {
+    std::env::var("COLMEIA_ROTINA_LIMITE_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(MAX_RUN)
+}
+
+/// Minutos de orçamento a partir de um limite: limite menos a margem, com piso.
+fn budget_from(limit: Duration) -> u64 {
+    limit.saturating_sub(SOFT_MARGIN).max(MIN_BUDGET).as_secs() / 60
+}
+
+/// Minutos que o agente tem para trabalhar antes de começar a fechar a rodada.
+/// É o orçamento informado no prompt.
+fn budget_minutes() -> u64 {
+    budget_from(run_limit())
+}
+
 /// O texto mandado ao agente em cada rodada: as regras de rotina, o estado da
 /// rodada anterior e o pedido.
-pub fn build_prompt(r: &Rotina, state: &str, now: &str) -> String {
+pub fn build_prompt(r: &Rotina, state: &str, now: &str, budget_min: u64) -> String {
     let state = state.trim();
     let state_part = if state.is_empty() {
         "Primeira rodada: ainda não há registro do que já foi feito.".to_string()
@@ -388,7 +413,8 @@ pub fn build_prompt(r: &Rotina, state: &str, now: &str) -> String {
          3. Use o registro abaixo para não repetir o que já foi feito nem mostrar de novo o que já foi mostrado.\n\
          4. Comece a resposta com uma linha \"Resumo: \" e uma frase curta, de até 25 palavras, do que esta rodada trouxe ou fez.\n\
          5. No fim da resposta, escreva o registro atualizado entre {STATE_OPEN} e {STATE_CLOSE}: o que já foi feito (com identificadores, como o link de cada item) e o que ficou pendente. No máximo 100 linhas; tire o que for antigo e não fizer mais falta.\n\
-         6. Se esta rodada não trouxe nada novo para o usuário ver, escreva {QUIET_MARK} numa linha própria (fora do registro): a rodada fica registrada, mas sem aviso.\n\n\
+         6. Se esta rodada não trouxe nada novo para o usuário ver, escreva {QUIET_MARK} numa linha própria (fora do registro): a rodada fica registrada, mas sem aviso.\n\
+         7. Você tem cerca de {budget_min} minutos nesta rodada. Ao se aproximar desse tempo, pare de começar itens novos, termine o que já abriu e garanta que o registro do item 5 está escrito e atualizado, com o que ficou pendente. Assim a próxima rodada continua daqui e você nunca é cortado no meio de uma tarefa.\n\n\
          {state_part}\n\n\
          Pedido:\n{pedido}",
         nome = r.nome,
@@ -783,7 +809,7 @@ fn execute(r: &Rotina) -> Execucao {
                 }
             }
             if timed_out {
-                run.erro = Some("passou de 2 horas e foi encerrada".into());
+                run.erro = Some(format!("passou do tempo-limite da rodada ({} min) e foi encerrada", run_limit().as_secs() / 60));
             } else if out.result.is_none() {
                 let tail = stderr.trim();
                 run.erro = Some(if tail.is_empty() { "o agente terminou sem resposta".into() } else { tail.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect() });
@@ -829,7 +855,7 @@ fn spawn_and_read(r: &Rotina, d: &Path) -> Result<(Outcome, bool, String), Strin
     no_console(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("não foi possível abrir {}: {e}", program.display()))?;
 
-    let prompt = build_prompt(r, &fs::read_to_string(state_file(d, &r.id)).unwrap_or_default(), &now_text());
+    let prompt = build_prompt(r, &fs::read_to_string(state_file(d, &r.id)).unwrap_or_default(), &now_text(), budget_minutes());
     let line = json!({ "type": "user", "message": { "role": "user", "content": prompt } }).to_string();
     if let Some(mut stdin) = child.stdin.take() {
         // Sem mais mensagens: fechar a entrada faz o `-p` terminar depois da resposta.
@@ -847,7 +873,7 @@ fn spawn_and_read(r: &Rotina, d: &Path) -> Result<(Outcome, bool, String), Strin
         });
     }
     let child = Arc::new(Mutex::new(child));
-    let deadline = Instant::now() + std::env::var("COLMEIA_ROTINA_LIMITE_S").ok().and_then(|s| s.parse().ok()).map(Duration::from_secs).unwrap_or(MAX_RUN);
+    let deadline = Instant::now() + run_limit();
     let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let (child, timed_out) = (child.clone(), timed_out.clone());
@@ -1117,16 +1143,29 @@ mod tests {
     }
 
     #[test]
+    fn orcamento_desconta_margem_com_piso() {
+        // Limite padrão de 2 h: orçamento = 120 − 10 = 110 min.
+        assert_eq!(budget_from(MAX_RUN), 110);
+        // Limite curto (teste): o piso de 5 min vale.
+        assert_eq!(budget_from(Duration::from_secs(120)), 5);
+        // Limite igual à margem: cai no piso.
+        assert_eq!(budget_from(SOFT_MARGIN), 5);
+        // Limite de 1 h: 60 − 10 = 50 min.
+        assert_eq!(budget_from(Duration::from_secs(60 * 60)), 50);
+    }
+
+    #[test]
     fn pedido_traz_regras_estado_e_pedido() {
         let d = std::env::temp_dir();
         let mut r = rotina(&d);
         r.horarios = vec!["08:00".into()];
         let r = validate(r).unwrap();
-        let first = build_prompt(&r, "", "25/12/2026 08:00");
+        let first = build_prompt(&r, "", "25/12/2026 08:00", 110);
         assert!(first.contains("Primeira rodada"));
         assert!(first.contains("confira no destino"));
+        assert!(first.contains("cerca de 110 minutos"));
         assert!(first.ends_with("Pedido:\nBusque vagas novas."));
-        let next = build_prompt(&r, "feito: vaga 1\n", "x");
+        let next = build_prompt(&r, "feito: vaga 1\n", "x", 110);
         assert!(next.contains("<estado>\nfeito: vaga 1\n</estado>"));
         // O Claude simulado dos testes reage a estas palavras; o texto fixo
         // do pedido não pode tê-las.
@@ -1159,7 +1198,7 @@ mod tests {
         // A marca dentro do registro não conta: só a resposta decide.
         assert!(!is_quiet("Resumo: 1 e-mail novo.\n<estado>\nregra: <nada-novo/> quando vazio\n</estado>"));
         assert!(!is_quiet("Resumo: 2 e-mails novos."));
-        assert!(build_prompt(&validate(Rotina { horarios: vec!["08:00".into()], ..rotina(&std::env::temp_dir()) }).unwrap(), "", "x").contains(QUIET_MARK));
+        assert!(build_prompt(&validate(Rotina { horarios: vec!["08:00".into()], ..rotina(&std::env::temp_dir()) }).unwrap(), "", "x", 110).contains(QUIET_MARK));
         // Execução antiga, gravada antes do campo, lê como não quieta.
         let old: Execucao = serde_json::from_str(r#"{"rotina":"r","inicio":1,"fim":2,"status":"ok"}"#).unwrap();
         assert!(!old.quieta);

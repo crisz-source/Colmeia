@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.12": {
+    items: ["Rotinas que rodam muito tempo agora param com jeito: perto do limite da rodada, o agente para de começar tarefas novas, fecha o que está em andamento e anota o que ficou pendente — e a próxima rodada continua de onde parou, em vez de refazer. Antes, uma rodada longa era cortada no meio e a seguinte recomeçava do zero."],
+    stops: [],
+  },
   "0.12.11": {
     items: ["Nas Rotinas, o botão \u201cCancelar agendamento\u201d desliga de uma vez todas as rotinas daquele agente (desmarca \u201cRodar nos horários\u201d e tira as tarefas do Agendador). Nada é apagado: é só remarcar \u201cRodar nos horários\u201d para religar."],
     stops: [],
