@@ -17,6 +17,10 @@ use crate::{paths, session};
 
 pub const MAX_PANES: usize = 16;
 
+/// Canal desta janela, para os Claudes do chat (os painéis recebem o seu em
+/// `spawn`): é por ele que o navegador do agente acha o Colmeia certo.
+pub static SOCKET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -119,6 +123,7 @@ pub struct App {
 
 impl App {
     pub fn new(mgr: Arc<PaneManager>, handle: AppHandle, socket: String, window_no: u32) -> Self {
+        let _ = SOCKET.set(socket.clone());
         Self {
             mgr,
             panes: Mutex::new(HashMap::new()),
@@ -409,7 +414,12 @@ pub fn claude_agent_args(asked: Option<&str>, subagent: Option<&str>) -> Result<
     // --no-chrome: sem ele, o Claude Code 2.1.312 abre perguntando se usa o
     // navegador do usuário, antes de qualquer hook; o agente fica em
     // "starting" para sempre e wait_for_agents nunca termina.
+    // O navegador do agente (`navegador:` no cabeçalho) é outro: um Chrome
+    // com perfil próprio, pelo MCP `colmeia navegador`.
     let mut a = add_images_dir();
+    if let Some(cfg) = catalog.write_mcp(&full)? {
+        a.extend(["--mcp-config".to_string(), cfg.display().to_string()]);
+    }
     a.extend([
         "--settings".to_string(),
         settings.display().to_string(),

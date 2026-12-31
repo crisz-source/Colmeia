@@ -40,6 +40,8 @@ pub struct AgentDef {
     pub description: String,
     #[serde(skip)]
     pub skills: Vec<String>,
+    /// Sites do navegador do agente (`navegador:`); `None` = sem navegador.
+    pub navegador: Option<Vec<String>>,
 }
 
 /// Padrão visual dos relatórios: todo agente do usuário recebe, para os
@@ -470,7 +472,7 @@ pub fn prepare(dir: &Path) -> Result<Value, String> {
 /// `name`, `description` e `skills` do frontmatter; sem `name`, o nome do
 /// arquivo. `skills` aceita `a, b`, `[a, b]` ou lista em linhas `- a`.
 pub(crate) fn parse_agent(text: &str, stem: &str) -> AgentDef {
-    let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![] };
+    let mut def = AgentDef { name: stem.to_string(), description: String::new(), skills: vec![], navegador: None };
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return def;
@@ -489,6 +491,7 @@ pub(crate) fn parse_agent(text: &str, stem: &str) -> AgentDef {
         match k.trim() {
             "name" if !v.is_empty() => def.name = v,
             "description" => def.description = v,
+            "navegador" => def.navegador = crate::navegador::parse_sites(&v),
             "skills" if v.is_empty() => in_skills = true,
             "skills" => {
                 def.skills = v
@@ -607,8 +610,27 @@ impl Catalog {
         if let Some(de) = &self.raiz_declarada {
             traduz_regras(&mut p, de, &self.dir.display().to_string());
         }
+        if let Some(sites) = self.navegador(short) {
+            crate::navegador::permissoes(&mut p, sites);
+        }
         settings["permissions"] = p;
         Ok(settings)
+    }
+
+    /// Sites do navegador do agente; `None` = sem navegador.
+    fn navegador(&self, short: &str) -> Option<&[String]> {
+        self.agents.iter().find(|a| a.name == short)?.navegador.as_deref()
+    }
+
+    /// Grava o `--mcp-config` do agente com navegador; os outros não têm.
+    pub fn write_mcp(&self, full: &str) -> Result<Option<PathBuf>, String> {
+        let short = full.split(':').next_back().unwrap_or(full);
+        let Some(sites) = self.navegador(short) else { return Ok(None) };
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
+        let path = paths::runtime_dir().map_err(|e| e.to_string())?.join(format!("agent-mcp-{short}.json"));
+        let json = serde_json::to_vec_pretty(&crate::navegador::mcp_config(&exe, short, sites)).map_err(|e| e.to_string())?;
+        session::write_atomic(&path, &json).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Some(path))
     }
 
     /// Grava o `--settings` de um agente. Um arquivo por agente: cada um tem
@@ -658,8 +680,9 @@ mod tests {
                     name: "k8s-auditor".into(),
                     description: "Auditor de clusters. Somente leitura.".into(),
                     skills: vec!["k8s-cluster-audit".into()],
+                    navegador: None,
                 },
-                AgentDef { name: "log-hunter".into(), description: String::new(), skills: vec![] },
+                AgentDef { name: "log-hunter".into(), description: String::new(), skills: vec![], navegador: None },
             ]
         );
         assert_eq!(c.resolve("k8s-auditor").unwrap(), "meus-agentes:k8s-auditor");
@@ -738,6 +761,22 @@ mod tests {
         fs::create_dir_all(d.join("extra/agents")).unwrap();
         fs::write(d.join("extra/agents/novo.md"), "---\nname: novo\ndescription: n\n---\n").unwrap();
         assert_eq!(load(&d).unwrap().novos, [Candidate { name: "novo".into(), rel: "extra/agents/novo.md".into() }]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn navegador_so_para_o_agente_que_declara_sites() {
+        let d = plugin("navegador");
+        fs::write(d.join("permissoes.json"), r#"{"permissions":{"allow":["Read"]}}"#).unwrap();
+        fs::write(d.join("agents/garimpo.md"), "---\nname: garimpo\nnavegador: olx.com.br\n---\nx").unwrap();
+        fs::write(d.join("agents/errado.md"), "---\nname: errado\nnavegador: sim\n---\nx").unwrap();
+        let c = load(&d).unwrap();
+        let regras = |n: &str| c.settings_json("colmeia", n).unwrap()["permissions"].to_string();
+        assert!(regras("garimpo").contains("mcp__navegador__confirmar"));
+        assert!(!regras("k8s-auditor").contains("navegador") && !regras("errado").contains("navegador"));
+        assert!(c.write_mcp("meus-agentes:k8s-auditor").unwrap().is_none());
+        let cfg = fs::read_to_string(c.write_mcp("meus-agentes:garimpo").unwrap().unwrap()).unwrap();
+        assert!(cfg.contains("olx.com.br"), "{cfg}");
         let _ = fs::remove_dir_all(&d);
     }
 

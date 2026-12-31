@@ -5,6 +5,28 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.13] — 2026-12-30
+
+### Adicionado
+- **Agentes com navegador próprio.** Ao criar um agente, a opção "Este agente
+  pode usar um navegador" e a lista de sites dão a ele um Chrome (ou Edge) só
+  dele, com perfil separado e sem as contas do usuário. Em agente que já
+  existe, é a linha `navegador: site.com.br` no cabeçalho.
+- **Janelinha ao vivo** ao lado, com o endereço, o que o agente está fazendo e
+  os botões **Assumir controle**, **Pausar** e **Parar**. Ela se destaca quando
+  o agente precisa de você (login, CAPTCHA).
+- **Usar a página dentro da janelinha:** ao assumir o controle ela amplia, e
+  você clica, rola e digita ali (login, por exemplo). **Abrir janela** traz o
+  navegador de verdade.
+- **Sistemas de trabalho:** lê e clica dentro de iframes; em telas desenhadas
+  (planilha, mapa) usa a imagem, cliques por posição e teclado.
+- **Arquivos:** baixa para `Downloads\Colmeia\<agente>` e anexa arquivos do
+  computador, sempre com aprovação. Programas não são guardados; chaves e
+  senhas não são anexadas.
+- **Limites:** só abre os sites da lista; ação com efeito (enviar, comprar,
+  publicar, apagar) pede aprovação, com detecção pelo tipo e texto do botão;
+  não preenche senha, código nem cartão.
+
 ## [0.12.12] — 2026-12-30
 
 ### Melhorado

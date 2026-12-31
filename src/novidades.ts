@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.13": {
+    items: ["Agentes com navegador: ao criar um agente, marque \u201cEste agente pode usar um navegador\u201d e diga em quais sites. Ele ganha um Chrome (ou Edge) só dele, separado do seu e sem as suas contas.", "Uma janelinha ao lado mostra ao vivo o que ele está fazendo. Assuma o controle para clicar e digitar ali mesmo (um login, por exemplo), ou use Pausar e Parar.", "Serve para sistemas de trabalho: ele lê telas dentro de quadros, baixa relatórios e anexa arquivos, sempre com a sua aprovação.", "Antes de enviar, comprar, publicar ou apagar, ele deve pedir a sua aprovação. Senhas e cartões ele não preenche: quem digita é você."],
+    stops: [{ target: ["#mine-edit"], title: "Agente com navegador", text: "Em Editar agentes, + Agente tem a opção do navegador. Num agente que já existe, acrescente no cabeçalho a linha navegador: com os sites, por exemplo navegador: olx.com.br." }],
+  },
   "0.12.12": {
     items: ["Rotinas que rodam muito tempo agora param com jeito: perto do limite da rodada, o agente para de começar tarefas novas, fecha o que está em andamento e anota o que ficou pendente — e a próxima rodada continua de onde parou, em vez de refazer. Antes, uma rodada longa era cortada no meio e a seguinte recomeçava do zero."],
     stops: [],

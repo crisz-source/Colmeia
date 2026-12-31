@@ -49,6 +49,11 @@ pub fn run() -> i32 {
     0
 }
 
+/// Versão do protocolo: a do cliente, se conhecida; senão a estável.
+pub fn versao(pedida: &str) -> &'static str {
+    SUPPORTED_VERSIONS.iter().find(|v| **v == pedida).copied().unwrap_or(SUPPORTED_VERSIONS[1])
+}
+
 /// Responde uma mensagem. Notificações (sem `id`) não têm resposta.
 pub fn handle(msg: &Value) -> Option<Value> {
     let id = msg.get("id").cloned()?;
@@ -56,7 +61,7 @@ pub fn handle(msg: &Value) -> Option<Value> {
     Some(match method {
         "initialize" => {
             let asked = msg["params"]["protocolVersion"].as_str().unwrap_or_default();
-            let version = SUPPORTED_VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED_VERSIONS[1]);
+            let version = versao(asked);
             ok(
                 id,
                 json!({

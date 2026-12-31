@@ -24,6 +24,7 @@ import { progress, statusLabel } from "./status";
 import { chosenSkin, currentTheme, onThemeChange, setTheme, type Skin, type Theme, toggleTheme } from "./theme";
 import { MAX_PANES, Workspace } from "./workspace";
 import { MiniColmeia } from "./mini_colmeia";
+import { PainelNavegador } from "./navegador";
 
 interface ShellInfo {
   name: string;
@@ -1721,6 +1722,7 @@ export async function runMain(): Promise<void> {
     onChange,
     onClose: (id) => void invoke("close_pane", { id }).catch((e) => say(String(e))),
   });
+  await new PainelNavegador($(".main")).ouvir();
   wireConfirmClose();
   wireSidebars();
   wireFolds();

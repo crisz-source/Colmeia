@@ -243,6 +243,7 @@ pub fn create_agents_dir(parent: &Path) -> Result<Value, String> {
         &editor_agentes::agent_template(
             "assistente",
             "Assistente geral: responde dúvidas e ajuda nas tarefas do dia a dia.",
+            None,
         ),
     )?;
     write("permissoes.json", PERMISSOES_PADRAO)?;
@@ -274,7 +275,7 @@ mod tests {
         fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
         fs::write(dir.join(".claude-plugin/plugin.json"), "{\"name\":\"meus-agentes-2\"}").unwrap();
         fs::create_dir_all(dir.join("agents")).unwrap();
-        let text = editor_agentes::agent_template("assistente", "Assistente geral");
+        let text = editor_agentes::agent_template("assistente", "Assistente geral", None);
         fs::write(dir.join("agents/assistente.md"), &text).unwrap();
         fs::write(dir.join("permissoes.json"), PERMISSOES_PADRAO).unwrap();
         let c = meus_agentes::load(&dir).unwrap();

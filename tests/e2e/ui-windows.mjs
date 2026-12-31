@@ -972,6 +972,19 @@ try {
     await until("criado", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
     await until("na barra", () => js("return document.querySelector('#mine [data-agent=\"radar-teste\"]') ? 1 : null"));
     await shot("24-editor");
+    // Agente com navegador: sem site não cria; com site, vai para o cabeçalho.
+    await click("#ed-new-agent");
+    await keysTo("#ed-new-name", "site-teste");
+    await click("#ed-new-nav");
+    await click("#ed-create");
+    await until("pede um site", () => js("return document.querySelector('#ed-form-note').textContent.includes('pelo menos um site') ? 1 : null"));
+    await keysTo("#ed-new-sites", "https://www.olx.com.br/games");
+    await shot("24a-editor-navegador");
+    await click("#ed-create");
+    await until("criado com navegador", () => js("return document.querySelector('#ed-path').textContent === 'agents/site-teste.md' ? 1 : null"));
+    if (!/^navegador: olx\.com\.br$/m.test(readFileSync(join(PLUGIN, "agents", "site-teste.md"), "utf8"))) throw new Error("sem a linha navegador:");
+    await click('#ed-list [data-file="agents/radar-teste.md"]');
+    await until("de volta ao radar-teste", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
     // Excluir: confirma, some da barra, vai para a lixeira; Desfazer devolve.
     await click("#ed-delete");
     const aviso = await until("confirmação", () => js("const c = document.querySelector('#ed-del-confirm'); return c.hidden ? null : c.textContent"));
@@ -1298,6 +1311,36 @@ try {
     await emitEv("pane-closed", 987654);
     const sumiu = await until("some ao fechar", () => js("const p = document.querySelector('#mini-colmeia'); return p && p.hidden ? 1 : null"));
     return `aba "qa" na mini-colmeia, fora do grid; needs_you destacou (${alerta}); fechou e sumiu (${sumiu})`;
+  });
+
+  await check("navegador do agente: janelinha ao vivo, precisa de você, comandos e some ao fechar", async () => {
+    const emitNav = (payload) =>
+      jsAsync("const [payload, done] = arguments; window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'navegador', payload }).then(() => done(1), (e) => done('ERRO ' + e));", payload);
+    const quadro = await js("const c = document.createElement('canvas'); c.width = 600; c.height = 400; const g = c.getContext('2d'); g.fillStyle = '#6a3fb5'; g.fillRect(0, 0, 600, 400); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText('Página de teste', 60, 200); return c.toDataURL('image/jpeg').split(',')[1]");
+    const tela = { id: "t1", agente: "olx", aberto: true, quadro, url: "https://www.olx.com.br/games", acao: "Lendo a página", ajuda: null, modo: "agente" };
+    const ve = () => js("const p = document.querySelector('#navegador'); const v = (s) => p.querySelector(s); return { aberto: !p.hidden, titulo: v('#nav-titulo').textContent, url: v('#nav-url').textContent, estado: v('#nav-estado').textContent, img: v('#nav-img').naturalWidth, assumir: v('#nav-assumir').textContent, pausar: v('#nav-pausar').hidden ? null : v('#nav-pausar').textContent, alerta: p.dataset.alert, abas: v('#nav-abas').hidden ? 0 : v('#nav-abas').children.length }");
+    await emitNav(tela);
+    const a = await until("tela ao vivo", async () => { const r = await ve(); return r.aberto && r.img === 600 ? r : null; });
+    if (a.titulo !== "Navegador · olx" || a.url !== tela.url || a.estado !== "Lendo a página" || a.alerta !== "false" || a.abas) throw new Error(JSON.stringify(a));
+    await shot("37-navegador");
+    await emitNav({ ...tela, quadro: undefined, ajuda: "faça o login", modo: "pausado" });
+    const b = await until("alerta", async () => { const r = await ve(); return r.alerta === "true" ? r : null; });
+    if (b.estado !== "Precisa de você: faça o login" || b.img !== 600) throw new Error(JSON.stringify(b));
+    await click("#nav-assumir");
+    await emitNav({ ...tela, modo: "usuario" });
+    const c = await until("no controle", async () => { const r = await ve(); return r.assumir === "Devolver ao agente" ? r : null; });
+    const grande = await js("const p = document.querySelector('#navegador'); return p.classList.contains('grande') && !document.querySelector('#nav-janela').hidden && document.activeElement.id === 'nav-tela'");
+    if (!grande) throw new Error("não ampliou com o usuário no controle");
+    await shot("38-navegador-controle");
+    if (c.pausar !== null) throw new Error(JSON.stringify(c));
+    const ruim = await invokeAsync("navegador_comando", { id: "t1", comando: "formatar" });
+    if (!ruim.erro) throw new Error("aceitou comando desconhecido");
+    await emitNav({ ...tela, id: "t2", agente: "<img src=x onerror=alert(1)>" });
+    const d = await until("duas abas", async () => { const r = await ve(); return r.abas === 2 ? r : null; });
+    await emitNav({ id: "t1", agente: "olx", aberto: false });
+    await emitNav({ id: "t2", agente: "x", aberto: false });
+    await until("sumiu", async () => ((await ve()).aberto ? null : 1));
+    return `"${a.titulo}"; "${b.estado}"; "${c.assumir}"; ${d.abas} abas; fecha com o navegador`;
   });
 
   const runsText = () => js("return [...document.querySelectorAll('#rt-runs .rt-run')].map(li => li.className.replace('rt-run ', '') + ': ' + li.textContent)");

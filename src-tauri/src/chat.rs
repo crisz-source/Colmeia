@@ -239,6 +239,9 @@ fn chat_process(
     for v in CLAUDE_SESSION_VARS {
         cmd.env_remove(v);
     }
+    if let Some(s) = crate::app::SOCKET.get() {
+        cmd.env("COLMEIA_SOCKET", s);
+    }
     no_console(&mut cmd);
     Ok((cmd, program, agent))
 }

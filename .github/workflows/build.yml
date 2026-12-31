@@ -108,6 +108,11 @@ jobs:
           "WebView2 Runtime $v"
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$v/edgedriver_win64.zip" -OutFile edgedriver.zip
           Expand-Archive edgedriver.zip -DestinationPath edgedriver
+      - name: Navegador dos agentes (Chrome do runner)
+        shell: pwsh
+        env:
+          COLMEIA_BIN: ${{ github.workspace }}\target\debug\colmeia.exe
+        run: node tests/e2e/navegador.mjs
       - name: Teste de interface (WebDriver)
         shell: pwsh
         env:

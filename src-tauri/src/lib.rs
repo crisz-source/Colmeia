@@ -16,6 +16,7 @@ mod imagens;
 mod janela;
 mod mcp;
 mod meus_agentes;
+mod navegador;
 mod notificacao;
 mod paths;
 mod relatorio;
@@ -44,6 +45,7 @@ use app::{installed_shells, App, Kind, Origin, PaneView, SpawnRequest};
 pub use backup::backup_main;
 pub use hook_cli::run as hook_main;
 pub use mcp::run as mcp_main;
+pub use navegador::run as navegador_main;
 pub use rotinas::run_main as rotina_main;
 
 #[derive(Debug, Clone, Serialize)]
@@ -767,10 +769,10 @@ async fn plugin_restore_agent(app: tauri::AppHandle, lixeira: String) -> Result<
 
 /// `kind` é "agent" ou "skill".
 #[tauri::command]
-async fn plugin_create(app: tauri::AppHandle, kind: String, name: String, description: String) -> Result<Value, String> {
+async fn plugin_create(app: tauri::AppHandle, kind: String, name: String, description: String, navegador: Option<String>) -> Result<Value, String> {
     let dir = plugin_dir()?;
     let out = match kind.as_str() {
-        "agent" => editor_agentes::create_agent(&dir, name.trim(), &description)?,
+        "agent" => editor_agentes::create_agent(&dir, name.trim(), &description, navegador.as_deref())?,
         "skill" => editor_agentes::create_skill(&dir, name.trim(), &description)?,
         _ => return Err(format!("tipo desconhecido: {kind}")),
     };
@@ -1032,6 +1034,33 @@ fn dock_pane(handle: AppHandle, id: u64) -> Result<(), String> {
     }
 }
 
+/// Comandos do painel do navegador (assumir, devolver, pausar, parar) à
+/// espera de cada navegador vir buscar.
+#[derive(Default)]
+struct Navegadores(Mutex<HashMap<String, Vec<Value>>>);
+
+#[tauri::command]
+fn navegador_comando(nav: State<'_, Navegadores>, id: String, comando: String) -> Result<(), String> {
+    if !["assumir", "devolver", "pausar", "parar", "janela"].contains(&comando.as_str()) {
+        return Err(format!("comando desconhecido: {comando}"));
+    }
+    nav.0.lock().expect("navegadores").entry(id).or_default().push(json!(comando));
+    Ok(())
+}
+
+/// Mouse e teclado do usuário na janelinha. Não é gravado em lugar nenhum
+/// (pode ser uma senha): espera na memória o navegador vir buscar.
+#[tauri::command]
+fn navegador_entrada(nav: State<'_, Navegadores>, id: String, entrada: Value) -> Result<(), String> {
+    let mut g = nav.0.lock().expect("navegadores");
+    let fila = g.entry(id).or_default();
+    if !entrada.is_object() || fila.len() >= 500 {
+        return Err("o navegador não está respondendo".into());
+    }
+    fila.push(entrada);
+    Ok(())
+}
+
 /// Atende o socket de controle: hooks dos painéis e ferramentas do MCP.
 fn control_handler(handle: AppHandle) -> control::Handler {
     Arc::new(move |req: Value| {
@@ -1061,6 +1090,14 @@ fn control_handler(handle: AppHandle) -> control::Handler {
                     let _ = w.set_focus();
                 }
                 Ok(json!({}))
+            }
+            // O navegador de um agente: a tela vai para o painel e os cliques
+            // do usuário nele voltam na resposta.
+            Some("navegador") => {
+                let id = req["id"].as_str().ok_or("id ausente")?.to_string();
+                let comandos = handle.state::<Navegadores>().0.lock().expect("navegadores").remove(&id).unwrap_or_default();
+                let _ = handle.emit("navegador", &req);
+                Ok(json!({ "comandos": comandos }))
             }
             Some("ping") => Ok(json!({ "app": "colmeia", "version": env!("CARGO_PKG_VERSION") })),
             // Uma rotina terminou (o executor roda fora do app): a tela
@@ -1143,6 +1180,7 @@ pub fn run() {
             meus_agentes::watch(move || {
                 let _ = watcher.emit("agents-changed", ());
             });
+            tauri_app.manage(Navegadores::default());
             tauri_app.manage(App::new(mgr, handle.clone(), socket.clone(), window_no));
             // Reaplica o modo de janela salvo (sobrevive à atualização).
             if let Some(w) = handle.get_webview_window("main") {
@@ -1260,6 +1298,8 @@ pub fn run() {
             chat_close,
             pane_to_chat,
             dirs_exist,
+            navegador_comando,
+            navegador_entrada,
             open_url
         ])
         .build(context())

@@ -233,6 +233,10 @@ function showCreate(kind: "agent" | "skill"): void {
   $("#ed-form-title").textContent = kind === "agent" ? "Novo agente" : "Nova skill";
   $<HTMLInputElement>("#ed-new-name").value = "";
   $<HTMLInputElement>("#ed-new-desc").value = "";
+  $("#ed-nav").hidden = kind !== "agent";
+  $<HTMLInputElement>("#ed-new-nav").checked = false;
+  $<HTMLInputElement>("#ed-new-sites").value = "";
+  $("#ed-nav-more").hidden = true;
   $("#ed-form-note").textContent =
     kind === "agent"
       ? "Cria agents/<nome>.md com um modelo. Sem permissoes.json na raiz, cria também permissoes/<nome>.json vazio (tudo pede permissão)."
@@ -247,8 +251,10 @@ function showCreate(kind: "agent" | "skill"): void {
 async function create(): Promise<void> {
   const name = $<HTMLInputElement>("#ed-new-name").value.trim();
   const description = $<HTMLInputElement>("#ed-new-desc").value.trim();
+  const comNavegador = creating === "agent" && $<HTMLInputElement>("#ed-new-nav").checked;
+  const navegador = comNavegador ? $<HTMLInputElement>("#ed-new-sites").value : null;
   try {
-    const r = await invoke<{ file: string; permissions?: string | null }>("plugin_create", { kind: creating, name, description });
+    const r = await invoke<{ file: string; permissions?: string | null }>("plugin_create", { kind: creating, name, description, navegador });
     await refresh();
     await load(r.file);
     status([`Criado: ${r.file}${r.permissions ? ` e ${r.permissions}` : ""}.`], "ok");
@@ -303,6 +309,11 @@ export function wireEditor(onSay: (text: string) => void): void {
   $("#ed-undo").addEventListener("click", () => void undoDelete());
   $("#ed-new-agent").addEventListener("click", () => guard(() => showCreate("agent")));
   $("#ed-new-skill").addEventListener("click", () => guard(() => showCreate("skill")));
+  $("#ed-new-nav").addEventListener("change", (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    $("#ed-nav-more").hidden = !on;
+    if (on) $<HTMLInputElement>("#ed-new-sites").focus();
+  });
   $("#ed-create").addEventListener("click", () => void create());
   $("#ed-new-name").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

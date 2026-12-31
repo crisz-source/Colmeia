@@ -16,7 +16,7 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 | Regra | Onde |
 |---|---|
 | O MCP **só abre agentes do usuário**: cada item de `spawn_agents` exige `agent`, um dos agentes do plugin configurado em **Meus agentes**. Sem pasta configurada, sem `agent` ou com um nome que não está lá, o pedido é recusado antes de abrir qualquer painel | `AgentSpec` (`agents.rs`), `Catalog::resolve` (`meus_agentes.rs`) |
-| Painel de agente abre com `--plugin-dir`, `--agent <plugin>:<nome>` e `--no-chrome`; o `--settings` dele junta os hooks e o `permissions` de `permissoes.json` (um arquivo só: com dois `--settings`, vale o último). `permissoes.json` com outra chave além de `permissions` é recusado | `App::spawn` (`app.rs`), `Catalog::settings_json` |
+| Painel de agente abre com `--plugin-dir`, `--agent <plugin>:<nome>` e `--no-chrome` (o navegador dos agentes é outro: seção 5); o `--settings` dele junta os hooks e o `permissions` de `permissoes.json` (um arquivo só: com dois `--settings`, vale o último). `permissoes.json` com outra chave além de `permissions` é recusado | `App::spawn` (`app.rs`), `Catalog::settings_json` |
 | As ferramentas de agentes só enxergam e controlam painéis **abertos por elas**. Terminais que você abriu à mão ficam de fora | `agents.rs` (cabeçalho), `agent_id`, `Origin::Agent` |
 | `permission_mode` aceito: `default`, `acceptEdits` e `plan`; sem pedido, `default` (o agente pergunta a você). **`bypassPermissions`, `auto` e `dontAsk` são recusados** | `agent_mode` (`agents.rs`) |
 | No máximo **16 painéis**. Pedir mais agentes que os lugares livres dá erro | `MAX_PANES` (`app.rs`), `agents::spawn` |
@@ -60,7 +60,25 @@ Uso no dia a dia: [MANUAL.md](MANUAL.md).
 | Com agentes trabalhando ou esperando, "Atualizar agora" pede confirmação | `update_now` (`lib.rs`) |
 | A sessão é salva antes do instalador fechar o app | `on_before_exit` (`atualizacao.rs`) |
 
-## 5. Backup
+## 5. Navegador dos agentes
+
+| Regra | Onde |
+|---|---|
+| Só o agente com `navegador: <sites>` no cabeçalho recebe navegador, pelo `--mcp-config` dele. O `--no-chrome` continua em todos: o Chrome do usuário nunca é usado | `Catalog::write_mcp` (`meus_agentes.rs`), `claude_agent_args` (`app.rs`) |
+| O navegador é o Chrome (ou Edge) do PC com perfil próprio por agente, fora da pasta de dados que o backup copia; um perfil, uma conversa por vez | `pasta_perfis`, `garante_aberto` (`navegador.rs`) |
+| O quadro principal só abre `http(s)` nos sites da lista (e subdomínios), também por link, redirecionamento, script e janela nova. `qualquer` não inclui a máquina nem a rede local. Com o usuário no controle a lista não vale (login por outro site), mas o agente não lê página de fora dela | `permitido`, `evento`, `confere_site` (`navegador.rs`) |
+| `clicar` recusa botão que envia formulário ou cujo texto indica efeito (comprar, enviar, aceitar, entrar...). `confirmar` está em `ask` e confere se o botão e o site que o usuário leu são os da página. É detecção por texto: ajuda, não garante | `motivo` (`navegador.js`), `permissoes`, `ferramenta` (`navegador.rs`) |
+| Com `qualquer`, abrir, clicar e digitar também pedem permissão | `permissoes` (`navegador.rs`) |
+| Senha, código e cartão: o agente não preenche | `secreto`, `foca`, `foco` (`navegador.js`) |
+| Download fica retido até `guardar_arquivo` (em `ask`); tipo que executa programa não sai. `anexar` (em `ask`) recusa chaves e senhas | `guardar`, `anexar`, `EXECUTAVEIS`, `arquivo_secreto` (`navegador.rs`) |
+| Iframe só é lido e clicado se for de site da lista | `quadros` (`navegador.rs`) |
+| Enter que pode enviar é recusado no `teclado`; `confirmar_enter` pergunta. Copiar e colar não existem para o agente (usariam a área de transferência do usuário) | `foco` (`navegador.js`), `atalho` (`navegador.rs`) |
+| Mouse e teclado da janelinha só valem com o usuário no controle e não são gravados | `entrada` (`navegador.rs`), `navegador_entrada` (`lib.rs`) |
+| Bloqueio ou CAPTCHA de um site não é contornado: o agente pede ajuda | `INSTRUCTIONS` (`navegador.rs`) |
+| **Parar** fecha o navegador; o agente só volta com `reabrir`, que pergunta | `comando`, `vez_do_agente` (`navegador.rs`) |
+| O navegador fecha com a conversa, mesmo se o processo for morto | `job` (Windows), `PR_SET_PDEATHSIG` (Linux) |
+
+## 6. Backup
 
 | Regra | Onde |
 |---|---|

@@ -403,6 +403,32 @@ arquivo dele, as permissões próprias e a memória para
 `%APPDATA%\Colmeia\backups\agentes\<data-hora>_excluido_<nome>\`.
 **Desfazer a exclusão** devolve tudo; as skills ficam onde estão.
 
+**Agente com navegador.** Em **+ Agente**, marque *Este agente pode usar um
+navegador* e escreva os sites (ex.: `olx.com.br, enjoei.com.br`). Num agente
+que já existe, acrescente ao cabeçalho a linha `navegador: olx.com.br`. Vale na
+próxima conversa.
+
+- Abre um Chrome (ou Edge) **só dele**, com perfil separado: não vê as suas
+  contas. O login que você fizer nele fica guardado para as próximas vezes.
+- A **janelinha** mostra a tela ao vivo. **Assumir controle** a
+  amplia e você clica e digita ali mesmo (login, CAPTCHA); **Abrir janela**
+  mostra o navegador de verdade, para escolher arquivos ou logins que abrem
+  outra janela. Com **Devolver ao agente** ele continua. **Pausar** segura e **Parar** fecha.
+- Só os sites da lista abrem. `navegador: qualquer` libera os sites públicos,
+  e aí ele pergunta antes de abrir, clicar e digitar.
+- Enviar, comprar, publicar ou apagar pede a sua aprovação. O Colmeia reconhece
+  esses botões pelo tipo e pelo texto; um botão com nome incomum pode escapar.
+  Não dê a um agente um site em que um clique errado custe caro.
+- **Arquivos:** o que ele baixa só sai do navegador com a sua aprovação, para
+  `Downloads\Colmeia\<agente>`. Anexar um arquivo seu também pergunta.
+- **Planilha, mapa e outras telas desenhadas:** ele trabalha pela imagem, o que é
+  mais lento e erra mais; botões desenhados ali não são reconhecidos.
+- O que o agente lê na página vai para o Claude. Em sistema da empresa,
+  confira antes se você tem autorização.
+- Numa **rotina** não há quem aprove: ele pesquisa e lê, mas não envia nem compra.
+- Um agente usa um navegador por vez: com duas conversas, a segunda avisa que
+  está em uso. Alguns sites recusam automação; o Colmeia não contorna isso.
+
 **Já tem agentes numa pasta qualquer?** Clique em **Escolher pasta dos
 agentes** (seção Agentes da barra). O Colmeia procura agentes também fora de
 `agents/` (em subpastas `*/agents/`, em `.claude/agents/` e em `.md` soltos

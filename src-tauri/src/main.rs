@@ -7,6 +7,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("hook") => std::process::exit(colmeia_lib::hook_main()),
         Some("mcp") => std::process::exit(colmeia_lib::mcp_main()),
+        // O navegador de um agente (servidor MCP aberto pelo Claude Code).
+        Some("navegador") => std::process::exit(colmeia_lib::navegador_main(&std::env::args().skip(2).collect::<Vec<_>>())),
         // Uma rotina rodando sozinha (chamada pelo Agendador ou por "Rodar agora").
         Some("rotina") => std::process::exit(colmeia_lib::rotina_main(&std::env::args().skip(2).collect::<Vec<_>>())),
         // Backup diário das 23h59 (chamado pelo Agendador do Windows).

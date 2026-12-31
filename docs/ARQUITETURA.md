@@ -88,7 +88,7 @@ e inicia `colmeia.exe mcp` como processo filho, conversando por stdin/stdout.
 Apresentação (`initialize`):
 ```
 Claude Code → {"method":"initialize","params":{"protocolVersion":"2025-06-18", ...}}
-colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.12.12"}}
+colmeia mcp → {"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"colmeia","version":"0.12.13"}}
 ```
 
 "Quais ferramentas você tem?" (`tools/list`). **Isto é "oferecer as
@@ -110,6 +110,10 @@ As 8 ferramentas: `spawn_agents`, `available_agents`, `list_agents`,
 Desde 2026-10-28 cada item de `agents` exige `agent`, o nome de um dos
 agentes do usuário (`available_agents`): o painel abre com
 `claude --settings <hooks + permissoes.json> --plugin-dir <pasta> --agent <plugin>:<nome> --no-chrome`.
+O agente com `navegador:` no cabeçalho recebe também `--mcp-config` com
+`colmeia.exe navegador <agente> <sites>`: um segundo servidor MCP, que abre e
+controla um Chrome próprio pelo CDP e manda a tela ao app pelo canal
+(`{"op":"navegador",...}`); a resposta traz os cliques da janelinha.
 Não existe mais agente genérico; o exemplo abaixo (kuririn e goku) é de
 antes disso.
 

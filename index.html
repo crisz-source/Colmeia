@@ -404,6 +404,13 @@
             <h2 id="ed-form-title">Novo agente</h2>
             <label>Nome <input id="ed-new-name" placeholder="ex.: radar-vagas" autocomplete="off" spellcheck="false" /></label>
             <label>Descrição <input id="ed-new-desc" placeholder="Quando usar este agente (o Claude lê isto para delegar)" autocomplete="off" /></label>
+            <fieldset class="ed-nav" id="ed-nav">
+              <label class="ed-nav-on"><input type="checkbox" id="ed-new-nav" /> Este agente pode usar um navegador</label>
+              <div id="ed-nav-more" hidden>
+                <label>Sites que ele pode abrir <input id="ed-new-sites" placeholder="ex.: olx.com.br, enjoei.com.br" autocomplete="off" spellcheck="false" /></label>
+                <p class="h-note">Abre um Chrome (ou Edge) só dele, separado do seu e sem as suas contas. Você acompanha numa janelinha ao lado e pode assumir o controle quando quiser. Escreva <b>qualquer</b> para liberar todos os sites; aí ele pergunta antes de abrir e clicar.</p>
+              </div>
+            </fieldset>
             <p class="h-note" id="ed-form-note"></p>
             <div class="confirm-actions">
               <button type="button" class="btn" id="ed-cancel-new">Cancelar</button>

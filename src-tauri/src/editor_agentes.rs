@@ -245,7 +245,11 @@ fn yaml_line(s: &str) -> String {
 
 /// Modelo de agente explicado linha a linha: comentários `#` no cabeçalho
 /// (o YAML ignora) e `<!-- -->` no corpo.
-pub fn agent_template(name: &str, description: &str) -> String {
+pub fn agent_template(name: &str, description: &str, navegador: Option<&str>) -> String {
+    let navegador = match navegador {
+        Some(sites) => format!("navegador: {sites}"),
+        None => "# navegador: site.com.br, outro.com".to_string(),
+    };
     format!(
         "---\n\
 # Cabeçalho: o Claude Code lê estas linhas para saber quem é o agente.\n\
@@ -255,6 +259,8 @@ name: {name}\n\
 description: {desc}\n\
 # skills: roteiros passo a passo que o agente segue (pastas em skills/). Tire o # para usar.\n\
 # skills: nome-da-skill\n\
+# navegador: os sites que o agente pode abrir num navegador só dele. Tire o # para usar.\n\
+{navegador}\n\
 ---\n\
 \n\
 <!-- Daqui para baixo é o jeito de ser do agente: ele segue este texto em toda conversa.\n\
@@ -284,15 +290,24 @@ Você é o agente {name}. {quem}\n\
 /// Agente novo com um modelo de arquivo. Sem `permissoes.json` na raiz, cria
 /// `permissoes/<nome>.json` vazio (tudo pede permissão): sem arquivo de
 /// permissões o agente não abre.
-pub fn create_agent(dir: &Path, name: &str, description: &str) -> Result<Value, String> {
+pub fn create_agent(dir: &Path, name: &str, description: &str, navegador: Option<&str>) -> Result<Value, String> {
     if !valid_name(name) {
         return Err("nome inválido: use letras, números, - e _ (ex.: radar-vagas)".into());
     }
+    // Normaliza antes de gravar: o arquivo mostra o que vai valer.
+    let sites = match navegador.map(str::trim) {
+        None => None,
+        Some(s) => Some(match crate::navegador::parse_sites(s) {
+            Some(l) if l[0] == crate::navegador::QUALQUER => "qualquer".to_string(),
+            Some(l) => l.join(", "),
+            None => return Err("diga pelo menos um site para o navegador (ex.: olx.com.br) ou escreva qualquer".into()),
+        }),
+    };
     let path = dir.join("agents").join(format!("{name}.md"));
     if path.exists() {
         return Err(format!("já existe um agente {name}"));
     }
-    let text = agent_template(name, description);
+    let text = agent_template(name, description, sites.as_deref());
     fs::create_dir_all(dir.join("agents")).map_err(|e| e.to_string())?;
     session::write_atomic(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut perm = None;
@@ -409,7 +424,7 @@ mod tests {
         let bk = d.with_extension("bk");
         let _ = fs::remove_dir_all(&bk);
         fs::create_dir_all(&bk).unwrap();
-        create_agent(&d, "extra", "Agente que vai embora").unwrap();
+        create_agent(&d, "extra", "Agente que vai embora", None).unwrap();
         fs::create_dir_all(d.join("memoria")).unwrap();
         fs::write(d.join("memoria").join("extra.md"), "fato").unwrap();
         assert!(delete_agent_with(&d, "nao-existe", &bk).is_err());
@@ -423,7 +438,7 @@ mod tests {
         // Lixeira fora da pasta de backups: recusa.
         assert!(restore_agent_with(&d, &d, &bk).is_err());
         // Nome ocupado de novo: recusa sem sobrescrever.
-        create_agent(&d, "extra", "Outro").unwrap();
+        create_agent(&d, "extra", "Outro", None).unwrap();
         assert!(restore_agent_with(&d, &trash, &bk).is_err());
         fs::remove_file(d.join("agents").join("extra.md")).unwrap();
         restore_agent_with(&d, &trash, &bk).unwrap();
@@ -496,17 +511,23 @@ mod tests {
     #[test]
     fn criar_agente_e_skill() {
         let d = plugin("cria");
-        let r = create_agent(&d, "radar-ia", "Notícias de IA: \"diárias\"").unwrap();
+        let r = create_agent(&d, "radar-ia", "Notícias de IA: \"diárias\"", None).unwrap();
         assert_eq!(r["file"], "agents/radar-ia.md");
         assert!(r["permissions"].is_null(), "com permissoes.json na raiz não cria o do agente");
         let text = fs::read_to_string(d.join("agents/radar-ia.md")).unwrap();
         assert!(check(&d, &Item::Agent("radar-ia".into()), &text).unwrap().is_empty(), "o modelo já passa na conferência");
         assert_eq!(parse_agent(&text, "x").description, "Notícias de IA: 'diárias'");
-        assert!(create_agent(&d, "radar-ia", "").unwrap_err().contains("já existe"));
-        assert!(create_agent(&d, "../x", "").is_err());
+        assert!(create_agent(&d, "radar-ia", "", None).unwrap_err().contains("já existe"));
+        assert!(create_agent(&d, "../x", "", None).is_err());
+        // Com navegador: os sites entram limpos no cabeçalho; sem site, não cria.
+        create_agent(&d, "garimpo", "x", Some("https://www.olx.com.br/games, enjoei.com.br")).unwrap();
+        let t = fs::read_to_string(d.join("agents/garimpo.md")).unwrap();
+        assert!(t.contains("\nnavegador: olx.com.br, enjoei.com.br\n"), "{t}");
+        assert_eq!(crate::meus_agentes::parse_agent(&t, "garimpo").navegador.unwrap(), ["olx.com.br", "enjoei.com.br"]);
+        assert!(create_agent(&d, "sem-site", "x", Some(" ")).is_err() && !d.join("agents/sem-site.md").exists());
         // Sem permissoes.json na raiz: cria permissoes/<nome>.json e o agente abre.
         fs::remove_file(d.join("permissoes.json")).unwrap();
-        let r = create_agent(&d, "outro", "x").unwrap();
+        let r = create_agent(&d, "outro", "x", None).unwrap();
         assert_eq!(r["permissions"], "permissoes/outro.json");
         let c = meus_agentes::load(&d).unwrap();
         assert!(c.permissions_file("outro").is_ok());
