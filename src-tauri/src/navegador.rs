@@ -142,16 +142,15 @@ fn host_de(url: &str) -> String {
 }
 
 /// Junta ao `permissions` do agente as regras das ferramentas do navegador.
-/// Com lista de sites, navegar neles não pergunta; com "qualquer", só ler é
-/// livre. `confirmar` e `reabrir` perguntam sempre (`ask` vence `allow`). As
-/// regras do usuário ficam, e um `deny` dele continua valendo.
-pub fn permissoes(p: &mut Value, sites: &[String]) {
-    let livre = !sites.iter().any(|s| s == QUALQUER);
+/// Abrir, ler, clicar e digitar ficam livres (manuseia como o Claude), em
+/// qualquer site permitido. `confirmar`, `confirmar_enter`, `anexar` e `reabrir`
+/// perguntam sempre (`ask` vence `allow`) — são as ações com efeito. As regras
+/// do usuário ficam, e um `deny` dele continua valendo. (Quais URLs abrem é
+/// decidido à parte, em `permitido`: com "qualquer", todas.)
+pub fn permissoes(p: &mut Value, _sites: &[String]) {
     let regra = |n: &&str| json!(format!("mcp__{SERVIDOR}__{n}"));
     let mut allow: Vec<Value> = LEITURA.iter().map(|n| regra(&n)).collect();
-    if livre {
-        allow.extend(ACAO.iter().map(|n| regra(&n)));
-    }
+    allow.extend(ACAO.iter().map(|n| regra(&n)));
     let ask: Vec<Value> = PERGUNTA.iter().map(|n| regra(&n)).collect();
     if !p.is_object() {
         return;
@@ -1541,7 +1540,10 @@ mod tests {
         assert!(!tem(&p, "allow", "mcp__navegador__confirmar"));
         let mut q = json!({});
         permissoes(&mut q, &s("qualquer"));
-        assert!(tem(&q, "allow", "mcp__navegador__ler") && !tem(&q, "allow", "mcp__navegador__abrir"), "qualquer site: abrir pergunta");
+        // Igual ao Claude: abrir, clicar e digitar ficam livres também com "qualquer".
+        assert!(tem(&q, "allow", "mcp__navegador__ler") && tem(&q, "allow", "mcp__navegador__abrir") && tem(&q, "allow", "mcp__navegador__digitar"), "qualquer site: abrir/clicar/digitar livres");
+        // Ação com efeito continua pedindo aprovação.
+        assert!(tem(&q, "ask", "mcp__navegador__confirmar") && !tem(&q, "allow", "mcp__navegador__confirmar"), "qualquer site: confirmar pergunta");
     }
 
     #[test]

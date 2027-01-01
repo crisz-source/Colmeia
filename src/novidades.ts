@@ -12,6 +12,10 @@ interface Novidade {
 }
 
 const NEWS: Record<string, Novidade> = {
+  "0.12.14": {
+    items: ["Agora é mais simples dar navegador a um agente: ao criar, basta marcar \u201cEste agente pode abrir o Chrome\u201d \u2014 sem precisar listar sites. Ele pode abrir qualquer site, num Chrome (ou Edge) só dele, separado do seu e sem as suas contas.", "Ele clica, digita e navega sozinho, como o Claude. Só pede a sua aprovação para enviar, comprar, publicar, apagar ou entrar (login), e nunca preenche senha nem cartão. Quem quiser limitar a sites específicos ainda pode editar a linha navegador: no cabeçalho do agente (ex.: navegador: olx.com.br)."],
+    stops: [{ target: ["#mine-edit"], title: "Agente pode abrir o Chrome", text: "Em Editar agentes, + Agente tem o interruptor \u201cEste agente pode abrir o Chrome\u201d. Marcou, ele abre qualquer site numa janelinha só dele." }],
+  },
   "0.12.13": {
     items: ["Agentes com navegador: ao criar um agente, marque \u201cEste agente pode usar um navegador\u201d e diga em quais sites. Ele ganha um Chrome (ou Edge) só dele, separado do seu e sem as suas contas.", "Uma janelinha ao lado mostra ao vivo o que ele está fazendo. Assuma o controle para clicar e digitar ali mesmo (um login, por exemplo), ou use Pausar e Parar.", "Serve para sistemas de trabalho: ele lê telas dentro de quadros, baixa relatórios e anexa arquivos, sempre com a sua aprovação.", "Antes de enviar, comprar, publicar ou apagar, ele deve pedir a sua aprovação. Senhas e cartões ele não preenche: quem digita é você."],
     stops: [{ target: ["#mine-edit"], title: "Agente com navegador", text: "Em Editar agentes, + Agente tem a opção do navegador. Num agente que já existe, acrescente no cabeçalho a linha navegador: com os sites, por exemplo navegador: olx.com.br." }],

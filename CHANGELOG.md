@@ -5,6 +5,20 @@ O que muda em cada versão do Colmeia. Formato baseado em
 [SemVer](https://semver.org/lang/pt-BR/). O detalhe de cada mudança (decisões,
 causa raiz e testes) fica em `docs/worklog/`.
 
+## [0.12.14] — 2027-01-01
+
+### Mudado
+- **Navegador do agente: um único interruptor.** Ao criar um agente, a opção
+  agora é só **"Este agente pode abrir o Chrome"** — sem precisar listar sites.
+  Marcando, o agente pode abrir **qualquer site** (grava `navegador: qualquer`
+  no cabeçalho). Quem quiser restringir a domínios específicos ainda pode editar
+  a linha `navegador:` do cabeçalho na mão (ex.: `navegador: olx.com.br`).
+- **O agente clica e digita sozinho, como o Claude.** Mesmo em "qualquer site",
+  abrir, clicar, rolar e digitar ficam livres; só **enviar, comprar, publicar,
+  apagar ou entrar (login)** pedem a sua aprovação, e senha/cartão ele nunca
+  preenche. (Antes, com "qualquer", ele parava para pedir licença a cada clique
+  e digitação.)
+
 ## [0.12.13] — 2026-12-30
 
 ### Adicionado

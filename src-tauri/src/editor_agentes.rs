@@ -259,7 +259,7 @@ name: {name}\n\
 description: {desc}\n\
 # skills: roteiros passo a passo que o agente segue (pastas em skills/). Tire o # para usar.\n\
 # skills: nome-da-skill\n\
-# navegador: os sites que o agente pode abrir num navegador só dele. Tire o # para usar.\n\
+# navegador: deixe o agente abrir o Chrome. Escreva 'qualquer' para todos os sites (ou liste domínios). Tire o # para usar.\n\
 {navegador}\n\
 ---\n\
 \n\

@@ -235,8 +235,6 @@ function showCreate(kind: "agent" | "skill"): void {
   $<HTMLInputElement>("#ed-new-desc").value = "";
   $("#ed-nav").hidden = kind !== "agent";
   $<HTMLInputElement>("#ed-new-nav").checked = false;
-  $<HTMLInputElement>("#ed-new-sites").value = "";
-  $("#ed-nav-more").hidden = true;
   $("#ed-form-note").textContent =
     kind === "agent"
       ? "Cria agents/<nome>.md com um modelo. Sem permissoes.json na raiz, cria também permissoes/<nome>.json vazio (tudo pede permissão)."
@@ -252,7 +250,7 @@ async function create(): Promise<void> {
   const name = $<HTMLInputElement>("#ed-new-name").value.trim();
   const description = $<HTMLInputElement>("#ed-new-desc").value.trim();
   const comNavegador = creating === "agent" && $<HTMLInputElement>("#ed-new-nav").checked;
-  const navegador = comNavegador ? $<HTMLInputElement>("#ed-new-sites").value : null;
+  const navegador = comNavegador ? "qualquer" : null;
   try {
     const r = await invoke<{ file: string; permissions?: string | null }>("plugin_create", { kind: creating, name, description, navegador });
     await refresh();
@@ -309,11 +307,6 @@ export function wireEditor(onSay: (text: string) => void): void {
   $("#ed-undo").addEventListener("click", () => void undoDelete());
   $("#ed-new-agent").addEventListener("click", () => guard(() => showCreate("agent")));
   $("#ed-new-skill").addEventListener("click", () => guard(() => showCreate("skill")));
-  $("#ed-new-nav").addEventListener("change", (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    $("#ed-nav-more").hidden = !on;
-    if (on) $<HTMLInputElement>("#ed-new-sites").focus();
-  });
   $("#ed-create").addEventListener("click", () => void create());
   $("#ed-new-name").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {

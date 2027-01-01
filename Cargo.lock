@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "colmeia"
-version = "0.12.13"
+version = "0.12.14"
 dependencies = [
  "age",
  "base64 0.22.1",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "colmeia-core"
-version = "0.12.13"
+version = "0.12.14"
 dependencies = [
  "libc",
  "portable-pty",
