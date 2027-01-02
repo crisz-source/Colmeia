@@ -972,17 +972,14 @@ try {
     await until("criado", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
     await until("na barra", () => js("return document.querySelector('#mine [data-agent=\"radar-teste\"]') ? 1 : null"));
     await shot("24-editor");
-    // Agente com navegador: sem site não cria; com site, vai para o cabeçalho.
+    // Agente com navegador: marcar o check grava navegador: qualquer (qualquer site).
     await click("#ed-new-agent");
     await keysTo("#ed-new-name", "site-teste");
     await click("#ed-new-nav");
-    await click("#ed-create");
-    await until("pede um site", () => js("return document.querySelector('#ed-form-note').textContent.includes('pelo menos um site') ? 1 : null"));
-    await keysTo("#ed-new-sites", "https://www.olx.com.br/games");
     await shot("24a-editor-navegador");
     await click("#ed-create");
     await until("criado com navegador", () => js("return document.querySelector('#ed-path').textContent === 'agents/site-teste.md' ? 1 : null"));
-    if (!/^navegador: olx\.com\.br$/m.test(readFileSync(join(PLUGIN, "agents", "site-teste.md"), "utf8"))) throw new Error("sem a linha navegador:");
+    if (!/^navegador: qualquer$/m.test(readFileSync(join(PLUGIN, "agents", "site-teste.md"), "utf8"))) throw new Error("sem a linha navegador: qualquer");
     await click('#ed-list [data-file="agents/radar-teste.md"]');
     await until("de volta ao radar-teste", () => js("return document.querySelector('#ed-path').textContent === 'agents/radar-teste.md' ? 1 : null"));
     // Excluir: confirma, some da barra, vai para a lixeira; Desfazer devolve.
